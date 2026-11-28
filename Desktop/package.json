@@ -1,6 +1,6 @@
 {
   "name": "henu-erp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "HENU ERP - Society Accounting & Management System",
   "main": "src/main/main.js",
   "author": {
@@ -61,7 +61,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "HENU ERP",
-      "artifactName": "20261118_henuerp_setup_v02.exe",
+      "artifactName": "20261128_henuerp_setup_v03.exe",
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico",
       "installerHeaderIcon": "icon.ico",

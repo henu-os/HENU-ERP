@@ -1028,6 +1028,97 @@
       }
     },
 
+    computeAccumulatedPrincipalFromLedger: function (l, interestPriority) {
+      if (!l) return 0;
+
+      // If net closing balance is <= 0 (settled or in Credit/advance), no overdue principal exists
+      const closingBal = (l.closingBalance && l.closingBalance.netClosingBalance !== undefined)
+        ? parseFloat(l.closingBalance.netClosingBalance)
+        : null;
+      if (closingBal !== null && !isNaN(closingBal) && closingBal <= 0) {
+        return 0;
+      }
+
+      const op = l.openingBalance || {};
+      const txs = l.transactions || [];
+      const opHeadMap = op.headWise || {};
+      const opInt = Math.max(0, parseFloat(opHeadMap['Interest'] || opHeadMap['INTEREST'] || op.interest || 0) || 0);
+      // Preserve negative opening balance so advance/Credit offsets subsequent debits
+      let curAccPrinc = (parseFloat(op.totalOpening) || 0) - opInt;
+      let curAccInt = opInt;
+
+      const isPrincipalFirst = (interestPriority || '').toLowerCase().trim() === 'principal first';
+
+      txs.forEach(function (t) {
+        const drAmt = parseFloat(t.totalDebit) || 0;
+        const crAmt = parseFloat(t.totalCredit) || 0;
+        const hAmts = t.headAmounts || {};
+        const txPrinc = parseFloat(t.principalAmount) || 0;
+        const txInt = parseFloat(t.interestAmount) || 0;
+
+        if (drAmt > 0) {
+          const intAmt = txInt > 0 ? txInt : (parseFloat(hAmts['Interest'] || hAmts['INTEREST'] || hAmts['INC-1008'] || 0) || 0);
+          const princAmt = txPrinc > 0 ? txPrinc : Math.max(0, drAmt - intAmt);
+          curAccPrinc += princAmt;
+          curAccInt += intAmt;
+        }
+
+        if (crAmt > 0) {
+          const vType = (t.voucherType || '').toLowerCase();
+          if ((vType.includes('credit note') || vType.includes('receipt')) && (txPrinc > 0 || txInt > 0)) {
+            curAccPrinc -= txPrinc;
+            curAccInt = Math.max(0, curAccInt - txInt);
+
+            const extraCredit = crAmt - (txPrinc + txInt);
+            if (extraCredit > 0) {
+              if (isPrincipalFirst) {
+                curAccPrinc -= extraCredit;
+              } else {
+                if (extraCredit <= curAccInt) {
+                  curAccInt -= extraCredit;
+                } else {
+                  curAccPrinc -= (extraCredit - curAccInt);
+                  curAccInt = 0;
+                }
+              }
+            }
+          } else {
+            let remCredit = crAmt;
+            if (isPrincipalFirst) {
+              if (curAccPrinc > 0) {
+                const dP = Math.min(curAccPrinc, remCredit);
+                curAccPrinc -= dP;
+                remCredit -= dP;
+              }
+              if (remCredit > 0 && curAccInt > 0) {
+                const dI = Math.min(curAccInt, remCredit);
+                curAccInt -= dI;
+                remCredit -= dI;
+              }
+              if (remCredit > 0) curAccPrinc -= remCredit;
+            } else {
+              if (curAccInt > 0) {
+                if (remCredit <= curAccInt) {
+                  curAccInt -= remCredit;
+                  remCredit = 0;
+                } else {
+                  remCredit -= curAccInt;
+                  curAccInt = 0;
+                  curAccPrinc -= remCredit;
+                }
+              } else {
+                curAccPrinc -= remCredit;
+              }
+            }
+          }
+        }
+      });
+
+      if (curAccPrinc <= 0) return 0;
+      const roundedPrinc = Math.round(curAccPrinc);
+      return (closingBal !== null && !isNaN(closingBal)) ? Math.min(roundedPrinc, Math.round(closingBal)) : roundedPrinc;
+    },
+
     closeInterestConfirm: async function (confirmed) {
       document.getElementById('bm-interest-confirm-overlay').classList.remove('active');
       if (confirmed) {
@@ -1066,47 +1157,8 @@
               const mFlat = (info.flatNo || '').trim().toLowerCase();
               const mWing = (info.wing || '').trim().toLowerCase();
 
-              const op = l.openingBalance || {};
-              const txs = l.transactions || [];
-              const opHeadMap = op.headWise || {};
-              const opInt = parseFloat(opHeadMap['Interest'] || opHeadMap['INTEREST'] || op.interest || 0);
-              let opPrinc = (parseFloat(op.totalOpening) || 0) - opInt;
-              if (opPrinc < 0) opPrinc = 0;
-
-              let curAccPrinc = opPrinc;
-              let curAccInt = opInt;
-
-              txs.forEach(function (t) {
-                const drAmt = parseFloat(t.totalDebit) || 0;
-                const crAmt = parseFloat(t.totalCredit) || 0;
-                const hAmts = t.headAmounts || {};
-                const intAmt = parseFloat(hAmts['Interest'] || hAmts['INTEREST'] || 0);
-                const princAmt = drAmt > 0 ? (drAmt - intAmt) : 0;
-
-                if (drAmt > 0) {
-                  curAccPrinc += princAmt;
-                  curAccInt += intAmt;
-                }
-
-                if (crAmt > 0) {
-                  let remCredit = crAmt;
-                  if (curAccInt > 0) {
-                    if (remCredit <= curAccInt) {
-                      curAccInt -= remCredit;
-                      remCredit = 0;
-                    } else {
-                      remCredit -= curAccInt;
-                      curAccInt = 0;
-                      curAccPrinc -= remCredit;
-                    }
-                  } else {
-                    curAccPrinc -= remCredit;
-                  }
-                }
-              });
-
-              // Final Accumulated Principal: round to integer
-              const finalAcc = Math.round(curAccPrinc);
+              // Final Accumulated Principal: respects Credit balances and Bill Type priority
+              const finalAcc = BM.computeAccumulatedPrincipalFromLedger(l, cfg.interestPriority);
               if (mId) memberAccMap['id_' + mId] = finalAcc;
               if (mCode) memberAccMap['code_' + mCode] = finalAcc;
               if (mFlat) memberAccMap['flat_' + mFlat] = finalAcc;
@@ -1273,46 +1325,7 @@
             const mCode = (info.memberCode || '').trim().toLowerCase();
             const mFlat = (info.flatNo || '').trim().toLowerCase();
 
-            const op = l.openingBalance || {};
-            const txs = l.transactions || [];
-            const opHeadMap = op.headWise || {};
-            const opInt = parseFloat(opHeadMap['Interest'] || opHeadMap['INTEREST'] || op.interest || 0);
-            let opPrinc = (parseFloat(op.totalOpening) || 0) - opInt;
-            if (opPrinc < 0) opPrinc = 0;
-
-            let curAccPrinc = opPrinc;
-            let curAccInt = opInt;
-
-            txs.forEach(function (t) {
-              const drAmt = parseFloat(t.totalDebit) || 0;
-              const crAmt = parseFloat(t.totalCredit) || 0;
-              const hAmts = t.headAmounts || {};
-              const intAmt = parseFloat(hAmts['Interest'] || hAmts['INTEREST'] || 0);
-              const princAmt = drAmt > 0 ? (drAmt - intAmt) : 0;
-
-              if (drAmt > 0) {
-                curAccPrinc += princAmt;
-                curAccInt += intAmt;
-              }
-
-              if (crAmt > 0) {
-                let remCredit = crAmt;
-                if (curAccInt > 0) {
-                  if (remCredit <= curAccInt) {
-                    curAccInt -= remCredit;
-                    remCredit = 0;
-                  } else {
-                    remCredit -= curAccInt;
-                    curAccInt = 0;
-                    curAccPrinc -= remCredit;
-                  }
-                } else {
-                  curAccPrinc -= remCredit;
-                }
-              }
-            });
-
-            const finalAcc = Math.max(0, Math.round(curAccPrinc));
+            const finalAcc = BM.computeAccumulatedPrincipalFromLedger(l, BM._activeIntConfig && BM._activeIntConfig.interestPriority);
             if (mId) memberAccMap['id_' + mId] = finalAcc;
             if (mCode) memberAccMap['code_' + mCode] = finalAcc;
             if (mFlat) memberAccMap['flat_' + mFlat] = finalAcc;

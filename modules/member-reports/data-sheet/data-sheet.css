@@ -271,10 +271,9 @@ body.erp-module {
   padding: 5px 6px;
   font-weight: 700;
   text-align: left;
+  border: 1px solid #cbd5e1;
   border-top: 1px solid #334155;
   border-bottom: 1px solid #334155;
-  border-left: none;
-  border-right: none;
   font-size: 7.8pt;
   white-space: nowrap;
 }
@@ -282,21 +281,22 @@ body.erp-module {
 /* Demand / Collection boundary column */
 .ds-matrix-table th.boundary-col,
 .ds-matrix-table td.boundary-col {
-  border-right: 2px solid #cbd5e1;
+  border-right: 2px solid #64748b;
 }
 
 .ds-matrix-table td {
   padding: 4px 6px;
-  border-top: 1px solid #f1f5f9;
-  border-bottom: 1px solid #f1f5f9;
-  border-left: none;
-  border-right: none;
+  border: 1px solid #cbd5e1;
   color: #1e293b;
   font-size: 8pt;
 }
 
-.ds-matrix-table tr:hover td {
+.ds-matrix-table tbody tr:nth-child(even) td {
   background-color: #f8fafc;
+}
+
+.ds-matrix-table tbody tr:hover td {
+  background-color: #eff6ff;
 }
 
 .ds-matrix-table td.center, .ds-matrix-table th.center { text-align: center; }

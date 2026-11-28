@@ -562,16 +562,16 @@
       <div class="filter-item" style="width:125px;">
         <label class="filter-lbl">Report Scope</label>
         <select id="reportScopeSelect" class="filter-input" onchange="setScope(this.value)">
-          <option value="single" selected>Single Account</option>
+          <option value="all" selected>All Accounts</option>
+          <option value="single">Single Account</option>
           <option value="main-group">Main Group</option>
           <option value="sub-group">Sub Group</option>
           <option value="range">Account Range</option>
-          <option value="all">All Accounts</option>
         </select>
       </div>
 
       <!-- Single Account Select -->
-      <div class="filter-item" id="blockSingleAcc" style="min-width:180px; max-width:260px;">
+      <div class="filter-item" id="blockSingleAcc" style="display:none; min-width:180px; max-width:260px;">
         <label class="filter-lbl">Select Account</label>
         <select id="accountSelect" class="filter-input" onchange="loadLedger()">
           <option value="">— Loading accounts... —</option>
@@ -653,46 +653,6 @@
         <label class="filter-lbl">To Date</label>
         <input type="date" id="toDate" class="filter-input" onchange="onDateInputChange()" readonly style="background:#f1f5f9; cursor:default;">
       </div>
-
-      <!-- Financial Summary Dropdown (Pop-over) -->
-      <div class="filter-item summary-dropdown-wrap" style="width:auto;">
-        <label class="filter-lbl">Statement Summary</label>
-        <button type="button" class="summary-dropdown-btn" id="btnSummaryToggle" onclick="toggleSummaryPopover(event)" title="Click to view Financial Overview">
-          <i class="bi bi-bar-chart-fill" style="color:var(--primary); font-size:11px;"></i>
-          <span>Summary</span>
-          <span class="summary-count-badge" id="badgeAccCount">0 A/c</span>
-          <i class="bi bi-chevron-down" style="font-size:9.5px; color:#64748b; margin-left:2px;"></i>
-        </button>
-
-        <!-- Popover Card -->
-        <div class="summary-popover" id="summaryPopover">
-          <div class="summary-popover-head">
-            <div style="font-size:11.5px; font-weight:800; color:#0f172a; display:flex; align-items:center; gap:6px;">
-              <i class="bi bi-pie-chart-fill" style="color:var(--primary);"></i> Financial Overview
-            </div>
-            <span style="font-size:10px; font-weight:700; color:#0369a1; background:#e0f2fe; padding:1px 6px; border-radius:10px;" id="kpiAccCount">0 Accounts</span>
-          </div>
-
-          <div class="summary-popover-grid">
-            <div class="pop-card">
-              <span class="pop-lbl">Opening Bal Sum</span>
-              <span class="pop-val" id="kpiOpBal">₹ 0.00</span>
-            </div>
-            <div class="pop-card">
-              <span class="pop-lbl">Total Debits</span>
-              <span class="pop-val debit" id="kpiTotalDr">₹ 0.00</span>
-            </div>
-            <div class="pop-card">
-              <span class="pop-lbl">Total Credits</span>
-              <span class="pop-val credit" id="kpiTotalCr">₹ 0.00</span>
-            </div>
-            <div class="pop-card full-width">
-              <span class="pop-lbl">Net Closing Balance</span>
-              <span class="pop-val" id="kpiClosingBal" style="color:var(--primary);">₹ 0.00</span>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -703,7 +663,6 @@
         <tr>
           <th style="width:85px;">Date</th>
           <th style="width:130px; text-align:center;">Voucher No &amp; Type</th>
-          <th style="width:200px;">Contra Account</th>
           <th>Particulars / Narration</th>
           <th style="width:140px;">Cheque / Ref No.</th>
           <th class="col-amount">Debit (₹)</th>
@@ -713,7 +672,7 @@
       </thead>
       <tbody id="ledgerTableBody">
         <tr>
-          <td colspan="8" style="text-align:center; padding:50px; color:#64748b;">
+          <td colspan="7" style="text-align:center; padding:50px; color:#64748b;">
             <i class="bi bi-journal-text" style="font-size:26px; color:var(--primary); display:block; margin-bottom:8px;"></i>
             Please select an Account or Group above to generate the statement.
           </td>

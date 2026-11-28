@@ -1606,8 +1606,12 @@ namespace JeevikaERP.Controllers
                             var sqlBSum = @"
                                 SELECT b.BillDate, COUNT(DISTINCT b.BillId) AS BillCount,
                                        MIN(b.BillNo) AS MinBillNo, MAX(b.BillNo) AS MaxBillNo,
-                                       SUM(b.TotalAmount) AS TotalAmount
+                                       SUM(b.TotalAmount) AS TotalAmount,
+                                       MIN(COALESCE(m.MemName, '')) AS SingleMemName,
+                                       MIN(COALESCE(m.Wing, '')) AS SingleWing,
+                                       MIN(COALESCE(m.FlatNo, '')) AS SingleFlatNo
                                 FROM jeevika_erp.SocMemberBill b
+                                LEFT JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
                                 WHERE b.SocietyId = @sid 
                                   AND (b.FYId = @fyid OR (b.BillDate >= @fyStart AND b.BillDate <= @fyEnd)) 
                                   AND b.IsDeleted = FALSE";
@@ -1634,6 +1638,14 @@ namespace JeevikaERP.Controllers
                                 string bNoDisplay = (minB == maxB || string.IsNullOrEmpty(maxB)) ? minB : $"{minB}..{maxB}";
                                 if (string.IsNullOrWhiteSpace(bNoDisplay)) bNoDisplay = "MBIL";
 
+                                string sMem = rBSum["SingleMemName"]?.ToString() ?? "";
+                                string sWing = rBSum["SingleWing"]?.ToString() ?? "";
+                                string sFlat = rBSum["SingleFlatNo"]?.ToString() ?? "";
+                                string sFlatDisp = string.IsNullOrWhiteSpace(sWing) ? sFlat : (string.IsNullOrWhiteSpace(sFlat) ? sWing : $"{sWing}-{sFlat}");
+                                string sPerson = (count == 1 && !string.IsNullOrWhiteSpace(sMem))
+                                    ? (string.IsNullOrWhiteSpace(sFlatDisp) ? sMem : $"{sMem} ({sFlatDisp})")
+                                    : "By Member Billing";
+
                                 rawTxList.Add(new LedgerItemInternal
                                 {
                                     DetailId = 0,
@@ -1642,7 +1654,7 @@ namespace JeevikaERP.Controllers
                                     VoucherType = "Member Bill",
                                     VoucherDate = bDate,
                                     ContraAccount = "Member Income Heads",
-                                    PersonName = "By Member Billing",
+                                    PersonName = sPerson,
                                     Narration = $"By Monthly Member Billing ({count} {(count == 1 ? "Member" : "Members")})",
                                     ChqNo = "—",
                                     ChqDate = "",
@@ -1656,7 +1668,7 @@ namespace JeevikaERP.Controllers
                         {
                             using var cmdB = conn.CreateCommand();
                             var sqlB = @"
-                                SELECT b.BillId, b.BillNo, b.BillDate, m.MemName AS MemberName, b.TotalAmount, b.Period, b.Particular1
+                                SELECT b.BillId, b.BillNo, b.BillDate, m.MemName AS MemberName, COALESCE(m.Wing, '') AS Wing, COALESCE(m.FlatNo, '') AS FlatNo, b.TotalAmount, b.Period, b.Particular1
                                 FROM jeevika_erp.SocMemberBill b
                                 JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
                                 WHERE b.SocietyId = @sid AND (b.FYId = @fyid OR (b.BillDate >= @fyStart AND b.BillDate <= @fyEnd)) AND b.IsDeleted = FALSE";
@@ -1678,9 +1690,13 @@ namespace JeevikaERP.Controllers
                                 decimal amt = Convert.ToDecimal(rB["TotalAmount"]);
                                 string bNo = rB["BillNo"].ToString() ?? "";
                                 string bMem = rB["MemberName"].ToString() ?? "";
+                                string bWing = rB["Wing"]?.ToString() ?? "";
+                                string bFlat = rB["FlatNo"]?.ToString() ?? "";
+                                string bFlatDisp = string.IsNullOrWhiteSpace(bWing) ? bFlat : (string.IsNullOrWhiteSpace(bFlat) ? bWing : $"{bWing}-{bFlat}");
+                                string bMemDisplay = string.IsNullOrWhiteSpace(bFlatDisp) ? bMem : $"{bMem} ({bFlatDisp})";
                                 string bPeriod = rB["Period"].ToString() ?? "";
                                 string bPart = rB["Particular1"]?.ToString() ?? "";
-                                string narr = $"{bMem} - {bPeriod} ({bPart})";
+                                string narr = $"{bMemDisplay} - {bPeriod} ({bPart})";
                                 DateTime bDate = (DateTime)rB["BillDate"];
 
                                 rawTxList.Add(new LedgerItemInternal
@@ -1691,7 +1707,7 @@ namespace JeevikaERP.Controllers
                                     VoucherType = "Member Bill",
                                     VoucherDate = bDate,
                                     ContraAccount = "Member Income Heads",
-                                    PersonName = bMem,
+                                    PersonName = bMemDisplay,
                                     Narration = narr,
                                     ChqNo = "—",
                                     ChqDate = "",
@@ -1710,9 +1726,13 @@ namespace JeevikaERP.Controllers
                             var sqlBISum = @"
                                 SELECT b.BillDate, COUNT(DISTINCT b.BillId) AS BillCount,
                                        MIN(b.BillNo) AS MinBillNo, MAX(b.BillNo) AS MaxBillNo,
-                                       SUM(bi.Amount) AS TotalAmount
+                                       SUM(bi.Amount) AS TotalAmount,
+                                       MIN(COALESCE(m.MemName, '')) AS SingleMemName,
+                                       MIN(COALESCE(m.Wing, '')) AS SingleWing,
+                                       MIN(COALESCE(m.FlatNo, '')) AS SingleFlatNo
                                 FROM jeevika_erp.SocMemberBillItem bi
                                 JOIN jeevika_erp.SocMemberBill b ON bi.BillId = b.BillId
+                                LEFT JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
                                 WHERE b.SocietyId = @sid 
                                   AND (b.FYId = @fyid OR (b.BillDate >= @fyStart AND b.BillDate <= @fyEnd))
                                   AND (bi.AccountCode = @accCode OR LOWER(bi.AccountName) = LOWER(@accName))
@@ -1742,6 +1762,14 @@ namespace JeevikaERP.Controllers
                                 string bNoDisplay = (minB == maxB || string.IsNullOrEmpty(maxB)) ? minB : $"{minB}..{maxB}";
                                 if (string.IsNullOrWhiteSpace(bNoDisplay)) bNoDisplay = "MBIL";
 
+                                string sMem = rBISum["SingleMemName"]?.ToString() ?? "";
+                                string sWing = rBISum["SingleWing"]?.ToString() ?? "";
+                                string sFlat = rBISum["SingleFlatNo"]?.ToString() ?? "";
+                                string sFlatDisp = string.IsNullOrWhiteSpace(sWing) ? sFlat : (string.IsNullOrWhiteSpace(sFlat) ? sWing : $"{sWing}-{sFlat}");
+                                string sPerson = (count == 1 && !string.IsNullOrWhiteSpace(sMem))
+                                    ? (string.IsNullOrWhiteSpace(sFlatDisp) ? sMem : $"{sMem} ({sFlatDisp})")
+                                    : "By Member Billing";
+
                                 rawTxList.Add(new LedgerItemInternal
                                 {
                                     DetailId = 0,
@@ -1750,7 +1778,7 @@ namespace JeevikaERP.Controllers
                                     VoucherType = "Member Bill",
                                     VoucherDate = bDate,
                                     ContraAccount = "[ASS-1025] Dues From Members",
-                                    PersonName = "By Member Billing",
+                                    PersonName = sPerson,
                                     Narration = $"By Monthly Member Billing ({count} {(count == 1 ? "Bill" : "Bills")})",
                                     ChqNo = "—",
                                     ChqDate = "",
@@ -1764,7 +1792,7 @@ namespace JeevikaERP.Controllers
                         {
                             using var cmdBI = conn.CreateCommand();
                             var sqlBI = @"
-                                SELECT bi.ItemId, b.BillId, b.BillNo, b.BillDate, m.MemName AS MemberName, bi.AccountCode, bi.AccountName, bi.Amount
+                                SELECT bi.ItemId, b.BillId, b.BillNo, b.BillDate, m.MemName AS MemberName, COALESCE(m.Wing, '') AS Wing, COALESCE(m.FlatNo, '') AS FlatNo, bi.AccountCode, bi.AccountName, bi.Amount
                                 FROM jeevika_erp.SocMemberBillItem bi
                                 JOIN jeevika_erp.SocMemberBill b ON bi.BillId = b.BillId
                                 JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
@@ -1792,6 +1820,10 @@ namespace JeevikaERP.Controllers
                                 decimal amt = Convert.ToDecimal(rBI["Amount"]);
                                 string bNo = rBI["BillNo"].ToString() ?? "";
                                 string bMem = rBI["MemberName"].ToString() ?? "";
+                                string bWing = rBI["Wing"]?.ToString() ?? "";
+                                string bFlat = rBI["FlatNo"]?.ToString() ?? "";
+                                string bFlatDisp = string.IsNullOrWhiteSpace(bWing) ? bFlat : (string.IsNullOrWhiteSpace(bFlat) ? bWing : $"{bWing}-{bFlat}");
+                                string bMemDisplay = string.IsNullOrWhiteSpace(bFlatDisp) ? bMem : $"{bMem} ({bFlatDisp})";
                                 string hName = rBI["AccountName"].ToString() ?? "";
                                 DateTime bDate = (DateTime)rBI["BillDate"];
 
@@ -1803,8 +1835,8 @@ namespace JeevikaERP.Controllers
                                     VoucherType = "Member Bill",
                                     VoucherDate = bDate,
                                     ContraAccount = "[ASS-1025] Dues From Members",
-                                    PersonName = bMem,
-                                    Narration = $"{bMem} - {hName}",
+                                    PersonName = bMemDisplay,
+                                    Narration = $"{bMemDisplay} - {hName}",
                                     ChqNo = "—",
                                     ChqDate = "",
                                     BankName = "",

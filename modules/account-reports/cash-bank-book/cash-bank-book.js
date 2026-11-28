@@ -157,7 +157,7 @@
 
     const accountId = selectEl ? selectEl.value : null;
     if (!accountId) {
-      tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted" style="padding:40px;">Please select a Cash or Bank account above.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:40px;">Please select a Cash or Bank account above.</td></tr>';
       return;
     }
 
@@ -169,7 +169,7 @@
     const fromDate = document.getElementById('fromDate').value || window._fyStartDate;
     const toDate = document.getElementById('toDate').value || window._fyEndDate;
 
-    tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted" style="padding:40px;"><i class="bi bi-arrow-repeat spin" style="font-size:20px; color:#0D47A1;"></i><br>Loading Cash/Bank statement...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted" style="padding:40px;"><i class="bi bi-arrow-repeat spin" style="font-size:20px; color:#0D47A1;"></i><br>Loading Cash/Bank statement...</td></tr>';
 
     try {
       let txs = [];
@@ -195,7 +195,7 @@
 
     } catch (err) {
       console.error('Failed to load Cash/Bank Book', err);
-      tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger" style="padding:40px;">Failed to load Cash/Bank Book statement.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger" style="padding:40px;">Failed to load Cash/Bank Book statement.</td></tr>';
     }
   };
 
@@ -232,7 +232,7 @@
       <tr class="row-opening">
         <td><strong>${formatDate(document.getElementById('fromDate').value || window._fyStartDate)}</strong></td>
         <td><div style="text-align:left;"><span class="badge-vtype" style="background:#dcfce7; color:#166534;">OPENING BAL</span></div></td>
-        <td colspan="3"><strong>Opening Balance Brought Forward (B/F)</strong></td>
+        <td colspan="2"><strong>Opening Balance Brought Forward (B/F)</strong></td>
         <td class="td-num val-debit">${currentOpeningBal > 0 && currentOpeningType !== 'Cr' ? formatAmount(currentOpeningBal) : '—'}</td>
         <td class="td-num val-credit">${currentOpeningBal > 0 && currentOpeningType === 'Cr' ? formatAmount(currentOpeningBal) : '—'}</td>
         <td class="td-num" style="font-weight:800; color:#0D47A1;">${formatAmount(Math.abs(runningBal))} ${runningBal >= 0 ? 'Dr' : 'Cr'}</td>
@@ -242,7 +242,7 @@
     if (filtered.length === 0) {
       html += `
         <tr>
-          <td colspan="8" class="text-center text-muted" style="padding:35px;">
+          <td colspan="7" class="text-center text-muted" style="padding:35px;">
             No transactions found for the selected account and filters in this date range.
           </td>
         </tr>
@@ -272,7 +272,6 @@
                 <span class="${badgeClass}">${escHtml(t.voucherType || 'Voucher')}</span>
               </div>
             </td>
-            <td style="font-weight:600; color:#1e293b;">${escHtml(formatContraAccount(t.contraAccount || t.headName || '—'))}</td>
             <td>${escHtml(t.particulars || t.narration || '—')}</td>
             <td style="font-family:monospace; font-size:10.5px; color:#475569;">${escHtml(t.chequeNo || t.refNo || '—')}</td>
             <td class="td-num val-debit">${dr > 0 ? formatAmount(dr) : '—'}</td>
@@ -287,7 +286,7 @@
     html += `
       <tr class="row-closing">
         <td><strong>${formatDate(document.getElementById('toDate').value || window._fyEndDate)}</strong></td>
-        <td colspan="4"><strong>CLOSING BALANCE CARRIED FORWARD (C/F) &amp; PERIOD TOTALS</strong></td>
+        <td colspan="3"><strong>CLOSING BALANCE CARRIED FORWARD (C/F) &amp; PERIOD TOTALS</strong></td>
         <td class="td-num val-debit" style="font-size:12px; font-weight:800;">${formatAmount(totalDebit)}</td>
         <td class="td-num val-credit" style="font-size:12px; font-weight:800;">${formatAmount(totalCredit)}</td>
         <td class="td-num" style="font-size:12.5px; font-weight:800; color:#0D47A1;">${formatAmount(Math.abs(runningBal))} ${runningBal >= 0 ? 'Dr' : 'Cr'}</td>

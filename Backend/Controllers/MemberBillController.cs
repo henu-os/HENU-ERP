@@ -729,9 +729,9 @@ namespace JeevikaERP.Controllers
                         principal = m.opPrin;
                     }
 
-                    if (principal <= 0 && interest <= 0)
+                    if (principal <= 0)
                     {
-                        continue; // skip members with 0 charge
+                        continue; // skip members with 0 principal charge
                     }
 
                     principal = Math.Round(principal, 0, MidpointRounding.AwayFromZero);
@@ -988,6 +988,141 @@ namespace JeevikaERP.Controllers
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }
+
+        // ── POST /api/member-bills/multi-change ───────────────────
+        [HttpPost("multi-change")]
+        public IActionResult MultiChange([FromBody] MultiChangeBillModel model)
+        {
+            if (model.SocietyId <= 0)
+                return BadRequest(new { success = false, message = "SocietyId is required." });
+
+            if (string.IsNullOrWhiteSpace(model.FromBillNo) || string.IsNullOrWhiteSpace(model.ToBillNo) || string.IsNullOrWhiteSpace(model.Field) || string.IsNullOrWhiteSpace(model.NewValue))
+                return BadRequest(new { success = false, message = "FromBillNo, ToBillNo, Field, and NewValue are required." });
+
+            var allowedColumns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "dueDate", "DueDate" },
+                { "billDate", "BillDate" },
+                { "period", "Period" },
+                { "particular1", "Particular1" }
+            };
+
+            if (!allowedColumns.TryGetValue(model.Field.Trim(), out string? columnName))
+                return BadRequest(new { success = false, message = "Invalid field specified for Multi Change." });
+
+            bool isDateField = columnName == "DueDate" || columnName == "BillDate";
+            DateTime parsedDate = DateTime.MinValue;
+            if (isDateField && !DateTime.TryParse(model.NewValue.Trim(), out parsedDate))
+                return BadRequest(new { success = false, message = $"Invalid date format for {columnName}. Please use YYYY-MM-DD." });
+
+            try
+            {
+                using var conn = DbHelper.GetConn();
+
+                // Validate BillDate against active FinancialYear if updating BillDate
+                if (columnName == "BillDate" && model.FYId > 0)
+                {
+                    using var fyCheckCmd = conn.CreateCommand();
+                    fyCheckCmd.CommandText = "SELECT FYStart, FYEnd, FYLabel FROM jeevika_erp.FinancialYear WHERE FYId = @fyid LIMIT 1";
+                    fyCheckCmd.Parameters.AddWithValue("@fyid", model.FYId);
+                    using var rFy = fyCheckCmd.ExecuteReader();
+                    if (rFy.Read())
+                    {
+                        var fyStart = Convert.ToDateTime(rFy["FYStart"]).Date;
+                        var fyEnd = Convert.ToDateTime(rFy["FYEnd"]).Date;
+                        var fyLabel = rFy["FYLabel"]?.ToString() ?? "";
+                        if (parsedDate.Date < fyStart || parsedDate.Date > fyEnd)
+                        {
+                            return BadRequest(new
+                            {
+                                success = false,
+                                message = $"Bill Date ({parsedDate:dd/MM/yyyy}) must fall within Financial Year {fyLabel} ({fyStart:dd/MM/yyyy} to {fyEnd:dd/MM/yyyy})."
+                            });
+                        }
+                    }
+                }
+
+                string fromNo = model.FromBillNo.Trim();
+                string toNo = model.ToBillNo.Trim();
+
+                var matchFrom = System.Text.RegularExpressions.Regex.Match(fromNo, @"^(.*?)(\d+)$");
+                var matchTo   = System.Text.RegularExpressions.Regex.Match(toNo, @"^(.*?)(\d+)$");
+
+                using var cmd = conn.CreateCommand();
+                if (matchFrom.Success && matchTo.Success)
+                {
+                    string prefixFrom = matchFrom.Groups[1].Value;
+                    string prefixTo   = matchTo.Groups[1].Value;
+                    int numFrom = int.Parse(matchFrom.Groups[2].Value);
+                    int numTo   = int.Parse(matchTo.Groups[2].Value);
+
+                    if (numFrom > numTo)
+                    {
+                        var temp = numFrom; numFrom = numTo; numTo = temp;
+                    }
+
+                    string prefixFilter = "";
+                    if (!string.IsNullOrEmpty(prefixFrom) && prefixFrom.Equals(prefixTo, StringComparison.OrdinalIgnoreCase))
+                    {
+                        prefixFilter = " AND BillNo ILIKE @pfxLike";
+                        cmd.Parameters.AddWithValue("@pfxLike", prefixFrom + "%");
+                    }
+
+                    string billTypeFilter = "";
+                    if (!string.IsNullOrWhiteSpace(model.BillType) && !model.BillType.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    {
+                        billTypeFilter = " AND UPPER(TRIM(BillType)) = UPPER(TRIM(@btype))";
+                        cmd.Parameters.AddWithValue("@btype", model.BillType.Trim());
+                    }
+
+                    cmd.CommandText = $@"
+                        UPDATE jeevika_erp.SocMemberBill
+                        SET {columnName} = @newVal
+                        WHERE (SocietyId = @sid OR (@sid <= 0 AND SocietyId > 0))
+                          AND (FYId = @fyid OR @fyid <= 0)
+                          AND IsDeleted = FALSE
+                          {billTypeFilter}
+                          {prefixFilter}
+                          AND (
+                            (BillNo ~ '[0-9]+$' AND (SUBSTRING(BillNo FROM '([0-9]+)$'))::int >= @numFrom AND (SUBSTRING(BillNo FROM '([0-9]+)$'))::int <= @numTo)
+                            OR (BillNo >= @fromStr AND BillNo <= @toStr)
+                          )";
+                    cmd.Parameters.AddWithValue("@numFrom", numFrom);
+                    cmd.Parameters.AddWithValue("@numTo", numTo);
+                }
+                else
+                {
+                    string billTypeFilter = "";
+                    if (!string.IsNullOrWhiteSpace(model.BillType) && !model.BillType.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    {
+                        billTypeFilter = " AND UPPER(TRIM(BillType)) = UPPER(TRIM(@btype))";
+                        cmd.Parameters.AddWithValue("@btype", model.BillType.Trim());
+                    }
+
+                    cmd.CommandText = $@"
+                        UPDATE jeevika_erp.SocMemberBill
+                        SET {columnName} = @newVal
+                        WHERE (SocietyId = @sid OR (@sid <= 0 AND SocietyId > 0))
+                          AND (FYId = @fyid OR @fyid <= 0)
+                          AND IsDeleted = FALSE
+                          {billTypeFilter}
+                          AND BillNo >= @fromStr AND BillNo <= @toStr";
+                }
+
+                cmd.Parameters.AddWithValue("@sid", model.SocietyId);
+                cmd.Parameters.AddWithValue("@fyid", model.FYId);
+                cmd.Parameters.AddWithValue("@fromStr", fromNo);
+                cmd.Parameters.AddWithValue("@toStr", toNo);
+                cmd.Parameters.AddWithValue("@newVal", isDateField ? (object)parsedDate.Date : model.NewValue.Trim());
+
+                int rows = cmd.ExecuteNonQuery();
+                return Ok(new { success = true, message = $"Updated {columnName} for {rows} bill(s) in range.", count = rows });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
     }
 
     public class CreateMemberBillModel
@@ -1038,5 +1173,16 @@ namespace JeevikaERP.Controllers
         public int     FYId       { get; set; }
         public string? FromBillNo { get; set; }
         public string? ToBillNo   { get; set; }
+    }
+
+    public class MultiChangeBillModel
+    {
+        public int     SocietyId  { get; set; }
+        public int     FYId       { get; set; }
+        public string? BillType   { get; set; }
+        public string? FromBillNo { get; set; }
+        public string? ToBillNo   { get; set; }
+        public string? Field      { get; set; }
+        public string? NewValue   { get; set; }
     }
 }

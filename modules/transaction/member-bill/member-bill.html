@@ -1491,7 +1491,7 @@
         </div>
         <div class="form-field">
           <label>FIELD TO CHANGE</label>
-          <select id="mc-field" class="filter-sel" style="width:100%; height:28px;">
+          <select id="mc-field" class="filter-sel" style="width:100%; height:28px;" onchange="onMultiChangeFieldChange()">
             <option value="dueDate">Due Date</option>
             <option value="period">Period</option>
             <option value="particular1">Particular Narration</option>
@@ -1500,7 +1500,8 @@
         </div>
         <div class="form-field">
           <label>NEW VALUE</label>
-          <input type="text" id="mc-value" class="form-inp" placeholder="Enter new value...">
+          <input type="date" id="mc-value-date" class="form-inp">
+          <input type="text" id="mc-value" class="form-inp no-fy-limit" data-fy-ignore="true" placeholder="Enter new value..." style="display:none;">
         </div>
       </div>
       <div class="modal-footer">

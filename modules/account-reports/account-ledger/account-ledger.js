@@ -6,7 +6,7 @@
 let accountsList = [];
 let groupsList = [];
 let currentReportData = null;
-let currentScope = 'single';
+let currentScope = 'all';
 let currentFYStart = '2025-04-01';
 let currentFYEnd = '2026-03-31';
 
@@ -36,9 +36,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   initContext();
   initDateBounds();
   await loadInitialData();
-  // Auto load ledger on startup
+  // Auto load all accounts ledger on startup
   setTimeout(() => {
-    loadLedger();
+    setScope('all');
   }, 100);
 });
 
@@ -519,7 +519,7 @@ function renderContinuousLedger(data, fromDate, toDate) {
     // 1. Account Section Banner (Clean Navy/Slate Bar)
     html += `
       <tr class="row-acc-banner">
-        <td colspan="8">
+        <td colspan="7">
           <div style="display:flex; justify-content:space-between; align-items:center;">
             <div>
               <span style="background:rgba(255,255,255,0.2); padding:2px 8px; border-radius:3px; font-weight:800; margin-right:6px;">[ ${escHtml(acc.accCode)} ]</span>
@@ -543,8 +543,7 @@ function renderContinuousLedger(data, fromDate, toDate) {
         <tr class="row-opening" style="background:#f8fafc;">
           <td><strong>${opDateStr}</strong></td>
           <td><div style="text-align:left;"><span class="badge-vtype" style="background:#e0e7ff;color:#3730a3;">PREV YEAR</span></div></td>
-          <td><strong>PREV. YEAR BALANCE</strong></td>
-          <td colspan="2" style="font-size:10px; color:#475569;">Previous year balance (comparative reference only)</td>
+          <td colspan="2" style="font-size:10px; color:#475569;"><strong>PREV. YEAR BALANCE</strong> — Previous year balance (comparative reference only)</td>
           <td class="td-num val-debit">${acc.grpMainId === 4 && prAmt > 0 ? formatAmount(prAmt) : '—'}</td>
           <td class="td-num val-credit">${acc.grpMainId === 3 && prAmt > 0 ? formatAmount(prAmt) : '—'}</td>
           <td class="td-num" style="font-weight:800; color:#475569;">${prAmt > 0 ? `${formatAmount(prAmt)} ${prType}` : '0.00 ' + prType}</td>
@@ -555,8 +554,7 @@ function renderContinuousLedger(data, fromDate, toDate) {
         <tr class="row-opening">
           <td><strong>${opDateStr}</strong></td>
           <td><div style="text-align:left;"><span class="badge-vtype" style="background:#bbf7d0;color:#14532d;">OPENING</span></div></td>
-          <td><strong>OPENING BALANCE B/F</strong></td>
-          <td colspan="2" style="font-size:10px; color:#166534;">Initial balance brought forward</td>
+          <td colspan="2" style="font-size:10px; color:#166534;"><strong>OPENING BALANCE B/F</strong> — Initial balance brought forward</td>
           <td class="td-num val-debit">${opType === 'Dr' && opAmt > 0 ? formatAmount(opAmt) : '—'}</td>
           <td class="td-num val-credit">${opType === 'Cr' && opAmt > 0 ? formatAmount(opAmt) : '—'}</td>
           <td class="td-num" style="font-weight:800; color:#166534;">${formatAmount(opAmt)} ${opType}</td>
@@ -568,7 +566,7 @@ function renderContinuousLedger(data, fromDate, toDate) {
     if (txs.length === 0) {
       html += `
         <tr>
-          <td colspan="8" style="text-align:center; padding:12px; color:#64748b; font-style:italic;">
+          <td colspan="7" style="text-align:center; padding:12px; color:#64748b; font-style:italic;">
             No transactions recorded for this account in the selected period.
           </td>
         </tr>
@@ -592,11 +590,6 @@ function renderContinuousLedger(data, fromDate, toDate) {
               </div>
             </td>
             <td>
-              <span class="contra-tag" title="${escHtml(formatContraAccount(t.contraAccount || '—'))}">
-                ${escHtml(formatContraAccount(t.contraAccount || '—'))}
-              </span>
-            </td>
-            <td>
               <div style="font-weight:600; color:#1e293b;">${escHtml(t.personName || t.narration || '—')}</div>
               ${t.personName && t.narration && t.narration !== t.personName ? `<div style="font-size:10px; color:#64748b; margin-top:1px;">${escHtml(t.narration)}</div>` : ''}
             </td>
@@ -612,14 +605,14 @@ function renderContinuousLedger(data, fromDate, toDate) {
     // 4. Closing Balance Row
     html += `
       <tr class="row-closing">
-        <td colspan="5" style="text-align:right; font-weight:800; text-transform:uppercase;">
+        <td colspan="4" style="text-align:right; font-weight:800; text-transform:uppercase;">
           Closing Balance C/F : [ ${escHtml(acc.accCode)} ] ${escHtml(acc.accName)}
         </td>
         <td class="td-num val-debit" style="font-weight:800;">${formatAmount(acc.totalDebit || 0)}</td>
         <td class="td-num val-credit" style="font-weight:800;">${formatAmount(acc.totalCredit || 0)}</td>
         <td class="td-num" style="font-weight:800; color:var(--primary);">${formatAmount(closeAmt)} ${closeType}</td>
       </tr>
-      <tr class="row-divider"><td colspan="8"></td></tr>
+      <tr class="row-divider"><td colspan="7"></td></tr>
     `;
   });
 
@@ -627,7 +620,7 @@ function renderContinuousLedger(data, fromDate, toDate) {
   if (accounts.length > 1) {
     html += `
       <tr class="row-grand-total">
-        <td colspan="5" style="text-align:right; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">
+        <td colspan="4" style="text-align:right; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">
           GRAND TOTAL (All ${accounts.length} Accounts) :
         </td>
         <td class="td-num" style="color:#86efac !important; font-weight:800;">${formatAmount(totalDr)}</td>
@@ -735,7 +728,7 @@ function exportToExcel() {
 
   currentReportData.accounts.forEach(acc => {
     rows.push([`"ACCOUNT: [${acc.accCode}] ${acc.accName}"`, `"{ ${getMainGroupName(acc.grpMainId)} } - { ${acc.grpName || ''} }"`]);
-    rows.push(['"Date"', '"Voucher No"', '"Voucher Type"', '"Contra Account"', '"Particulars / Narration"', '"Cheque / Ref"', '"Debit (Rs)"', '"Credit (Rs)"', '"Running Balance (Rs)"', '"Dr/Cr"']);
+    rows.push(['"Date"', '"Voucher No"', '"Voucher Type"', '"Particulars / Narration"', '"Cheque / Ref"', '"Debit (Rs)"', '"Credit (Rs)"', '"Running Balance (Rs)"', '"Dr/Cr"']);
 
     // Opening / Prev Year Row
     const isNominal = (acc.grpMainId === 3 || acc.grpMainId === 4);
@@ -749,8 +742,7 @@ function exportToExcel() {
         `"${formatDateDMY(fromDate)}"`,
         '""',
         '"PREV YEAR"',
-        '"PREV. YEAR BALANCE"',
-        '"Previous Year Balance (Comparative Reference)"',
+        '"PREV. YEAR BALANCE - Previous Year Balance (Comparative Reference)"',
         '""',
         acc.grpMainId === 4 ? prAmt.toFixed(2) : '0.00',
         acc.grpMainId === 3 ? prAmt.toFixed(2) : '0.00',
@@ -762,8 +754,7 @@ function exportToExcel() {
         `"${formatDateDMY(fromDate)}"`,
         '""',
         '"OPENING"',
-        '"OPENING BALANCE B/F"',
-        '"Initial Balance Brought Forward"',
+        '"OPENING BALANCE B/F - Initial Balance Brought Forward"',
         '""',
         opType === 'Dr' ? opAmt.toFixed(2) : '0.00',
         opType === 'Cr' ? opAmt.toFixed(2) : '0.00',
@@ -778,12 +769,14 @@ function exportToExcel() {
       if (!vNo || vNo.toUpperCase() === 'MEMBER BILL') {
         vNo = t.billNo || t.refNo || (t.voucherType === 'Member Bill' ? 'MBIL' : '');
       }
+      const partText = (t.personName && t.narration && t.narration !== t.personName)
+        ? `${t.personName} - ${t.narration}`
+        : (t.personName || t.narration || '');
       rows.push([
         `"${formatDateDMY(t.voucherDate)}"`,
         `"${vNo}"`,
         `"${t.voucherType || ''}"`,
-        `"${(formatContraAccount(t.contraAccount || '')).replace(/"/g, '""')}"`,
-        `"${(t.narration || '').replace(/"/g, '""')}"`,
+        `"${partText.replace(/"/g, '""')}"`,
         `"${(t.chqNo ? 'Chq: ' + t.chqNo : '').replace(/"/g, '""')}"`,
         (t.debit || 0).toFixed(2),
         (t.credit || 0).toFixed(2),
@@ -798,7 +791,6 @@ function exportToExcel() {
       '""',
       '""',
       `"CLOSING BALANCE: [${acc.accCode}]"`,
-      '""',
       '""',
       '""',
       (acc.totalDebit || 0).toFixed(2),

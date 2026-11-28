@@ -498,26 +498,31 @@
         const instrEl = document.getElementById('btm-instruction-text');
         if (instrEl) {
           if (isGstEnabled) {
-            instrEl.innerHTML = 'Configure bill heads, display names, GST categories and threshold applicability. Use <b>↑ / ↓</b> to reorder rows.';
+            instrEl.innerHTML = 'Configure bill heads, GST categories and threshold applicability. Use <b>↑ / ↓</b> to reorder rows.';
           } else {
-            instrEl.innerHTML = 'Configure bill heads and display names. GST is not applicable for this society (view-only). Use <b>↑ / ↓</b> to reorder rows.';
+            instrEl.innerHTML = 'Configure bill heads. GST is not applicable for this society. Use <b>↑ / ↓</b> to reorder rows.';
           }
         }
         if (theadRow) {
-          const gstThClass = !isGstEnabled ? ' class="td-center btm-gst-disabled-th" title="GST configuration is disabled for Non-GST societies"' : ' class="td-center"';
-          theadRow.innerHTML = `
+          let thHtml = `
             <th style="width:45px;" class="td-center">Sr. No.</th>
             <th style="width:95px;" class="th-left">Account Code</th>
             <th class="th-left" style="min-width:140px;">Account Head<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Ledger Name)</span></th>
-            <th class="th-left" style="min-width:140px;">Display Name<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(On Bill)</span></th>
-            <th style="width:130px;"${gstThClass}>GST Category</th>
-            <th style="width:125px;"${gstThClass}>Include in ₹7,500<br>Threshold ?</th>
-            <th style="width:75px;"${gstThClass}>GST Rate<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Default 18%)</span></th>
-            <th style="width:70px;"${gstThClass}>CGST Rate<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Default 9%)</span></th>
-            <th style="width:70px;"${gstThClass}>SGST Rate<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Default 9%)</span></th>
+          `;
+          if (isGstEnabled) {
+            thHtml += `
+            <th style="width:130px;" class="td-center">GST Category</th>
+            <th style="width:125px;" class="td-center">Include in ₹7,500<br>Threshold ?</th>
+            <th style="width:75px;" class="td-center">GST Rate<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Default 18%)</span></th>
+            <th style="width:70px;" class="td-center">CGST Rate<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Default 9%)</span></th>
+            <th style="width:70px;" class="td-center">SGST Rate<br><span style="font-size:9.5px; font-weight:normal; opacity:0.85;">(Default 9%)</span></th>
+            `;
+          }
+          thHtml += `
             <th style="width:65px;" class="td-center">Reorder</th>
             <th style="width:75px;" class="td-center">Action</th>
           `;
+          theadRow.innerHTML = thHtml;
         }
 
         let html = '';
@@ -548,60 +553,37 @@
           html += '<td style="font-family:monospace; font-size:11px; color:#424242; font-weight:600;">' + (h.accCode || '—') + '</td>';
           html += '<td style="font-weight:' + (isFixed ? 'bold' : '600') + '; color:' + (isGST ? '#E65100' : (isInterest ? '#1565C0' : '#263238')) + ';">' + (h.accName || '<span style="color:#BDBDBD; font-weight:normal; font-style:italic;">(Click Edit to assign)</span>') + '</td>';
 
-          // Display Name
-          if (!isFixed) {
-            html += '<td><input type="text" class="btm-disp-input" value="' + dispVal + '" onchange="BTM.updateDisplayName(' + idx + ', this.value)" placeholder="Enter name on bill..."></td>';
-          } else {
-            html += '<td><span style="font-size:11px; color:#616161; font-weight:500;">' + (h.displayName || h.accName || '') + '</span></td>';
-          }
+          // GST Category, Threshold, Rates (only shown when GST is enabled for society)
+          if (isGstEnabled) {
+            const gstCellClass = 'td-center';
+            if (!isFixed) {
+              // GST Society: Editable and Interactive
+              html += '<td class="' + gstCellClass + '">';
+              html += '  <select class="btm-gst-cat-select ' + catClass + '" onchange="BTM.setGstCategory(' + idx + ', this.value)">';
+              html += '    <option value="Non-GST"' + (cat === 'Non-GST' ? ' selected' : '') + '>Non-GST</option>';
+              html += '    <option value="Exempt"' + (cat === 'Exempt' ? ' selected' : '') + '>Exempt</option>';
+              html += '    <option value="GST Applicable"' + (cat === 'GST Applicable' ? ' selected' : '') + '>GST Applicable</option>';
+              html += '    <option value="Both (Exempt & Applicable)"' + (isBoth ? ' selected' : '') + '>Both (Exempt &amp; Applicable)</option>';
+              html += '  </select>';
+              html += '</td>';
 
-          // GST Category, Threshold, Rates (Columns 5 through 9)
-          const gstCellClass = !isGstEnabled ? 'td-center btm-gst-disabled-cell' : 'td-center';
-          const gstCellTitle = !isGstEnabled ? ' title="GST configuration is disabled for Non-GST societies"' : '';
+              html += '<td class="' + gstCellClass + '">';
+              html += '  <span class="btm-thresh-badge ' + (incThresh ? 'yes' : 'no') + '" onclick="BTM.toggleThreshold(' + idx + ')" title="Click to toggle threshold">' + (incThresh ? 'Yes' : 'No') + '</span>';
+              html += '</td>';
 
-          if (!isGstEnabled) {
-            // Non-GST Society: Read-only, disabled and visually blurred
-            html += '<td class="' + gstCellClass + '"' + gstCellTitle + '>';
-            html += '  <select class="btm-gst-cat-select cat-nongst" disabled tabindex="-1">';
-            html += '    <option value="Non-GST" selected>Non-GST</option>';
-            html += '  </select>';
-            html += '</td>';
+              const rateTitle = isBoth ? ' title="18% if monthly maintenance exceeds ₹7,500 threshold, 0% if ≤ ₹7,500"' : '';
+              html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill"' + rateTitle + '>' + (isTaxable ? '18%' : '0%') + '</span></td>';
+              html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill"' + rateTitle + '>' + (isTaxable ? '9%' : '0%') + '</span></td>';
+              html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill"' + rateTitle + '>' + (isTaxable ? '9%' : '0%') + '</span></td>';
 
-            html += '<td class="' + gstCellClass + '"' + gstCellTitle + '>';
-            html += '  <span class="btm-thresh-badge no" tabindex="-1">No</span>';
-            html += '</td>';
-
-            html += '<td class="' + gstCellClass + '"' + gstCellTitle + '><span class="btm-rate-pill">0%</span></td>';
-            html += '<td class="' + gstCellClass + '"' + gstCellTitle + '><span class="btm-rate-pill">0%</span></td>';
-            html += '<td class="' + gstCellClass + '"' + gstCellTitle + '><span class="btm-rate-pill">0%</span></td>';
-
-          } else if (!isFixed) {
-            // GST Society: Editable and Interactive
-            html += '<td class="' + gstCellClass + '">';
-            html += '  <select class="btm-gst-cat-select ' + catClass + '" onchange="BTM.setGstCategory(' + idx + ', this.value)">';
-            html += '    <option value="Non-GST"' + (cat === 'Non-GST' ? ' selected' : '') + '>Non-GST</option>';
-            html += '    <option value="Exempt"' + (cat === 'Exempt' ? ' selected' : '') + '>Exempt</option>';
-            html += '    <option value="GST Applicable"' + (cat === 'GST Applicable' ? ' selected' : '') + '>GST Applicable</option>';
-            html += '    <option value="Both (Exempt & Applicable)"' + (isBoth ? ' selected' : '') + '>Both (Exempt &amp; Applicable)</option>';
-            html += '  </select>';
-            html += '</td>';
-
-            html += '<td class="' + gstCellClass + '">';
-            html += '  <span class="btm-thresh-badge ' + (incThresh ? 'yes' : 'no') + '" onclick="BTM.toggleThreshold(' + idx + ')" title="Click to toggle threshold">' + (incThresh ? 'Yes' : 'No') + '</span>';
-            html += '</td>';
-
-            const rateTitle = isBoth ? ' title="18% if monthly maintenance exceeds ₹7,500 threshold, 0% if ≤ ₹7,500"' : '';
-            html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill"' + rateTitle + '>' + (isTaxable ? '18%' : '0%') + '</span></td>';
-            html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill"' + rateTitle + '>' + (isTaxable ? '9%' : '0%') + '</span></td>';
-            html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill"' + rateTitle + '>' + (isTaxable ? '9%' : '0%') + '</span></td>';
-
-          } else {
-            // GST Society: Fixed Row (Interest / CGST / SGST)
-            html += '<td class="' + gstCellClass + '"><span style="font-size:10.5px; font-weight:bold; color:#757575;">' + cat + '</span></td>';
-            html += '<td class="' + gstCellClass + '"><span style="color:#9E9E9E; font-size:11px;">No</span></td>';
-            html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill">' + (isTaxable ? '18%' : '0%') + '</span></td>';
-            html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill">' + (isTaxable ? '9%' : '0%') + '</span></td>';
-            html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill">' + (isTaxable ? '9%' : '0%') + '</span></td>';
+            } else {
+              // GST Society: Fixed Row (Interest / CGST / SGST)
+              html += '<td class="' + gstCellClass + '"><span style="font-size:10.5px; font-weight:bold; color:#757575;">' + cat + '</span></td>';
+              html += '<td class="' + gstCellClass + '"><span style="color:#9E9E9E; font-size:11px;">No</span></td>';
+              html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill">' + (isTaxable ? '18%' : '0%') + '</span></td>';
+              html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill">' + (isTaxable ? '9%' : '0%') + '</span></td>';
+              html += '<td class="' + gstCellClass + '"><span class="btm-rate-pill">' + (isTaxable ? '9%' : '0%') + '</span></td>';
+            }
           }
 
           // Reorder buttons (Move up / down)
@@ -639,8 +621,7 @@
             <th style="width:68px;">Action</th>
             <th style="width:72px;" class="th-left">Acct Code</th>
             <th class="th-left">Account Name</th>
-            <th style="width:64px;" class="btm-gst-col">GST App.</th>
-            <th style="width:64px;" class="btm-gst-col">GST Exem.</th>
+            ${isGstEnabled ? '<th style="width:64px;" class="btm-gst-col">GST App.</th><th style="width:64px;" class="btm-gst-col">GST Exem.</th>' : ''}
           `;
         }
 
@@ -662,8 +643,10 @@
 
           html += '<td style="font-family:monospace; font-size:10px; color:#444;">' + (h.accCode || '') + '</td>';
           html += '<td style="font-weight:' + (isFixed ? 'bold' : 'normal') + '; color:' + (isGST ? '#F57F17' : (isInterest ? '#1565C0' : '#424242')) + ';">' + (h.accName || '') + '</td>';
-          html += '<td class="td-center btm-gst-col"><input type="checkbox" class="btm-gst-chk" ' + (h.gstApp ? 'checked' : '') + ' onchange="BTM.setGST(' + idx + ',\'app\', this.checked)" ' + (isFixed ? 'disabled' : '') + ' title="GST Applicable"></td>';
-          html += '<td class="td-center btm-gst-col"><input type="checkbox" class="btm-gst-chk" ' + (h.gstExm ? 'checked' : '') + ' onchange="BTM.setGST(' + idx + ',\'exm\', this.checked)" ' + (isFixed ? 'disabled' : '') + ' title="GST Exempt Criteria"></td>';
+          if (isGstEnabled) {
+            html += '<td class="td-center btm-gst-col"><input type="checkbox" class="btm-gst-chk" ' + (h.gstApp ? 'checked' : '') + ' onchange="BTM.setGST(' + idx + ',\'app\', this.checked)" ' + (isFixed ? 'disabled' : '') + ' title="GST Applicable"></td>';
+            html += '<td class="td-center btm-gst-col"><input type="checkbox" class="btm-gst-chk" ' + (h.gstExm ? 'checked' : '') + ' onchange="BTM.setGST(' + idx + ',\'exm\', this.checked)" ' + (isFixed ? 'disabled' : '') + ' title="GST Exempt Criteria"></td>';
+          }
           html += '</tr>';
         });
 

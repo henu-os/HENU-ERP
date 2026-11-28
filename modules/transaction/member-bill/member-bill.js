@@ -1702,7 +1702,7 @@
         }
       }
       if (prin <= 0) prin = m.opPrincipal || m.opPrin || 0;
-      if (prin <= 0 && interest <= 0) return;
+      if (prin <= 0) return;
 
       var newBill = {
         billId: Date.now() + idx,
@@ -1810,37 +1810,88 @@
     renderBillsTable();
   };
 
+  window.onMultiChangeFieldChange = function () {
+    var field = document.getElementById('mc-field').value;
+    var dateInp = document.getElementById('mc-value-date');
+    var textInp = document.getElementById('mc-value');
+    if (field === 'dueDate' || field === 'billDate') {
+      if (dateInp) { dateInp.style.display = ''; dateInp.value = ''; }
+      if (textInp) { textInp.style.display = 'none'; textInp.value = ''; }
+    } else {
+      if (dateInp) { dateInp.style.display = 'none'; dateInp.value = ''; }
+      if (textInp) {
+        textInp.style.display = '';
+        textInp.value = '';
+        textInp.placeholder = (field === 'period') ? 'e.g. SEPTEMBER 2026' : 'Enter new narration...';
+      }
+    }
+  };
+
   window.openMultiChangeModal = function () {
     document.getElementById('mc-from').value = '';
     document.getElementById('mc-to').value = '';
-    document.getElementById('mc-value').value = '';
+    onMultiChangeFieldChange();
     document.getElementById('modal-multi-change').style.display = 'flex';
   };
 
-  window.runMultiChange = function () {
-    var fromNo = (document.getElementById('mc-from').value || '').trim().toLowerCase();
-    var toNo = (document.getElementById('mc-to').value || '').trim().toLowerCase();
+  window.runMultiChange = async function () {
+    var fromNo = (document.getElementById('mc-from').value || '').trim();
+    var toNo = (document.getElementById('mc-to').value || '').trim();
     var field = document.getElementById('mc-field').value;
-    var newVal = document.getElementById('mc-value').value;
+    var isDateField = (field === 'dueDate' || field === 'billDate');
+    var newValEl = isDateField ? document.getElementById('mc-value-date') : document.getElementById('mc-value');
+    var newVal = (newValEl && newValEl.value ? newValEl.value : '').trim();
 
     if (!fromNo || !toNo || !newVal) {
       toast('Please fill in From Bill No, To Bill No, and New Value.', false);
       return;
     }
 
-    var updatedCount = 0;
-    bills.forEach(function (b) {
-      var no = (b.billNo || '').toLowerCase();
-      if (no >= fromNo && no <= toNo) {
-        b[field] = newVal;
-        updatedCount++;
-      }
-    });
+    if (field === 'billDate' && typeof isInActiveFY === 'function' && !isInActiveFY(newVal)) {
+      var fyRange = (typeof getFYDateRange === 'function') ? getFYDateRange() : null;
+      alert('Bill Date must fall within the current Financial Year' + (fyRange ? ' (' + formatDate(fyRange.startDate) + ' to ' + formatDate(fyRange.endDate) + ')' : '') + '.');
+      return;
+    }
 
-    localStorage.setItem('jeevika_member_bills_' + getActiveSocietyId(), JSON.stringify(bills));
-    closeModal('modal-multi-change');
-    toast('Updated ' + field + ' for ' + updatedCount + ' bill(s).', true);
-    renderBillsTable();
+    var sid = parseInt(getActiveSocietyId(), 10);
+    var fyid = parseInt(getFyId(), 10);
+
+    try {
+      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/multi-change';
+      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+      var headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({
+          societyId: sid,
+          fyId: fyid,
+          billType: activeBillType || 'ALL',
+          fromBillNo: fromNo,
+          toBillNo: toNo,
+          field: field,
+          newValue: newVal
+        })
+      });
+
+      var json = await res.json();
+      if (res.ok && json && json.success) {
+        closeModal('modal-multi-change');
+        toast(json.message || 'Updated bills in range successfully.', true);
+        await loadBills();
+        return;
+      } else {
+        toast((json && json.message) || 'Failed to update bills in range.', false);
+        return;
+      }
+    } catch (e) {
+      console.warn('Multi-change API error:', e);
+      toast('Failed to connect to billing service.', false);
+      return;
+    }
   };
 
   window.closeModal = function (id) {
