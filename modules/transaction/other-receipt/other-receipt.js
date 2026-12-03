@@ -397,11 +397,11 @@
       html += '<tr class="' + (isSel ? 'row-active' : '') + '" data-id="'+(b.receiptId||b.voucherId||b.voucherNo||'')+'" onclick="selectReceiptRow(this.dataset.id, this)" ondblclick="editSelectedReceipt(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#1565C0;">' + escHtml(b.voucherNo || '') + '</td>' +
-        '<td>' + escHtml(b.voucherDate || '') + '</td>' +
+        '<td>' + escHtml(formatDate(b.voucherDate)) + '</td>' +
         '<td>' + escHtml(b.cashBank || '—') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#1565C0; font-family:\'Consolas\', monospace;">' + amt.toFixed(2) + '</td>' +
         '<td>' + escHtml(b.chqNo || '-') + '</td>' +
-        '<td>' + escHtml(b.chqDate || '-') + '</td>' +
+        '<td>' + escHtml(formatDate(b.chqDate) || '-') + '</td>' +
         '<td>' + escHtml(b.billNo || '-') + '</td>' +
         '<td style="font-weight:700; color:#0f172a;">' + escHtml(b.paidTo || b.personName || '—') + '</td>' +
         '<td>' + escHtml(b.particular1 || '') + '</td>' +

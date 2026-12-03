@@ -466,14 +466,14 @@
       html += '<tr class="' + (isSel ? 'selected' : '') + '" data-id="'+(r.receiptId||r.voucherId||r.receiptNo||r.voucherNo||'')+'" onclick="selectReceiptRow(this.dataset.id, this)" ondblclick="editSelectedReceipt(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#1565C0;">' + (r.receiptNo || '') + '</td>' +
-        '<td>' + (r.receiptDate || '') + '</td>' +
+        '<td>' + formatDate(r.receiptDate) + '</td>' +
         (showBt ? '<td style="text-align:center;">' + btBadge + '</td>' : '') +
         '<td>' + (r.cashBank || 'Cash In Hand') + '</td>' +
         '<td style="text-align:center; font-weight:600;">' + (r.flatNo || r.wingFlat || '—') + '</td>' +
         '<td style="font-weight:700;">' + (r.memberName || r.personName || '') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#1565C0;">' + amt.toFixed(2) + '</td>' +
         '<td>' + (r.chqNo || '—') + '</td>' +
-        '<td>' + (r.chqDate || '—') + '</td>' +
+        '<td>' + (formatDate(r.chqDate) || '—') + '</td>' +
         '<td>' + (r.bankName || '—') + '</td>' +
         '<td>' + (r.billNo || '—') + '</td>' +
         '<td>' + escHtml(cleanParticulars(r.particular1)) + '</td>' +

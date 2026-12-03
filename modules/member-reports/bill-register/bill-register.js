@@ -210,7 +210,7 @@
       totTax += Number(b.totalGst || 0);
       totPrin += Number(b.principal || 0);
       totInt += Number(b.interest || 0);
-      totArr += Number(b.arrears || 0);
+      totArr += Number(b.totalArrears ?? b.arrears ?? 0);
       grandTotal += Number(b.totalBill || 0);
     });
 
@@ -261,7 +261,7 @@
     // Calculate Column Totals
     const headTotals = {};
     heads.forEach(h => { headTotals[h.name] = 0; });
-    let totPrin = 0, totInt = 0, totCur = 0, totArr = 0, totNet = 0;
+    let totPrin = 0, totInt = 0, totCur = 0, totArr = 0, totArrInt = 0, totTotalArr = 0, totNet = 0;
 
     bills.forEach(b => {
       heads.forEach(h => {
@@ -271,12 +271,17 @@
       totInt += Number(b.interest || 0);
       totCur += Number(b.currentTotal || (b.principal + b.interest) || 0);
       totArr += Number(b.arrears || 0);
+      totArrInt += Number(b.arrearsInt || 0);
+      totTotalArr += Number(b.totalArrears ?? ((b.arrears || 0) + (b.arrearsInt || 0)));
       totNet += Number(b.totalBill || 0);
     });
 
     const rowsHtml = bills.map((b, idx) => {
       const typeBadgeClass = (b.billType || '').toLowerCase().includes('repair') ? 'badge-repair' : 'badge-maint';
       const arrClass = b.arrears < 0 ? 'text-advance' : (b.arrears > 0 ? 'text-due' : '');
+      const arrIntVal = Number(b.arrearsInt || 0);
+      const totalArrVal = Number(b.totalArrears ?? (Number(b.arrears || 0) + arrIntVal));
+      const totalArrClass = totalArrVal < 0 ? 'text-advance' : (totalArrVal > 0 ? 'text-due' : '');
 
       const headCells = heads.map(h => {
         const val = Number(b.headAmounts?.[h.name] || 0);
@@ -298,6 +303,8 @@
           <td class="right">${Number(b.interest) > 0 ? HenuOsReportEngine.formatINR(b.interest) : '-'}</td>
           <td class="right font-bold">${HenuOsReportEngine.formatINR(b.currentTotal || (b.principal + b.interest))}</td>
           <td class="right ${arrClass}">${HenuOsReportEngine.formatINR(b.arrears)}</td>
+          <td class="right">${arrIntVal !== 0 ? HenuOsReportEngine.formatINR(arrIntVal) : '-'}</td>
+          <td class="right font-semibold ${totalArrClass}">${totalArrVal !== 0 ? HenuOsReportEngine.formatINR(totalArrVal) : '-'}</td>
           <td class="right font-bold" style="color:var(--br-primary); font-size:7.8pt;">${HenuOsReportEngine.formatINR(b.totalBill)}</td>
         </tr>
       `;
@@ -340,6 +347,8 @@
                 <th class="right" style="background:#1e40af;">Interest (₹)</th>
                 <th class="right" style="background:#1e40af;">Total (₹)</th>
                 <th class="right" style="background:#1e40af;">Arrears (₹)</th>
+                <th class="right" style="background:#1e40af;">Arrears Int (₹)</th>
+                <th class="right" style="background:#1e40af;">Total Arrears (₹)</th>
                 <th class="right" style="background:#0f172a;">Total Bill (₹)</th>
               </tr>
             </thead>
@@ -353,6 +362,8 @@
                 <td class="right font-bold">${HenuOsReportEngine.formatINR(totInt)}</td>
                 <td class="right font-bold">${HenuOsReportEngine.formatINR(totCur)}</td>
                 <td class="right font-bold">${HenuOsReportEngine.formatINR(totArr)}</td>
+                <td class="right font-bold">${HenuOsReportEngine.formatINR(totArrInt)}</td>
+                <td class="right font-bold">${HenuOsReportEngine.formatINR(totTotalArr)}</td>
                 <td class="right font-bold" style="font-size:8.2pt;">₹ ${HenuOsReportEngine.formatINR(totNet)}</td>
               </tr>
             </tbody>
@@ -388,6 +399,9 @@
       return list.map((b, idx) => {
         const typeBadgeClass = (b.billType || '').toLowerCase().includes('repair') ? 'badge-repair' : 'badge-maint';
         const arrClass = b.arrears < 0 ? 'text-advance' : (b.arrears > 0 ? 'text-due' : '');
+        const arrIntVal = Number(b.arrearsInt || 0);
+        const totalArrVal = Number(b.totalArrears ?? (Number(b.arrears || 0) + arrIntVal));
+        const totalArrClass = totalArrVal < 0 ? 'text-advance' : (totalArrVal > 0 ? 'text-due' : '');
 
         const exemptCells = exemptHeads.map(h => {
           const val = Number(b.headAmounts?.[h.name] || 0);
@@ -417,7 +431,10 @@
             <td class="right">${Number(b.cgst) > 0 ? HenuOsReportEngine.formatINR(b.cgst) : '-'}</td>
             <td class="right">${Number(b.sgst) > 0 ? HenuOsReportEngine.formatINR(b.sgst) : '-'}</td>
             <td class="right font-semibold" style="background:#fef3c7;">${Number(b.totalGst) > 0 ? HenuOsReportEngine.formatINR(b.totalGst) : '-'}</td>
+            <td class="right">${Number(b.interest) > 0 ? HenuOsReportEngine.formatINR(b.interest) : '-'}</td>
             <td class="right ${arrClass}">${Number(b.arrears) !== 0 ? HenuOsReportEngine.formatINR(b.arrears) : '-'}</td>
+            <td class="right">${arrIntVal !== 0 ? HenuOsReportEngine.formatINR(arrIntVal) : '-'}</td>
+            <td class="right font-semibold ${totalArrClass}">${totalArrVal !== 0 ? HenuOsReportEngine.formatINR(totalArrVal) : '-'}</td>
             <td class="right font-bold" style="color:var(--br-primary); font-size:7.8pt;">${HenuOsReportEngine.formatINR(b.totalBill)}</td>
           </tr>
         `;
@@ -429,7 +446,7 @@
       exemptHeads.forEach(h => { eTotals[h.name] = 0; });
       serviceHeads.forEach(h => { sTotals[h.name] = 0; });
 
-      let totEx = 0, totTaxable = 0, totCgst = 0, totSgst = 0, totGst = 0, totArr = 0, totNet = 0;
+      let totEx = 0, totTaxable = 0, totCgst = 0, totSgst = 0, totGst = 0, totInt = 0, totArr = 0, totArrInt = 0, totTotalArr = 0, totNet = 0;
 
       list.forEach(b => {
         exemptHeads.forEach(h => { eTotals[h.name] += Number(b.headAmounts?.[h.name] || 0); });
@@ -439,11 +456,14 @@
         totCgst += Number(b.cgst || 0);
         totSgst += Number(b.sgst || 0);
         totGst += Number(b.totalGst || 0);
+        totInt += Number(b.interest || 0);
         totArr += Number(b.arrears || 0);
+        totArrInt += Number(b.arrearsInt || 0);
+        totTotalArr += Number(b.totalArrears ?? (Number(b.arrears || 0) + Number(b.arrearsInt || 0)));
         totNet += Number(b.totalBill || 0);
       });
 
-      return { eTotals, sTotals, totEx, totTaxable, totCgst, totSgst, totGst, totArr, totNet };
+      return { eTotals, sTotals, totEx, totTaxable, totCgst, totSgst, totGst, totInt, totArr, totArrInt, totTotalArr, totNet };
     }
 
     function renderSubtotalRow(label, sub, cssClass = 'tr-subtotal-row') {
@@ -460,7 +480,10 @@
           <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totCgst)}</td>
           <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totSgst)}</td>
           <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totGst)}</td>
+          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totInt)}</td>
           <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totArr)}</td>
+          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totArrInt)}</td>
+          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totTotalArr)}</td>
           <td class="right font-bold" style="font-size:8.2pt;">₹ ${HenuOsReportEngine.formatINR(sub.totNet)}</td>
         </tr>
       `;
@@ -500,7 +523,7 @@
                 <th colspan="${exemptHeads.length + 1}" class="th-grp-exempt">GST EXEMPT STATUTORY HEADS</th>
                 <th colspan="${serviceHeads.length + 1}" class="th-grp-services">MAINTENANCE & TAXABLE SERVICES</th>
                 <th colspan="3" class="th-grp-tax">GST BREAKUP</th>
-                <th colspan="2" class="center">FINAL SETTLEMENT</th>
+                <th colspan="5" class="center">FINAL SETTLEMENT</th>
               </tr>
               <!-- Sub Header -->
               <tr>
@@ -528,7 +551,10 @@
                 <th class="right" style="background:#92400e;">Total GST (₹)</th>
 
                 <!-- Settlement -->
+                <th class="right" style="background:#475569;">Interest (₹)</th>
                 <th class="right" style="background:#475569;">Arrears (₹)</th>
+                <th class="right" style="background:#475569;">Arrears Int (₹)</th>
+                <th class="right" style="background:#475569;">Total Arrears (₹)</th>
                 <th class="right" style="background:#0f172a;">Total Bill (₹)</th>
               </tr>
             </thead>
@@ -536,7 +562,7 @@
               <!-- SECTION 1: TOTAL-GST (B2B / Registered Members / Commercial) -->
               ${gstBills.length > 0 ? `
                 <tr class="tr-section-header">
-                  <td colspan="${9 + exemptHeads.length + 1 + serviceHeads.length + 1 + 3 + 2}">
+                  <td colspan="${9 + exemptHeads.length + 1 + serviceHeads.length + 1 + 3 + 5}">
                     <i class="bi bi-briefcase-fill text-primary"></i> <b>REGISTERED / COMMERCIAL MEMBERS (TOTAL-GST)</b> — ${gstBills.length} Bill(s)
                   </td>
                 </tr>
@@ -547,7 +573,7 @@
               <!-- SECTION 2: TOTAL-NON GST (B2C / Residential Members) -->
               ${nonGstBills.length > 0 ? `
                 <tr class="tr-section-header">
-                  <td colspan="${9 + exemptHeads.length + 1 + serviceHeads.length + 1 + 3 + 2}">
+                  <td colspan="${9 + exemptHeads.length + 1 + serviceHeads.length + 1 + 3 + 5}">
                     <i class="bi bi-people-fill text-primary"></i> <b>RESIDENTIAL MEMBERS (TOTAL-NON GST)</b> — ${nonGstBills.length} Bill(s)
                   </td>
                 </tr>
@@ -616,12 +642,14 @@
         ...serviceHeads.map(h => h.name),
         'Taxable Base',
         'CGST', 'SGST', 'Total GST',
-        'Arrears', 'Total Bill'
+        'Interest', 'Arrears', 'Arrears Int', 'Total Arrears', 'Total Bill'
       ];
       rows.push(headerRow);
 
       const addRowsForList = (list) => {
         list.forEach((b, idx) => {
+          const arrInt = Number(b.arrearsInt || 0);
+          const totArr = Number(b.totalArrears ?? (Number(b.arrears || 0) + arrInt));
           rows.push([
             idx + 1,
             b.billDate,
@@ -639,7 +667,10 @@
             Number(b.cgst || 0),
             Number(b.sgst || 0),
             Number(b.totalGst || 0),
+            Number(b.interest || 0),
             Number(b.arrears || 0),
+            arrInt,
+            totArr,
             Number(b.totalBill || 0)
           ]);
         });
@@ -661,11 +692,13 @@
       const headerRow = [
         'No', 'Bill Date', 'Bill No', 'Unit', 'Member Name', 'Bill Type', 'Area', 'Period',
         ...heads.map(h => h.name),
-        'Principal', 'Interest', 'Total', 'Arrears', 'Total Bill'
+        'Principal', 'Interest', 'Total', 'Arrears', 'Arrears Int', 'Total Arrears', 'Total Bill'
       ];
       rows.push(headerRow);
 
       bills.forEach((b, idx) => {
+        const arrInt = Number(b.arrearsInt || 0);
+        const totArr = Number(b.totalArrears ?? (Number(b.arrears || 0) + arrInt));
         rows.push([
           idx + 1,
           b.billDate,
@@ -680,6 +713,8 @@
           Number(b.interest || 0),
           Number(b.currentTotal || (b.principal + b.interest)),
           Number(b.arrears || 0),
+          arrInt,
+          totArr,
           Number(b.totalBill || 0)
         ]);
       });
@@ -699,7 +734,9 @@
     try {
       const d = new Date(dStr);
       if (isNaN(d.getTime())) return dStr;
-      return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      return `${dd}-${mm}-${d.getFullYear()}`;
     } catch {
       return dStr;
     }

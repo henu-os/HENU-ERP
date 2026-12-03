@@ -400,11 +400,11 @@
       html += '<tr class="' + (isSel ? 'row-active' : '') + '" data-id="'+(b.jvId||b.voucherId||b.voucherNo||'')+'" onclick="selectJvRow(this.dataset.id, this)" ondblclick="editSelectedJv(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#0D47A1;">' + (b.voucherNo || '') + '</td>' +
-        '<td>' + (b.voucherDate || '') + '</td>' +
+        '<td>' + formatDate(b.voucherDate) + '</td>' +
         '<td>' + (b.cashBank || '-') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#0D47A1; font-family:\'Consolas\', monospace;">' + amt.toFixed(2) + '</td>' +
         '<td>' + (b.chqNo || '-') + '</td>' +
-        '<td>' + (b.chqDate || '-') + '</td>' +
+        '<td>' + (formatDate(b.chqDate) || '-') + '</td>' +
         '<td>' + (b.billNo || '-') + '</td>' +
         '<td style="font-weight:700;">' + (b.personName || '—') + '</td>' +
         '<td>' + (b.particular1 || '-') + '</td>' +

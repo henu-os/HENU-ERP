@@ -349,7 +349,7 @@
       html += '<tr class="' + (isSel ? 'selected' : '') + '" data-id="'+(b.dnId||b.voucherId||b.dnNo||b.voucherNo||'')+'" onclick="selectDebitNoteRow(this.dataset.id, this)" ondblclick="editSelectedDebitNote(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#1565C0;">' + (b.dnNo || '') + '</td>' +
-        '<td>' + (b.dnDate || '') + '</td>' +
+        '<td>' + formatDate(b.dnDate) + '</td>' +
         (showBt ? '<td style="text-align:center;">' + btBadge + '</td>' : '') +
         '<td>' + (b.memberCode || b.memCode || '') + '</td>' +
         '<td style="font-weight:700;">' + (b.memberName || b.memName || '') + '</td>' +
@@ -357,7 +357,7 @@
         '<td style="text-align:right; font-weight:700;">' + (b.principalAmount || 0).toFixed(2) + '</td>' +
         '<td style="text-align:right;">' + (b.interestAmount || 0).toFixed(2) + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#1565C0;">' + (b.totalAmount || 0).toFixed(2) + '</td>' +
-        '<td>' + (b.dueDate || '') + '</td>' +
+        '<td>' + formatDate(b.dueDate) + '</td>' +
         '<td>' + escHtml(cleanParticulars(b.particular1)) + '</td>' +
         '<td>' + escHtml(cleanParticulars(b.particular2)) + '</td>' +
         '<td style="text-align:center;">' + statusBadge + '</td>' +

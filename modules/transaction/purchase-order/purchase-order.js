@@ -375,11 +375,11 @@
       html += '<tr class="' + (isSel ? 'row-active' : '') + '" data-id="'+(b.poId||b.voucherId||b.poNo||b.voucherNo||'')+'" onclick="selectPoRow(this.dataset.id, this)" ondblclick="editSelectedPo(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#0D47A1;">' + (b.poNo || '') + '</td>' +
-        '<td>' + (b.poDate || '') + '</td>' +
+        '<td>' + formatDate(b.poDate) + '</td>' +
         '<td style="font-weight:700;">' + (b.vendorName || b.personName || '—') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#0D47A1; font-family:\'Consolas\', monospace;">' + amt.toFixed(2) + '</td>' +
         '<td>' + (b.invNo || '-') + '</td>' +
-        '<td>' + (b.invDate || '-') + '</td>' +
+        '<td>' + (formatDate(b.invDate) || '-') + '</td>' +
         '<td>' + (b.period || '-') + '</td>' +
         '<td>' + (b.narration || b.particular1 || '-') + '</td>' +
         '<td style="text-align:center; font-weight:800; color:#2E7D32;">' + (b.status || 'BOOKED') + '</td>' +

@@ -176,7 +176,7 @@
       html += '<tr class="' + (isSel ? 'row-active' : '') + '" onclick="selectVoucherRow(\'' + escHtml(vNo) + '\')">' +
         '<td>' + escHtml(v.voucherType || 'JV') + '</td>' +
         '<td style="font-weight:700; color:#0D47A1;">' + escHtml(v.voucherNo || '-') + '</td>' +
-        '<td>' + escHtml(v.voucherDate || '-') + '</td>' +
+        '<td>' + escHtml(formatDate(v.voucherDate) || '-') + '</td>' +
         '<td>' + escHtml(v.chqNo || '-') + '</td>' +
         '<td>' + escHtml(v.billNo || '-') + '</td>' +
         '<td>' + escHtml(v.personName || '-') + '</td>' +

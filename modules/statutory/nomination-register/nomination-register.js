@@ -37,7 +37,7 @@
     var dd = String(today.getDate()).padStart(2, '0');
     var mm = String(today.getMonth() + 1).padStart(2, '0');
     var yyyy = today.getFullYear();
-    var dateStr = dd + '/' + mm + '/' + yyyy;
+    var dateStr = dd + '-' + mm + '-' + yyyy;
 
     var nameEl = document.getElementById('nr-soc-name');
     var regEl = document.getElementById('nr-soc-reg');

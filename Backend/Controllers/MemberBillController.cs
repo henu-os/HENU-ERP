@@ -273,6 +273,9 @@ namespace JeevikaERP.Controllers
             {
                 using var conn = DbHelper.GetConn();
 
+                DateTime fyStartDate = new DateTime(model.BillDate.Year, model.BillDate.Month >= 4 ? 4 : 4, 1);
+                if (model.BillDate.Month < 4) fyStartDate = new DateTime(model.BillDate.Year - 1, 4, 1);
+
                 // Validate BillDate against active FinancialYear
                 using (var fyCheckCmd = conn.CreateCommand())
                 {
@@ -283,6 +286,7 @@ namespace JeevikaERP.Controllers
                     {
                         var fyStart = Convert.ToDateTime(rFy["FYStart"]).Date;
                         var fyEnd = Convert.ToDateTime(rFy["FYEnd"]).Date;
+                        fyStartDate = fyStart;
                         var fyLabel = rFy["FYLabel"]?.ToString() ?? "";
                         var bDate = model.BillDate.Date;
                         if (bDate < fyStart || bDate > fyEnd)
@@ -406,6 +410,168 @@ namespace JeevikaERP.Controllers
             }
         }
 
+        private (string method, decimal ratePct) GetBillTypeInterestConfig(NpgsqlConnection conn, int societyId, int billTypeId)
+        {
+            string method = "M-CM";
+            decimal ratePct = 0m;
+            if (billTypeId <= 0) return (method, ratePct);
+
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT COALESCE(InterestMethod, 'M-CM') AS InterestMethod,
+                       COALESCE(InterestRate, '21%') AS InterestRate
+                FROM jeevika_erp.SocBillTypeNote
+                WHERE BillTypeId = @btId
+                ORDER BY CASE WHEN SocietyId = @sid THEN 0 ELSE 1 END, NoteId DESC
+                LIMIT 1";
+            cmd.Parameters.AddWithValue("@btId", billTypeId);
+            cmd.Parameters.AddWithValue("@sid", societyId);
+            using var r = cmd.ExecuteReader();
+            if (r.Read())
+            {
+                method = r["InterestMethod"]?.ToString()?.Trim() ?? "M-CM";
+                var rateRaw = (r["InterestRate"]?.ToString() ?? "0").Replace("%", "").Trim();
+                decimal.TryParse(rateRaw, out ratePct);
+            }
+            return (method, ratePct);
+        }
+
+        private HashSet<int> GetPriorBillMemberIds(NpgsqlConnection conn, int societyId, int billTypeId, string billTypeName)
+        {
+            var priorIds = new HashSet<int>();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT DISTINCT MemberId
+                FROM jeevika_erp.SocMemberBill
+                WHERE SocietyId = @sid
+                  AND IsDeleted = FALSE
+                  AND (
+                    (@btId > 0 AND BillTypeId = @btId)
+                    OR LOWER(TRIM(COALESCE(BillType, ''))) = LOWER(TRIM(@btype))
+                  )";
+            cmd.Parameters.AddWithValue("@sid", societyId);
+            cmd.Parameters.AddWithValue("@btId", billTypeId);
+            cmd.Parameters.AddWithValue("@btype", billTypeName ?? "");
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (r["MemberId"] != DBNull.Value)
+                    priorIds.Add(Convert.ToInt32(r["MemberId"]));
+            }
+            return priorIds;
+        }
+
+        // ── POST /api/member-bills/check-first-bill ─────────────
+        [HttpPost("check-first-bill")]
+        public IActionResult CheckFirstBill([FromBody] CheckFirstBillModel model)
+        {
+            if (model.SocietyId <= 0)
+                return BadRequest(new { success = false, message = "SocietyId is required." });
+
+            try
+            {
+                using var conn = DbHelper.GetConn();
+                string targetType = string.IsNullOrWhiteSpace(model.BillType) ? "Maintenance" : model.BillType.Trim();
+                int billTypeId = ResolveOrCreateBillTypeId(conn, targetType, model.SocietyId, model.BillTypeId ?? 0);
+
+                var (intMethod, intRate) = GetBillTypeInterestConfig(conn, model.SocietyId, billTypeId);
+                bool isTargetMethod = string.Equals(intMethod, "M-DDME", StringComparison.OrdinalIgnoreCase)
+                                   || string.Equals(intMethod, "D-DD", StringComparison.OrdinalIgnoreCase);
+
+                if (!isTargetMethod)
+                {
+                    return Ok(new
+                    {
+                        success = true,
+                        requiresConfirmation = false,
+                        interestMethod = intMethod,
+                        interestRate = intRate,
+                        totalTargetMembers = 0,
+                        firstBillCount = 0,
+                        firstBillMembers = Array.Empty<object>()
+                    });
+                }
+
+                // Fetch active members in society
+                using var cmdM = conn.CreateCommand();
+                cmdM.CommandText = @"
+                    SELECT MemberId, MemCode, MemName, Wing, FlatNo, OpPrincipal, OpInterest
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND IsDeleted = FALSE
+                    ORDER BY Wing, FlatNo";
+                cmdM.Parameters.AddWithValue("@sid", model.SocietyId);
+
+                var members = new List<(int id, string code, string name, string wing, string flat, decimal opPrin)>();
+                using (var rM = cmdM.ExecuteReader())
+                {
+                    while (rM.Read())
+                    {
+                        members.Add((
+                            Convert.ToInt32(rM["MemberId"]),
+                            rM["MemCode"]?.ToString() ?? "",
+                            rM["MemName"]?.ToString() ?? "",
+                            rM["Wing"]?.ToString() ?? "",
+                            rM["FlatNo"]?.ToString() ?? "",
+                            rM["OpPrincipal"] != DBNull.Value ? Convert.ToDecimal(rM["OpPrincipal"]) : 0m
+                        ));
+                    }
+                }
+
+                if (model.MemberIds != null && model.MemberIds.Count > 0)
+                {
+                    var idSet = new HashSet<int>(model.MemberIds);
+                    members = members.Where(m => idSet.Contains(m.id)).ToList();
+                }
+                else if (model.MemberFrom.HasValue || model.MemberTo.HasValue)
+                {
+                    int fromIdx = 0;
+                    int toIdx = members.Count - 1;
+                    if (model.MemberFrom.HasValue && model.MemberFrom.Value > 0)
+                    {
+                        int fIdx = members.FindIndex(m => m.id == model.MemberFrom.Value);
+                        if (fIdx >= 0) fromIdx = fIdx;
+                    }
+                    if (model.MemberTo.HasValue && model.MemberTo.Value > 0)
+                    {
+                        int tIdx = members.FindIndex(m => m.id == model.MemberTo.Value);
+                        if (tIdx >= 0) toIdx = tIdx;
+                    }
+                    if (fromIdx > toIdx) { var t = fromIdx; fromIdx = toIdx; toIdx = t; }
+                    if (members.Count > 0)
+                        members = members.Skip(fromIdx).Take(toIdx - fromIdx + 1).ToList();
+                }
+
+                var priorIds = GetPriorBillMemberIds(conn, model.SocietyId, billTypeId, targetType);
+                var firstBillMembers = members
+                    .Where(m => !priorIds.Contains(m.id))
+                    .Select(m => new
+                    {
+                        memberId = m.id,
+                        memCode = m.code,
+                        memName = m.name,
+                        wing = m.wing,
+                        flatNo = m.flat,
+                        opPrincipal = m.opPrin
+                    })
+                    .ToList();
+
+                return Ok(new
+                {
+                    success = true,
+                    requiresConfirmation = firstBillMembers.Count > 0,
+                    interestMethod = intMethod,
+                    interestRate = intRate,
+                    totalTargetMembers = members.Count,
+                    firstBillCount = firstBillMembers.Count,
+                    firstBillMembers
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
         // ── POST /api/member-bills/generate-batch ────────────────
         [HttpPost("generate-batch")]
         public IActionResult GenerateBatch([FromBody] GenerateBatchBillModel model)
@@ -418,6 +584,9 @@ namespace JeevikaERP.Controllers
             {
                 using var conn = DbHelper.GetConn();
 
+                DateTime fyStartDate = new DateTime(model.BillDate.Year, model.BillDate.Month >= 4 ? 4 : 4, 1);
+                if (model.BillDate.Month < 4) fyStartDate = new DateTime(model.BillDate.Year - 1, 4, 1);
+
                 // Validate BillDate against active FinancialYear
                 using (var fyCheckCmd = conn.CreateCommand())
                 {
@@ -428,6 +597,7 @@ namespace JeevikaERP.Controllers
                     {
                         var fyStart = Convert.ToDateTime(rFy["FYStart"]).Date;
                         var fyEnd = Convert.ToDateTime(rFy["FYEnd"]).Date;
+                        fyStartDate = fyStart;
                         var fyLabel = rFy["FYLabel"]?.ToString() ?? "";
                         var bDate = model.BillDate.Date;
                         if (bDate < fyStart || bDate > fyEnd)
@@ -502,6 +672,12 @@ namespace JeevikaERP.Controllers
                 // 2. Fetch Bill Type dynamically
                 string targetType = string.IsNullOrWhiteSpace(model.BillType) ? "Maintenance" : model.BillType.Trim();
                 int billTypeId = ResolveOrCreateBillTypeId(conn, targetType, targetSocietyId, model.BillTypeId ?? 0);
+                var (intMethod, intRatePct) = GetBillTypeInterestConfig(conn, targetSocietyId, billTypeId);
+                bool isOpeningBalanceIntMethod = string.Equals(intMethod, "M-DDME", StringComparison.OrdinalIgnoreCase)
+                                              || string.Equals(intMethod, "D-DD", StringComparison.OrdinalIgnoreCase);
+                var priorBillMemberIds = isOpeningBalanceIntMethod
+                    ? GetPriorBillMemberIds(conn, targetSocietyId, billTypeId, targetType)
+                    : new HashSet<int>();
 
                 // 3. Fetch GST settings from SocietyInfo
                 bool isGstApp = false;
@@ -662,6 +838,25 @@ namespace JeevikaERP.Controllers
                         {
                             interest = userAmounts[intKey];
                         }
+                    }
+
+                    // For M-DDME and D-DD, if member has no prior bill, calculate interest on Opening Balance
+                    if (isOpeningBalanceIntMethod && !priorBillMemberIds.Contains(m.id) && interest == 0m && m.opPrin > 0m && intRatePct > 0m)
+                    {
+                        if (string.Equals(intMethod, "M-DDME", StringComparison.OrdinalIgnoreCase))
+                        {
+                            interest = Math.Round(m.opPrin * (intRatePct / 100m / 12m), 0, MidpointRounding.AwayFromZero);
+                        }
+                        else if (string.Equals(intMethod, "D-DD", StringComparison.OrdinalIgnoreCase))
+                        {
+                            int days = Math.Max(1, (billDate - fyStartDate).Days);
+                            interest = Math.Round(m.opPrin * (intRatePct / 100m / 365m) * days, 0, MidpointRounding.AwayFromZero);
+                        }
+                    }
+
+                    if (matrixMap.ContainsKey(m.id))
+                    {
+                        var userAmounts = matrixMap[m.id];
 
                         if (configuredHeads.Count > 0)
                         {
@@ -1150,6 +1345,16 @@ namespace JeevikaERP.Controllers
         public string? AccountCode { get; set; }
         public string? AccountName { get; set; }
         public decimal Amount      { get; set; }
+    }
+
+    public class CheckFirstBillModel
+    {
+        public int        SocietyId  { get; set; }
+        public int?       BillTypeId { get; set; }
+        public string?    BillType   { get; set; } = "Maintenance";
+        public List<int>? MemberIds  { get; set; }
+        public int?       MemberFrom { get; set; }
+        public int?       MemberTo   { get; set; }
     }
 
     public class GenerateBatchBillModel

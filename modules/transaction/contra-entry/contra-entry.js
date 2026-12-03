@@ -249,11 +249,11 @@
       html += '<tr class="' + (isSel ? 'row-active' : '') + '" data-id="'+(b.contraId||b.voucherId||b.voucherNo||'')+'" onclick="selectContraRow(this.dataset.id, this)" ondblclick="editSelectedContra(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#0D47A1;">' + (b.voucherNo || '') + '</td>' +
-        '<td>' + (b.voucherDate || '') + '</td>' +
+        '<td>' + formatDate(b.voucherDate) + '</td>' +
         '<td>' + (b.cashBank || 'Cash/Bank') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#0D47A1; font-family:\'Consolas\', monospace;">' + amt.toFixed(2) + '</td>' +
         '<td>' + (b.chqNo || '-') + '</td>' +
-        '<td>' + (b.chqDate || '-') + '</td>' +
+        '<td>' + (formatDate(b.chqDate) || '-') + '</td>' +
         '<td>' + (b.billNo || '-') + '</td>' +
         '<td style="font-weight:700;">' + (b.personName || '—') + '</td>' +
         '<td>' + (b.particular1 || '-') + '</td>' +

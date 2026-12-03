@@ -368,7 +368,7 @@
         html += '<tr class="' + (isSel ? 'selected' : '') + '" data-id="'+(b.trfId||b.voucherId||b.voucherNo||b.trfNo||'')+'" onclick="selectTransferRow(this.dataset.id, this)" ondblclick="editSelectedTransfer(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#1565C0;">' + (b.trfNo || '') + '</td>' +
-        '<td>' + (b.trfDate || '') + '</td>' +
+        '<td>' + formatDate(b.trfDate) + '</td>' +
         '<td style="text-align:center; font-weight:600;">' + flatLabel + '</td>' +
         '<td style="font-weight:700;">' + memLabel + '</td>' +
         '<td style="font-weight:600; color:#1565C0;">' + (b.leftBillType || '—') + '</td>' +

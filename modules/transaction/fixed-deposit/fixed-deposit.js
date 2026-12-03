@@ -201,11 +201,11 @@
         '<td style="text-align:center; font-weight:700;">' + (idx + 1) + '</td>' +
         '<td style="font-weight:700; color:#0D47A1;">' + (b.fdrNo || '') + '</td>' +
         '<td>' + (b.fdrRecNo || '-') + '</td>' +
-        '<td>' + (b.fdrDate || '') + '</td>' +
+        '<td>' + formatDate(b.fdrDate) + '</td>' +
         '<td style="font-weight:700;">' + (b.bankName || '—') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#0D47A1; font-family:\'Consolas\', monospace;">' + amt.toFixed(2) + '</td>' +
         '<td style="text-align:center; font-weight:700;">' + (b.roi ? b.roi.toFixed(2) + '%' : '-') + '</td>' +
-        '<td>' + (b.maturityDate || '-') + '</td>' +
+        '<td>' + (formatDate(b.maturityDate) || '-') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#2E7D32; font-family:\'Consolas\', monospace;">' + mat.toFixed(2) + '</td>' +
         '<td>' + (b.earmarked || '-') + '</td>' +
         '<td style="text-align:center; font-weight:800; color:#0D47A1;">' + (b.status || 'Live') + '</td>' +

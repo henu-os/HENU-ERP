@@ -226,7 +226,7 @@
 
       html += '<tr class="' + (isSel ? 'row-active br-row-active' : '') + '" onclick="selectVoucherRow(\'' + escHtml(vId) + '\')">' +
         '<td style="font-weight:700; color:' + (isCleared ? '#2E7D32' : '#dc2626') + ';">' + (v.clearingDate || 'Uncleared') + '</td>' +
-        '<td>' + (v.voucherDate || '-') + '</td>' +
+        '<td>' + (formatDate(v.voucherDate) || '-') + '</td>' +
         '<td style="text-align:right; font-weight:700; color:#2E7D32; font-family:\'Consolas\', monospace;" title="ERP Books: Bank Debit (Receipt/Inflow) | Statement: Bank Credit">' + (b.drAmt > 0 ? b.drAmt.toFixed(2) : '-') + '</td>' +
         '<td style="text-align:right; font-weight:700; color:#dc2626; font-family:\'Consolas\', monospace;" title="ERP Books: Bank Credit (Payment/Outflow) | Statement: Bank Debit">' + (b.crAmt > 0 ? b.crAmt.toFixed(2) : '-') + '</td>' +
         '<td>' + (v.transType || (v.chqNo ? 'Chq' : 'Bank')) + '</td>' +

@@ -355,14 +355,14 @@
       html += '<tr class="' + (isSel ? 'selected' : '') + '" data-id="'+(r.reversalId||r.voucherId||r.reversalNo||r.voucherNo||'')+'" onclick="selectReversalRow(this.dataset.id, this)" ondblclick="editSelectedReversal(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#C62828;">' + (r.reversalNo || '') + '</td>' +
-        '<td>' + (r.reversalDate || '') + '</td>' +
+        '<td>' + formatDate(r.reversalDate) + '</td>' +
         (showBt ? '<td style="text-align:center;">' + btBadge + '</td>' : '') +
         '<td>' + (r.cashBank || 'Cash in Hand') + '</td>' +
         '<td style="text-align:center; font-weight:600;">' + (r.flatNo || r.wingFlat || '—') + '</td>' +
         '<td style="font-weight:700;">' + (r.memberName || r.personName || '') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#C62828;">' + amt.toFixed(2) + '</td>' +
         '<td>' + (r.chqNo || '—') + '</td>' +
-        '<td>' + (r.chqDate || '—') + '</td>' +
+        '<td>' + (formatDate(r.chqDate) || '—') + '</td>' +
         '<td>' + (r.bankName || '—') + '</td>' +
         '<td>' + (r.billNo || '—') + '</td>' +
         '<td>' + escHtml(cleanParticulars(r.particular1)) + '</td>' +

@@ -64,7 +64,7 @@ const VoucherPrintCommon = (function () {
     const day = String(d.getDate()).padStart(2, '0');
     const mon = String(d.getMonth() + 1).padStart(2, '0');
     const yr = d.getFullYear();
-    return `${day}/${mon}/${yr}`;
+    return `${day}-${mon}-${yr}`;
   }
 
   // ── 2. NUMBER TO WORDS (INDIAN NUMBERING SYSTEM) ───────────────────

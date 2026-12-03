@@ -625,14 +625,14 @@
 
       html += '<tr class="' + (isSel ? 'selected' : '') + '" data-id="'+(b.billId||b.voucherId||b.billNo||b.voucherNo||'')+'" onclick="selectBillRow(this.dataset.id, this)" ondblclick="editSelectedBill(this.dataset.id)">' +
         '<td style="font-weight:700; color:#1565C0;">' + (b.billNo || '') + '</td>' +
-        '<td>' + (b.billDate || '') + '</td>' +
+        '<td>' + formatDate(b.billDate) + '</td>' +
         (showBillTypeCol ? '<td class="col-bill-type" style="font-weight:600;">' + (b.billType || 'Maintenance') + '</td>' : '') +
         '<td>' + code + '</td>' +
         '<td style="text-align:center;">' + wing + '</td>' +
         '<td>' + (b.flatType || 'Flat') + '</td>' +
         '<td style="font-weight:700;">' + name + '</td>' +
         '<td>' + (b.period || getCurrentPeriodName()) + '</td>' +
-        '<td>' + (b.dueDate || '') + '</td>' +
+        '<td>' + formatDate(b.dueDate) + '</td>' +
         '<td style="text-align:right; font-weight:700;">' + prn.toFixed(2) + '</td>' +
         '<td style="text-align:right;">' + intAmt.toFixed(2) + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#1565C0;">' + grd.toFixed(2) + '</td>' +
@@ -1178,33 +1178,45 @@
       items: items
     };
 
-    try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills';
-      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-      var headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = 'Bearer ' + token;
-      headers['X-Society-Id'] = getActiveSocietyId();
-      headers['X-FY-Id'] = getFyId();
+    var executeSaveBill = async function () {
+      try {
+        var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+        var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills';
+        var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+        var headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        headers['X-Society-Id'] = getActiveSocietyId();
+        headers['X-FY-Id'] = getFyId();
 
-      var resp = await fetch(url, {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify(payload)
-      });
+        var resp = await fetch(url, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(payload)
+        });
 
-      var res = await resp.json();
-      if (resp.ok && res && res.success) {
-        toast('Bill saved successfully!', true);
-        showList();
-        await loadBills();
-        return;
-      } else {
-        toast((res && res.message) || 'Error saving bill to database.', false);
+        var res = await resp.json();
+        if (resp.ok && res && res.success) {
+          toast('Bill saved successfully!', true);
+          showList();
+          await loadBills();
+          return;
+        } else {
+          toast((res && res.message) || 'Error saving bill to database.', false);
+        }
+      } catch (e) {
+        console.error('API saveBill error:', e);
+        toast('Failed to save bill to server.', false);
       }
-    } catch (e) {
-      console.error('API saveBill error:', e);
-      toast('Failed to save bill to server.', false);
+    };
+
+    if (!editingBillId && memberId > 0) {
+      checkFirstBillAndConfirm({
+        billType: activeTypeName,
+        billTypeId: curTypeId || null,
+        memberIds: [memberId]
+      }, executeSaveBill);
+    } else {
+      await executeSaveBill();
     }
   };
 
@@ -1271,6 +1283,42 @@
     return months[d.getMonth()] + ' ' + d.getFullYear();
   }
 
+  function populateAgPeriods(freq) {
+    var pSel = document.getElementById('ag-period-select');
+    if (!pSel) return;
+
+    var dNow = new Date();
+    var curMonthIdx = dNow.getMonth();
+    var curYear = dNow.getFullYear();
+    var fyStartYear = curMonthIdx >= 3 ? curYear : (curYear - 1);
+    var pHtml = '';
+
+    if (freq === 'Quarterly') {
+      var quarters = [
+        { label: 'April ' + fyStartYear + ' - June ' + fyStartYear, active: curMonthIdx >= 3 && curMonthIdx <= 5 },
+        { label: 'July ' + fyStartYear + ' - September ' + fyStartYear, active: curMonthIdx >= 6 && curMonthIdx <= 8 },
+        { label: 'October ' + fyStartYear + ' - December ' + fyStartYear, active: curMonthIdx >= 9 && curMonthIdx <= 11 },
+        { label: 'January ' + (fyStartYear + 1) + ' - March ' + (fyStartYear + 1), active: curMonthIdx >= 0 && curMonthIdx <= 2 }
+      ];
+      quarters.forEach(function (q) {
+        pHtml += '<option value="' + q.label + '"' + (q.active ? ' selected' : '') + '>' + q.label + '</option>';
+      });
+    } else {
+      var monthNames = ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March'];
+      var curPeriodUpper = getCurrentPeriodName().toUpperCase();
+      monthNames.forEach(function (mName, idx) {
+        var mYear = (idx < 9) ? fyStartYear : (fyStartYear + 1);
+        var pVal = mName + ' ' + mYear;
+        var isCur = (pVal.toUpperCase() === curPeriodUpper);
+        pHtml += '<option value="' + pVal + '"' + (isCur ? ' selected' : '') + '>' + pVal + '</option>';
+      });
+    }
+
+    pSel.innerHTML = pHtml;
+    var pInp = document.getElementById('ag-period');
+    if (pInp) pInp.value = pSel.value;
+  }
+
   window.selectAgFrequency = function (freq) {
     ['monthly', 'quarterly', 'custom'].forEach(function (f) {
       var btn = document.getElementById('ag-freq-' + f);
@@ -1292,8 +1340,8 @@
       }
     }
 
+    populateAgPeriods(freq);
     updateAutoGenerateNarration();
-    recalcAgSummary();
   };
 
   window.onAgBillDateChange = function () {
@@ -1314,28 +1362,20 @@
     var pInp = document.getElementById('ag-period');
     if (pInp) pInp.value = val;
     updateAutoGenerateNarration();
-    recalcAgSummary();
   };
 
   window.onAgMonthsInput = function (val) {
     var m = parseInt(val, 10) || 1;
+    var freq = (m === 1) ? 'Monthly' : (m === 3 ? 'Quarterly' : 'Custom');
     ['monthly', 'quarterly', 'custom'].forEach(function (f) {
       var btn = document.getElementById('ag-freq-' + f);
       if (btn) btn.classList.remove('active');
     });
-    if (m === 1) {
-      var b1 = document.getElementById('ag-freq-monthly');
-      if (b1) b1.classList.add('active');
-    } else if (m === 3) {
-      var b3 = document.getElementById('ag-freq-quarterly');
-      if (b3) b3.classList.add('active');
-    } else {
-      var bc = document.getElementById('ag-freq-custom');
-      if (bc) bc.classList.add('active');
-    }
+    var activeBtn = document.getElementById('ag-freq-' + freq.toLowerCase());
+    if (activeBtn) activeBtn.classList.add('active');
 
+    populateAgPeriods(freq);
     updateAutoGenerateNarration();
-    recalcAgSummary();
   };
 
   function updateAutoGenerateNarration() {
@@ -1359,11 +1399,10 @@
     if (startInp) startInp.value = activeVoucherNo;
 
     updateAutoGenerateNarration();
-    recalcAgSummary();
   };
 
   window.onAgMemberRangeChange = function () {
-    recalcAgSummary();
+    // Member range selection is read during preview and batch generation
   };
 
   function getFilteredAgMembers() {
@@ -1392,57 +1431,6 @@
     return members.slice(fromIdx, toIdx + 1);
   }
 
-  window.recalcAgSummary = function () {
-    var totalMems = members ? members.length : 0;
-    var subMems = getFilteredAgMembers();
-    var count = subMems.length;
-
-    var months = parseInt(document.getElementById('ag-months')?.value || '1', 10) || 1;
-    var incArrears = document.getElementById('ag-opt-arrears')?.checked !== false;
-    var incInterest = document.getElementById('ag-opt-interest')?.checked !== false;
-
-    var totalAmt = 0;
-    var totalInt = 0;
-    var totalArr = 0;
-
-    subMems.forEach(function (m) {
-      var prin = parseFloat(m.opPrincipal || m.opPrin || m.maintenanceAmount || 2500) || 2500;
-      totalAmt += (prin * months);
-
-      if (incInterest) {
-        var intAmt = parseFloat(m.opInterest || m.interest || 0) || 0;
-        if (intAmt <= 0 && prin > 0) intAmt = Math.round(prin * 0.015);
-        totalInt += intAmt;
-      }
-
-      if (incArrears) {
-        var arrAmt = parseFloat(m.arrears || m.dueAmount || 0) || 0;
-        if (arrAmt <= 0 && m.totalOpening && m.totalOpening > 0) arrAmt = parseFloat(m.totalOpening);
-        totalArr += arrAmt;
-      }
-    });
-
-    var grandTotal = totalAmt + totalInt + totalArr;
-
-    var elMems = document.getElementById('ag-sum-total-members');
-    if (elMems) elMems.textContent = totalMems;
-
-    var elBills = document.getElementById('ag-sum-bills-count');
-    if (elBills) elBills.textContent = count;
-
-    var elAmt = document.getElementById('ag-sum-amount');
-    if (elAmt) elAmt.textContent = '₹ ' + totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-    var elInt = document.getElementById('ag-sum-interest');
-    if (elInt) elInt.textContent = '₹ ' + totalInt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-    var elArr = document.getElementById('ag-sum-arrears');
-    if (elArr) elArr.textContent = '₹ ' + totalArr.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-    var elGrand = document.getElementById('ag-sum-grand');
-    if (elGrand) elGrand.textContent = '₹ ' + grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  };
-
   window.openAgBatchPreviewModal = function () {
     var subMems = getFilteredAgMembers();
     var tbody = document.getElementById('ag-batch-preview-tbody');
@@ -1453,8 +1441,8 @@
     var padLen = startNumMatch ? startNumMatch[1].length : 2;
 
     var months = parseInt(document.getElementById('ag-months')?.value || '1', 10) || 1;
-    var incArrears = document.getElementById('ag-opt-arrears')?.checked !== false;
-    var incInterest = document.getElementById('ag-opt-interest')?.checked !== false;
+    var incArrears = true;
+    var incInterest = true;
 
     var html = '';
     var totalSum = 0;
@@ -1506,26 +1494,6 @@
       sel.innerHTML = html;
     }
 
-    var pSel = document.getElementById('ag-period-select');
-    if (pSel) {
-      var monthNames = ['April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December', 'January', 'February', 'March'];
-      var dNow = new Date();
-      var curMonthIdx = dNow.getMonth();
-      var curYear = dNow.getFullYear();
-      var pHtml = '';
-
-      var fyStartYear = curMonthIdx >= 3 ? curYear : (curYear - 1);
-      monthNames.forEach(function (mName, idx) {
-        var mYear = (idx < 9) ? fyStartYear : (fyStartYear + 1);
-        var pVal = mName + ' ' + mYear;
-        var isCur = (pVal.toUpperCase() === getCurrentPeriodName().toUpperCase() || (idx === 5));
-        pHtml += '<option value="' + pVal + '"' + (isCur ? ' selected' : '') + '>' + pVal + '</option>';
-      });
-      pSel.innerHTML = pHtml;
-      var curP = pSel.value;
-      if (document.getElementById('ag-period')) document.getElementById('ag-period').value = curP;
-    }
-
     var defaultAgBillDate = (typeof getFYDefaultDate === 'function') ? getFYDefaultDate() : todayISO();
     document.getElementById('ag-bill-date').value = defaultAgBillDate;
 
@@ -1568,10 +1536,79 @@
     }
 
     updateAutoGenerateFields();
-    recalcAgSummary();
 
     document.getElementById('modal-auto-generate').style.display = 'flex';
   };
+
+  var _pendingFirstBillProceed = null;
+
+  window.cancelFirstBillConfirm = function () {
+    _pendingFirstBillProceed = null;
+    var modal = document.getElementById('modal-first-bill-confirm');
+    if (modal) modal.style.display = 'none';
+  };
+
+  window.proceedFirstBillConfirm = async function () {
+    var fn = _pendingFirstBillProceed;
+    _pendingFirstBillProceed = null;
+    var modal = document.getElementById('modal-first-bill-confirm');
+    if (modal) modal.style.display = 'none';
+    if (typeof fn === 'function') await fn();
+  };
+
+  async function checkFirstBillAndConfirm(opts, onProceed) {
+    try {
+      var sid = parseInt(getActiveSocietyId(), 10);
+      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/check-first-bill';
+      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+      var headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({
+          societyId: sid,
+          billType: opts.billType || 'Maintenance',
+          billTypeId: opts.billTypeId || null,
+          memberIds: opts.memberIds || null,
+          memberFrom: opts.memberFrom || null,
+          memberTo: opts.memberTo || null
+        })
+      });
+
+      var json = await res.json();
+      if (res.ok && json && json.success && json.requiresConfirmation && json.firstBillMembers && json.firstBillMembers.length > 0) {
+        var list = json.firstBillMembers;
+        var total = json.totalTargetMembers || list.length;
+        var summaryEl = document.getElementById('fbc-summary-text');
+        if (summaryEl) {
+          summaryEl.textContent = list.length + ' of ' + total + ' member(s) do not have a prior ' + (opts.billType || 'Maintenance') + ' bill:';
+        }
+        var tbody = document.getElementById('fbc-member-tbody');
+        if (tbody) {
+          tbody.innerHTML = list.map(function (m, idx) {
+            var flat = (m.wing ? m.wing + '-' : '') + (m.flatNo || m.memCode || '—');
+            var opAmt = parseFloat(m.opPrincipal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return '<tr>' +
+              '<td style="text-align:center;">' + (idx + 1) + '</td>' +
+              '<td style="font-weight:700; color:#1565C0;">' + escHtml(flat) + '</td>' +
+              '<td style="font-weight:700;">' + escHtml(m.memName || '—') + '</td>' +
+              '<td style="text-align:right; font-weight:700;">₹ ' + opAmt + '</td>' +
+              '</tr>';
+          }).join('');
+        }
+        _pendingFirstBillProceed = onProceed;
+        var modal = document.getElementById('modal-first-bill-confirm');
+        if (modal) modal.style.display = 'flex';
+        return;
+      }
+    } catch (e) {
+      console.warn('First-bill check failed, proceeding:', e);
+    }
+    if (typeof onProceed === 'function') await onProceed();
+  }
 
   window.runAutoGenerate = async function () {
     var sel = document.getElementById('ag-bill-type');
@@ -1593,60 +1630,69 @@
 
     var sid = parseInt(getActiveSocietyId(), 10);
     var fyid = parseInt(getFyId(), 10);
+    var memberFromVal = document.getElementById('ag-member-from') ? document.getElementById('ag-member-from').value : 'ALL';
+    var memberToVal = document.getElementById('ag-member-to') ? document.getElementById('ag-member-to').value : 'ALL';
 
-    try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/generate-batch';
-      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-      var headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = 'Bearer ' + token;
+    var executeBatchGenerate = async function () {
+      try {
+        var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+        var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/generate-batch';
+        var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+        var headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
 
-      var memberFromVal = document.getElementById('ag-member-from') ? document.getElementById('ag-member-from').value : 'ALL';
-      var memberToVal = document.getElementById('ag-member-to') ? document.getElementById('ag-member-to').value : 'ALL';
+        var res = await fetch(url, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify({
+            societyId: sid,
+            fyId: fyid,
+            billType: billTypeVal,
+            billTypeId: billTypeIdVal ? parseInt(billTypeIdVal, 10) : null,
+            startNo: startNo,
+            period: periodVal,
+            particular1: particularVal,
+            billDate: billDateVal,
+            dueDate: dueDateVal,
+            memberFrom: memberFromVal === 'ALL' ? null : parseInt(memberFromVal, 10),
+            memberTo: memberToVal === 'ALL' ? null : parseInt(memberToVal, 10)
+          })
+        });
 
-      var res = await fetch(url, {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({
-          societyId: sid,
-          fyId: fyid,
-          billType: billTypeVal,
-          billTypeId: billTypeIdVal ? parseInt(billTypeIdVal, 10) : null,
-          startNo: startNo,
-          period: periodVal,
-          particular1: particularVal,
-          billDate: billDateVal,
-          dueDate: dueDateVal,
-          memberFrom: memberFromVal === 'ALL' ? null : parseInt(memberFromVal, 10),
-          memberTo: memberToVal === 'ALL' ? null : parseInt(memberToVal, 10)
-        })
-      });
-
-      var json = await res.json();
-      if (res.ok && json && json.success) {
-        closeModal('modal-auto-generate');
-        toast(json.message || 'Bills generated successfully from Billing Master!', true);
-        if (activeBillType !== 'ALL') {
-          activeBillType = billTypeVal.toUpperCase();
-          document.querySelectorAll('.mb-type-pill').forEach(function(p) {
-            if (p.textContent.trim().toUpperCase() === activeBillType) {
-              p.classList.add('active');
-            } else {
-              p.classList.remove('active');
-            }
-          });
+        var json = await res.json();
+        if (res.ok && json && json.success) {
+          closeModal('modal-auto-generate');
+          toast(json.message || 'Bills generated successfully from Billing Master!', true);
+          if (activeBillType !== 'ALL') {
+            activeBillType = billTypeVal.toUpperCase();
+            document.querySelectorAll('.mb-type-pill').forEach(function(p) {
+              if (p.textContent.trim().toUpperCase() === activeBillType) {
+                p.classList.add('active');
+              } else {
+                p.classList.remove('active');
+              }
+            });
+          }
+          await loadBills();
+          return;
+        } else {
+          toast((json && json.message) || 'Failed to generate bills.', false);
+          return;
         }
-        await loadBills();
-        return;
-      } else {
-        toast((json && json.message) || 'Failed to generate bills.', false);
+      } catch (e) {
+        console.warn('API batch generation error:', e);
+        toast('Failed to connect to billing service.', false);
         return;
       }
-    } catch (e) {
-      console.warn('API batch generation error:', e);
-      toast('Failed to connect to billing service.', false);
-      return;
-    }
+    };
+
+    await checkFirstBillAndConfirm({
+      billType: billTypeVal,
+      billTypeId: billTypeIdVal ? parseInt(billTypeIdVal, 10) : null,
+      memberFrom: memberFromVal === 'ALL' ? null : parseInt(memberFromVal, 10),
+      memberTo: memberToVal === 'ALL' ? null : parseInt(memberToVal, 10)
+    }, executeBatchGenerate);
+    return;
 
     // Client-side fallback reading live matrix
     var matrixData = await fetchApiData('/api/billing-master?billType=' + encodeURIComponent(billTypeVal) + '&societyId=' + sid);
@@ -2068,8 +2114,8 @@
 
     var periodTxt = bill.period || getCurrentPeriodName();
     var billNoTxt = bill.billNo || '1274';
-    var billDateTxt = bill.billDate || todayISO();
-    var dueDateTxt = bill.dueDate || futureISO(15);
+    var billDateTxt = formatDate(bill.billDate || todayISO());
+    var dueDateTxt = formatDate(bill.dueDate || futureISO(15));
 
     var wordsTxt = numToWords(totalDues);
 

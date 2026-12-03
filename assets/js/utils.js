@@ -6,29 +6,38 @@
 // ── Date Formatting ────────────────────────────────────────
 
 /**
- * Format ISO/DB date to DD/MM/YYYY
+ * Format ISO/DB date to DD-MM-YYYY
  * @param {string|Date} val
  */
 function formatDate(val) {
   if (!val) return '';
   try {
+    if (typeof val === 'string') {
+      const s = val.trim();
+      const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T|\s)/);
+      if (isoMatch) return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+      if (/^\d{2}-\d{2}-\d{4}$/.test(s)) return s;
+      const slashMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (slashMatch) return `${slashMatch[1]}-${slashMatch[2]}-${slashMatch[3]}`;
+    }
     const d = new Date(val);
     if (isNaN(d)) return '';
     const dd = String(d.getDate()).padStart(2, '0');
     const mm = String(d.getMonth() + 1).padStart(2, '0');
     const yyyy = d.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
+    return `${dd}-${mm}-${yyyy}`;
   } catch (_) { return ''; }
 }
 
 /**
- * Convert DD/MM/YYYY to YYYY-MM-DD for input[type=date]
+ * Convert DD-MM-YYYY or DD/MM/YYYY to YYYY-MM-DD for input[type=date]
  */
 function toInputDate(ddmmyyyy) {
   if (!ddmmyyyy) return '';
-  if (ddmmyyyy.includes('-') && ddmmyyyy.length === 10) return ddmmyyyy; // already ISO
-  const parts = ddmmyyyy.split('/');
-  if (parts.length !== 3) return '';
+  const s = String(ddmmyyyy).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; // already ISO
+  const parts = s.split(/[-\/]/);
+  if (parts.length !== 3 || parts[2].length !== 4) return '';
   return `${parts[2]}-${parts[1]}-${parts[0]}`;
 }
 
@@ -40,7 +49,7 @@ function todayISO() {
 }
 
 /**
- * Today's date as DD/MM/YYYY
+ * Today's date as DD-MM-YYYY
  */
 function todayDisplay() {
   return formatDate(new Date());

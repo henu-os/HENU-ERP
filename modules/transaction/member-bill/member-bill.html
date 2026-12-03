@@ -701,152 +701,6 @@
       background: #e2e8f0;
       color: #0f172a;
     }
-    /* ADVANCED OPTIONS */
-    .ag-adv-section {
-      margin-top: 4px;
-      border-top: 1px solid #e2e8f0;
-      padding-top: 10px;
-    }
-    .ag-adv-title {
-      font-size: 10px;
-      font-weight: 800;
-      color: #1e3a8a;
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
-      margin-bottom: 8px;
-      display: block;
-    }
-    .ag-adv-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 7px 12px;
-    }
-    .ag-adv-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 6px 10px;
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 6px;
-      font-size: 11px;
-      color: #334155;
-      font-weight: 600;
-      transition: all 0.15s;
-    }
-    .ag-adv-item:hover {
-      border-color: #cbd5e1;
-      background: #f8fafc;
-    }
-    .ag-adv-item label {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      cursor: pointer;
-      user-select: none;
-      margin: 0;
-      font-weight: 600;
-      font-size: 11px;
-      color: #334155;
-      flex: 1;
-    }
-    .ag-adv-item input[type="checkbox"] {
-      cursor: pointer;
-      accent-color: #2563eb;
-      width: 14px;
-      height: 14px;
-    }
-    /* SLICK TOGGLE SWITCH */
-    .ag-switch {
-      position: relative;
-      display: inline-block;
-      width: 32px;
-      height: 18px;
-      margin-left: auto;
-      flex-shrink: 0;
-    }
-    .ag-switch input { opacity: 0; width: 0; height: 0; }
-    .ag-slider {
-      position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
-      background-color: #cbd5e1;
-      transition: .2s;
-      border-radius: 18px;
-    }
-    .ag-slider:before {
-      position: absolute; content: ""; height: 14px; width: 14px; left: 2px; bottom: 2px;
-      background-color: white;
-      transition: .2s;
-      border-radius: 50%;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.25);
-    }
-    .ag-switch input:checked + .ag-slider {
-      background-color: #2563eb;
-    }
-    .ag-switch input:checked + .ag-slider:before {
-      transform: translateX(14px);
-    }
-    /* BILL SUMMARY CARD */
-    .ag-summary-card {
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      background: #ffffff;
-      padding: 12px 14px;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .ag-sum-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 10.5px;
-      font-weight: 800;
-      color: #1e3a8a;
-      text-transform: uppercase;
-      letter-spacing: 0.3px;
-      padding-bottom: 7px;
-      border-bottom: 1px solid #f1f5f9;
-      margin-bottom: 6px;
-    }
-    .ag-sum-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 5px 0;
-      font-size: 11.5px;
-      color: #475569;
-    }
-    .ag-sum-row-left {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      color: #475569;
-      font-weight: 600;
-    }
-    .ag-sum-row-left i {
-      font-size: 12px;
-      color: #2563eb;
-      width: 14px;
-      text-align: center;
-    }
-    .ag-sum-val {
-      font-weight: 700;
-      color: #1e293b;
-      font-family: 'Consolas', monospace;
-      font-size: 12px;
-    }
-    .ag-sum-grand-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-top: 6px;
-      padding-top: 8px;
-      border-top: 1.5px dashed #cbd5e1;
-    }
-    .ag-sum-grand-val {
-      font-size: 15px;
-      font-weight: 800;
-      color: #16a34a;
-      font-family: 'Consolas', monospace;
-    }
     /* INFO CARDS */
     .ag-info-note {
       background: #eff6ff;
@@ -1196,7 +1050,7 @@
             </div>
           </div>
 
-          <!-- ROW 2: STARTING BILL NO. & BILL DATE -->
+          <!-- ROW 2: STARTING BILL NO. & NO. OF MONTHS -->
           <div class="ag-grid-2">
             <div class="ag-field">
               <label>3. STARTING BILL NO.</label>
@@ -1206,42 +1060,42 @@
               </div>
             </div>
             <div class="ag-field">
-              <label>4. BILL DATE</label>
+              <label>4. NO. OF MONTHS</label>
+              <div class="ag-input-wrap">
+                <i class="bi bi-calendar-range lead-icon"></i>
+                <input type="number" id="ag-months" value="1" min="1" max="12" oninput="onAgMonthsInput(this.value)">
+              </div>
+            </div>
+          </div>
+
+          <!-- ROW 3: BILL DATE & DUE DATE -->
+          <div class="ag-grid-2">
+            <div class="ag-field">
+              <label>5. BILL DATE</label>
               <div class="ag-input-wrap">
                 <i class="bi bi-calendar3 lead-icon"></i>
                 <input type="date" id="ag-bill-date" class="fy-date" onchange="onAgBillDateChange()">
               </div>
             </div>
-          </div>
-
-          <!-- ROW 3: DUE DATE & BILLING PERIOD -->
-          <div class="ag-grid-2">
             <div class="ag-field">
-              <label>5. DUE DATE</label>
+              <label>6. DUE DATE</label>
               <div class="ag-input-wrap">
                 <i class="bi bi-calendar-check lead-icon"></i>
                 <input type="date" id="ag-due-date" class="fy-date">
               </div>
             </div>
+          </div>
+
+          <!-- ROW 4: BILLING PERIOD & PARTICULAR / NARRATION -->
+          <div class="ag-grid-2">
             <div class="ag-field">
-              <label>6. BILLING PERIOD</label>
+              <label>7. BILLING PERIOD</label>
               <div class="ag-input-wrap">
                 <i class="bi bi-calendar-event lead-icon"></i>
                 <select id="ag-period-select" onchange="onAgPeriodSelectChange(this.value)">
                   <!-- Dynamically populated periods -->
                 </select>
                 <input type="hidden" id="ag-period" value="">
-              </div>
-            </div>
-          </div>
-
-          <!-- ROW 4: NO. OF MONTHS & PARTICULAR / NARRATION -->
-          <div class="ag-grid-2">
-            <div class="ag-field">
-              <label>7. NO. OF MONTHS</label>
-              <div class="ag-input-wrap">
-                <i class="bi bi-calendar-range lead-icon"></i>
-                <input type="number" id="ag-months" value="1" min="1" max="12" oninput="onAgMonthsInput(this.value)">
               </div>
             </div>
             <div class="ag-field">
@@ -1273,125 +1127,10 @@
               </div>
             </div>
           </div>
-
-          <!-- 11. ADVANCED OPTIONS -->
-          <div class="ag-adv-section">
-            <span class="ag-adv-title">11. ADVANCED OPTIONS</span>
-            <div class="ag-adv-grid">
-              <!-- Item 1: Include Arrears (with toggle switch) -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-arrears">
-                  <input type="checkbox" id="ag-opt-arrears" checked onchange="document.getElementById('ag-switch-arrears').checked = this.checked; recalcAgSummary();">
-                  Include Arrears
-                </label>
-                <label class="ag-switch">
-                  <input type="checkbox" id="ag-switch-arrears" checked onchange="document.getElementById('ag-opt-arrears').checked = this.checked; recalcAgSummary();">
-                  <span class="ag-slider"></span>
-                </label>
-              </div>
-
-              <!-- Item 2: Include Interest (with toggle switch) -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-interest">
-                  <input type="checkbox" id="ag-opt-interest" checked onchange="document.getElementById('ag-switch-interest').checked = this.checked; recalcAgSummary();">
-                  Include Interest
-                </label>
-                <label class="ag-switch">
-                  <input type="checkbox" id="ag-switch-interest" checked onchange="document.getElementById('ag-opt-interest').checked = this.checked; recalcAgSummary();">
-                  <span class="ag-slider"></span>
-                </label>
-              </div>
-
-              <!-- Item 3: Include Advance Adjustments -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-adv">
-                  <input type="checkbox" id="ag-opt-adv">
-                  Include Advance Adjustments
-                </label>
-              </div>
-
-              <!-- Item 4: Include TDS -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-tds">
-                  <input type="checkbox" id="ag-opt-tds">
-                  Include TDS (If Applicable)
-                </label>
-              </div>
-
-              <!-- Item 5: Round Off -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-round">
-                  <input type="checkbox" id="ag-opt-round" checked>
-                  Round Off
-                </label>
-              </div>
-
-              <!-- Item 6: Send SMS / WhatsApp -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-sms">
-                  <input type="checkbox" id="ag-opt-sms" checked>
-                  Send SMS / WhatsApp After Generation
-                </label>
-              </div>
-
-              <!-- Item 7: Email Bills -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-email">
-                  <input type="checkbox" id="ag-opt-email">
-                  Email Bills
-                </label>
-              </div>
-
-              <!-- Item 8: Preview Before Generate -->
-              <div class="ag-adv-item">
-                <label for="ag-opt-preview">
-                  <input type="checkbox" id="ag-opt-preview" checked>
-                  Preview Before Generate
-                </label>
-              </div>
-            </div>
-          </div>
         </div>
 
-        <!-- RIGHT COLUMN: BILL SUMMARY, NOTES & TIPS -->
+        <!-- RIGHT COLUMN: NOTES & TIPS -->
         <div class="ag-col-right">
-          <!-- 12. BILL SUMMARY CARD -->
-          <div class="ag-summary-card">
-            <div class="ag-sum-header">
-              <span>12. BILL SUMMARY</span>
-              <i class="bi bi-bar-chart-line-fill" style="color:#16a34a; font-size:14px;"></i>
-            </div>
-            
-            <div class="ag-sum-row">
-              <div class="ag-sum-row-left"><i class="bi bi-people-fill"></i> Total Members</div>
-              <div class="ag-sum-val" id="ag-sum-total-members">0</div>
-            </div>
-
-            <div class="ag-sum-row">
-              <div class="ag-sum-row-left"><i class="bi bi-receipt"></i> Bills To Be Generated</div>
-              <div class="ag-sum-val" id="ag-sum-bills-count" style="color:#2563eb;">0</div>
-            </div>
-
-            <div class="ag-sum-row">
-              <div class="ag-sum-row-left"><i class="bi bi-currency-rupee"></i> Total Amount</div>
-              <div class="ag-sum-val" id="ag-sum-amount">₹ 0.00</div>
-            </div>
-
-            <div class="ag-sum-row">
-              <div class="ag-sum-row-left"><i class="bi bi-percent"></i> Total Interest</div>
-              <div class="ag-sum-val" id="ag-sum-interest" style="color:#d97706;">₹ 0.00</div>
-            </div>
-
-            <div class="ag-sum-row">
-              <div class="ag-sum-row-left"><i class="bi bi-x-circle-fill" style="color:#dc2626;"></i> Total Arrears</div>
-              <div class="ag-sum-val" id="ag-sum-arrears" style="color:#dc2626;">₹ 0.00</div>
-            </div>
-
-            <div class="ag-sum-grand-row">
-              <div class="ag-sum-row-left" style="font-weight:800; color:#0f172a;"><i class="bi bi-wallet2" style="color:#16a34a;"></i> Grand Total</div>
-              <div class="ag-sum-grand-val" id="ag-sum-grand">₹ 0.00</div>
-            </div>
-          </div>
 
           <!-- NOTE CARD -->
           <div class="ag-info-note">
@@ -1467,6 +1206,41 @@
       <div class="modal-footer" style="justify-content:space-between;">
         <div style="font-weight:700; color:#1e3a8a; font-size:12px;" id="ag-batch-preview-footer">0 bills in preview</div>
         <button class="btn-tb-outline" onclick="closeModal('modal-ag-batch-preview')">CLOSE PREVIEW</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FIRST BILL / OPENING BALANCE INTEREST CONFIRMATION MODAL -->
+  <div class="modal-overlay" id="modal-first-bill-confirm" style="display:none; z-index:100001;">
+    <div class="modal-card" style="width:620px; max-width:94vw; max-height:86vh; border-radius:10px; overflow:hidden; display:flex; flex-direction:column;">
+      <div class="modal-header" style="background:#d97706; color:#ffffff;">
+        <span><i class="bi bi-exclamation-triangle-fill"></i> Opening Balance Interest Notice</span>
+        <button class="modal-close" onclick="cancelFirstBillConfirm()">&times;</button>
+      </div>
+      <div class="modal-body" style="padding:16px 18px; overflow-y:auto; display:flex; flex-direction:column; gap:12px;">
+        <div style="background:#fffbeb; border:1px solid #fcd34d; border-left:4px solid #d97706; border-radius:6px; padding:11px 14px; color:#92400e; font-size:12.5px; font-weight:800; letter-spacing:0.2px;">
+          NO DATA IN SYSTEM SO INTEREST IS CALCULATION UPON OPENING BALANCE
+        </div>
+        <div id="fbc-summary-text" style="font-size:12px; font-weight:700; color:#1e293b;"></div>
+        <div style="border:1px solid #e2e8f0; border-radius:6px; overflow:hidden; max-height:260px; overflow-y:auto;">
+          <table class="mb-main-table" style="width:100%; margin:0;">
+            <thead>
+              <tr>
+                <th style="width:45px; text-align:center;">#</th>
+                <th style="width:110px;">Flat / Code</th>
+                <th>Member Name</th>
+                <th style="width:130px; text-align:right;">Opening Balance</th>
+              </tr>
+            </thead>
+            <tbody id="fbc-member-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:flex-end; gap:10px; padding:12px 18px; background:#f8fafc; border-top:1px solid #e2e8f0;">
+        <button type="button" class="btn-ag-cancel" onclick="cancelFirstBillConfirm()">CANCEL</button>
+        <button type="button" class="btn-ag-generate" id="fbc-proceed-btn" onclick="proceedFirstBillConfirm()">
+          <i class="bi bi-check-circle-fill"></i> PROCEED / GENERATE
+        </button>
       </div>
     </div>
   </div>

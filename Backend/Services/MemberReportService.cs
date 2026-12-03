@@ -1585,6 +1585,7 @@ namespace JeevikaERP.Services
                     {
                         ["billId"] = bId,
                         ["billNo"] = r["BillNo"]?.ToString() ?? "",
+                        ["billDateRaw"] = Convert.ToDateTime(r["BillDate"]).Date,
                         ["billDate"] = Convert.ToDateTime(r["BillDate"]).ToString("yyyy-MM-dd"),
                         ["dueDate"] = r["DueDate"] != DBNull.Value ? Convert.ToDateTime(r["DueDate"]).ToString("yyyy-MM-dd") : "",
                         ["period"] = r["Period"]?.ToString() ?? fyLabel,
@@ -1607,6 +1608,67 @@ namespace JeevikaERP.Services
                         ["balanceAmount"] = Convert.ToDecimal(r["BalanceAmount"]),
                         ["status"] = r["Status"]?.ToString() ?? "Unpaid"
                     });
+                }
+            }
+
+            // 3b. Bulk-fetch member prior bills and receipts for ledger-based Arrears & Arrears Int
+            var memberPriorBillsMap = new Dictionary<int, List<(int billId, DateTime billDate, decimal prin, decimal intr)>>();
+            var memberReceiptsMap = new Dictionary<string, List<(DateTime vDate, decimal amt)>>(StringComparer.OrdinalIgnoreCase);
+
+            var distinctMemberIds = rawBills.Select(x => (int)x["memberId"]).Distinct().ToArray();
+            if (distinctMemberIds.Length > 0)
+            {
+                using (var pbCmd = conn.CreateCommand())
+                {
+                    pbCmd.CommandText = @"
+                        SELECT BillId, MemberId, BillDate, PrincipalAmount, InterestAmount
+                        FROM jeevika_erp.SocMemberBill
+                        WHERE (SocietyId = @sid OR @sid <= 0)
+                          AND IsDeleted = FALSE
+                          AND MemberId = ANY(@mids)
+                          AND BillDate <= @bTo
+                        ORDER BY BillDate ASC, BillId ASC";
+                    pbCmd.Parameters.AddWithValue("@sid", societyId);
+                    pbCmd.Parameters.AddWithValue("@mids", distinctMemberIds);
+                    pbCmd.Parameters.AddWithValue("@bTo", bTo);
+                    using var rPb = pbCmd.ExecuteReader();
+                    while (rPb.Read())
+                    {
+                        int mId = Convert.ToInt32(rPb["MemberId"]);
+                        if (!memberPriorBillsMap.ContainsKey(mId))
+                            memberPriorBillsMap[mId] = new List<(int, DateTime, decimal, decimal)>();
+                        memberPriorBillsMap[mId].Add((
+                            Convert.ToInt32(rPb["BillId"]),
+                            Convert.ToDateTime(rPb["BillDate"]).Date,
+                            rPb["PrincipalAmount"] != DBNull.Value ? Convert.ToDecimal(rPb["PrincipalAmount"]) : 0m,
+                            rPb["InterestAmount"] != DBNull.Value ? Convert.ToDecimal(rPb["InterestAmount"]) : 0m
+                        ));
+                    }
+                }
+
+                using (var rcCmd = conn.CreateCommand())
+                {
+                    rcCmd.CommandText = @"
+                        SELECT VoucherDate, COALESCE(NULLIF(TRIM(PersonCode), ''), NULLIF(TRIM(RefNo), ''), '') AS MCode, Amount
+                        FROM jeevika_erp.SocVoucherHeader
+                        WHERE (SocietyId = @sid OR @sid <= 0)
+                          AND IsDeleted = FALSE
+                          AND VoucherType IN ('MemberReceipt', 'Receipt')
+                          AND VoucherDate <= @bTo";
+                    rcCmd.Parameters.AddWithValue("@sid", societyId);
+                    rcCmd.Parameters.AddWithValue("@bTo", bTo);
+                    using var rRc = rcCmd.ExecuteReader();
+                    while (rRc.Read())
+                    {
+                        string mc = rRc["MCode"]?.ToString()?.Trim() ?? "";
+                        if (string.IsNullOrEmpty(mc)) continue;
+                        if (!memberReceiptsMap.ContainsKey(mc))
+                            memberReceiptsMap[mc] = new List<(DateTime, decimal)>();
+                        memberReceiptsMap[mc].Add((
+                            Convert.ToDateTime(rRc["VoucherDate"]).Date,
+                            rRc["Amount"] != DBNull.Value ? Convert.ToDecimal(rRc["Amount"]) : 0m
+                        ));
+                    }
                 }
             }
 
@@ -1687,6 +1749,8 @@ namespace JeevikaERP.Services
             decimal totPrincipalAll = 0m;
             decimal totInterestAll = 0m;
             decimal totArrearsAll = 0m;
+            decimal totArrearsIntAll = 0m;
+            decimal totTotalArrearsAll = 0m;
             decimal totGrandAll = 0m;
 
             // Group subtotals for GST societies
@@ -1696,9 +1760,55 @@ namespace JeevikaERP.Services
             foreach (var b in rawBills)
             {
                 int bId = (int)b["billId"];
+                int mId = (int)b["memberId"];
+                string mCode = (string)b["memberCode"];
+                DateTime bDate = (DateTime)b["billDateRaw"];
                 decimal prin = (decimal)b["principalAmount"];
                 decimal intr = (decimal)b["interestAmount"];
-                decimal arrears = (decimal)b["opPrincipal"] + (decimal)b["opInterest"];
+
+                // Compute running ledger Arrears (Principal & Interest) prior to this bill
+                decimal cumPrin = (decimal)b["opPrincipal"];
+                decimal cumInt = (decimal)b["opInterest"];
+                if (memberPriorBillsMap.TryGetValue(mId, out var pBills))
+                {
+                    foreach (var pb in pBills)
+                    {
+                        if (pb.billDate < bDate || (pb.billDate == bDate && pb.billId < bId))
+                        {
+                            cumPrin += pb.prin;
+                            cumInt += pb.intr;
+                        }
+                    }
+                }
+
+                decimal cumPaid = 0m;
+                if (!string.IsNullOrEmpty(mCode) && memberReceiptsMap.TryGetValue(mCode, out var pRecs))
+                {
+                    foreach (var rc in pRecs)
+                    {
+                        if (rc.vDate < bDate) cumPaid += rc.amt;
+                    }
+                }
+
+                decimal arrearsInt;
+                decimal arrears;
+                if (cumPaid <= 0m)
+                {
+                    arrearsInt = cumInt;
+                    arrears = cumPrin;
+                }
+                else if (cumInt > 0m)
+                {
+                    decimal intPaid = Math.Min(cumInt, cumPaid);
+                    arrearsInt = cumInt - intPaid;
+                    arrears = cumPrin - (cumPaid - intPaid);
+                }
+                else
+                {
+                    arrearsInt = 0m;
+                    arrears = cumPrin - cumPaid;
+                }
+                decimal totalArrears = arrears + arrearsInt;
                 string mGstin = (string)b["memberGstin"];
                 bool isGstMember = !string.IsNullOrWhiteSpace(mGstin) && mGstin.Length >= 5;
 
@@ -1784,7 +1894,7 @@ namespace JeevikaERP.Services
 
                 decimal billTotalGst = billCgst + billSgst;
                 decimal billCurrentTotal = prin + intr + (isGstSociety && !itemsContainTax(items) ? billTotalGst : 0m);
-                decimal netTotalBill = billCurrentTotal + arrears;
+                decimal netTotalBill = billCurrentTotal + totalArrears;
 
                 totExemptAll += billExempt;
                 totTaxableAll += (billMaintenance + billTaxableServices);
@@ -1794,6 +1904,8 @@ namespace JeevikaERP.Services
                 totPrincipalAll += prin;
                 totInterestAll += intr;
                 totArrearsAll += arrears;
+                totArrearsIntAll += arrearsInt;
+                totTotalArrearsAll += totalArrears;
                 totGrandAll += netTotalBill;
 
                 // Group accumulation
@@ -1807,6 +1919,8 @@ namespace JeevikaERP.Services
                 targetGroup["principal"] = targetGroup.GetValueOrDefault("principal", 0m) + prin;
                 targetGroup["interest"] = targetGroup.GetValueOrDefault("interest", 0m) + intr;
                 targetGroup["arrears"] = targetGroup.GetValueOrDefault("arrears", 0m) + arrears;
+                targetGroup["arrearsInt"] = targetGroup.GetValueOrDefault("arrearsInt", 0m) + arrearsInt;
+                targetGroup["totalArrears"] = targetGroup.GetValueOrDefault("totalArrears", 0m) + totalArrears;
                 targetGroup["totalBill"] = targetGroup.GetValueOrDefault("totalBill", 0m) + netTotalBill;
 
                 foreach (var h in headsList)
@@ -1845,6 +1959,8 @@ namespace JeevikaERP.Services
                     ["interest"] = intr,
                     ["currentTotal"] = billCurrentTotal,
                     ["arrears"] = arrears,
+                    ["arrearsInt"] = arrearsInt,
+                    ["totalArrears"] = totalArrears,
                     ["totalBill"] = netTotalBill,
                     ["status"] = b["status"]
                 });
@@ -1892,6 +2008,8 @@ namespace JeevikaERP.Services
                     totalPrincipal = totPrincipalAll,
                     totalInterest = totInterestAll,
                     totalArrears = totArrearsAll,
+                    totalArrearsInt = totArrearsIntAll,
+                    totalNetArrears = totTotalArrearsAll,
                     grandTotal = totGrandAll
                 },
                 groups = new

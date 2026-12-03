@@ -363,7 +363,7 @@
       const day = String(d.getDate()).padStart(2, '0');
       const m = String(d.getMonth() + 1).padStart(2, '0');
       const y = d.getFullYear();
-      return `${day}/${m}/${y}`;
+      return `${day}-${m}-${y}`;
     } catch (e) {
       return dStr;
     }

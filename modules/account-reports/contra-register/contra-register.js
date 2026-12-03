@@ -36,7 +36,7 @@
     const s = String(val).split('T')[0].trim();
     if (s.includes('-')) {
       const p = s.split('-');
-      if (p[0].length === 4) return `${p[2]}/${p[1]}/${p[0]}`;
+      if (p[0].length === 4) return `${p[2]}-${p[1]}-${p[0]}`;
     }
     return s;
   }

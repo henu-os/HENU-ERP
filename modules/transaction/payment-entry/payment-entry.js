@@ -443,11 +443,11 @@
       html += '<tr class="' + (isSel ? 'row-active' : '') + '" data-id="'+(b.paymentId||b.voucherId||b.voucherNo||'')+'" onclick="selectPaymentRow(this.dataset.id, this)" ondblclick="editSelectedPayment(this.dataset.id)">' +
         chkHtml +
         '<td style="font-weight:700; color:#0D47A1;">' + (b.voucherNo || '') + '</td>' +
-        '<td>' + (b.voucherDate || '') + '</td>' +
+        '<td>' + formatDate(b.voucherDate) + '</td>' +
         '<td>' + (b.cashBank || 'ASS-1002 - Bank A/C') + '</td>' +
         '<td style="text-align:right; font-weight:800; color:#0D47A1; font-family:\'Consolas\', monospace;">' + amt.toFixed(2) + '</td>' +
         '<td>' + (b.chqNo || '-') + '</td>' +
-        '<td>' + (b.chqDate || '-') + '</td>' +
+        '<td>' + (formatDate(b.chqDate) || '-') + '</td>' +
         '<td>' + (b.billNo || '-') + '</td>' +
         '<td style="font-weight:700;">' + (b.paidTo || b.personName || '—') + '</td>' +
         '<td>' + (b.particular1 || '-') + '</td>' +
