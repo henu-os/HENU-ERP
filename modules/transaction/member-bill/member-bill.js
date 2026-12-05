@@ -1178,45 +1178,33 @@
       items: items
     };
 
-    var executeSaveBill = async function () {
-      try {
-        var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-        var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills';
-        var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
-        headers['X-Society-Id'] = getActiveSocietyId();
-        headers['X-FY-Id'] = getFyId();
+    try {
+      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills';
+      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+      var headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      headers['X-Society-Id'] = getActiveSocietyId();
+      headers['X-FY-Id'] = getFyId();
 
-        var resp = await fetch(url, {
-          method: 'POST',
-          headers: headers,
-          body: JSON.stringify(payload)
-        });
+      var resp = await fetch(url, {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify(payload)
+      });
 
-        var res = await resp.json();
-        if (resp.ok && res && res.success) {
-          toast('Bill saved successfully!', true);
-          showList();
-          await loadBills();
-          return;
-        } else {
-          toast((res && res.message) || 'Error saving bill to database.', false);
-        }
-      } catch (e) {
-        console.error('API saveBill error:', e);
-        toast('Failed to save bill to server.', false);
+      var res = await resp.json();
+      if (resp.ok && res && res.success) {
+        toast('Bill saved successfully!', true);
+        showList();
+        await loadBills();
+        return;
+      } else {
+        toast((res && res.message) || 'Error saving bill to database.', false);
       }
-    };
-
-    if (!editingBillId && memberId > 0) {
-      checkFirstBillAndConfirm({
-        billType: activeTypeName,
-        billTypeId: curTypeId || null,
-        memberIds: [memberId]
-      }, executeSaveBill);
-    } else {
-      await executeSaveBill();
+    } catch (e) {
+      console.error('API saveBill error:', e);
+      toast('Failed to save bill to server.', false);
     }
   };
 
@@ -1540,74 +1528,23 @@
     document.getElementById('modal-auto-generate').style.display = 'flex';
   };
 
-  var _pendingFirstBillProceed = null;
+  async function withMinLoader(title, subtitle, asyncTask, minMs) {
+    var loader = document.getElementById('mb-action-loader');
+    var tEl = document.getElementById('mb-loader-title');
+    var sEl = document.getElementById('mb-loader-sub');
+    if (tEl) tEl.textContent = title || 'Processing...';
+    if (sEl) sEl.textContent = subtitle || 'Please wait...';
+    if (loader) loader.style.display = 'flex';
 
-  window.cancelFirstBillConfirm = function () {
-    _pendingFirstBillProceed = null;
-    var modal = document.getElementById('modal-first-bill-confirm');
-    if (modal) modal.style.display = 'none';
-  };
-
-  window.proceedFirstBillConfirm = async function () {
-    var fn = _pendingFirstBillProceed;
-    _pendingFirstBillProceed = null;
-    var modal = document.getElementById('modal-first-bill-confirm');
-    if (modal) modal.style.display = 'none';
-    if (typeof fn === 'function') await fn();
-  };
-
-  async function checkFirstBillAndConfirm(opts, onProceed) {
     try {
-      var sid = parseInt(getActiveSocietyId(), 10);
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/check-first-bill';
-      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-      var headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = 'Bearer ' + token;
-
-      var res = await fetch(url, {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({
-          societyId: sid,
-          billType: opts.billType || 'Maintenance',
-          billTypeId: opts.billTypeId || null,
-          memberIds: opts.memberIds || null,
-          memberFrom: opts.memberFrom || null,
-          memberTo: opts.memberTo || null
-        })
-      });
-
-      var json = await res.json();
-      if (res.ok && json && json.success && json.requiresConfirmation && json.firstBillMembers && json.firstBillMembers.length > 0) {
-        var list = json.firstBillMembers;
-        var total = json.totalTargetMembers || list.length;
-        var summaryEl = document.getElementById('fbc-summary-text');
-        if (summaryEl) {
-          summaryEl.textContent = list.length + ' of ' + total + ' member(s) do not have a prior ' + (opts.billType || 'Maintenance') + ' bill:';
-        }
-        var tbody = document.getElementById('fbc-member-tbody');
-        if (tbody) {
-          tbody.innerHTML = list.map(function (m, idx) {
-            var flat = (m.wing ? m.wing + '-' : '') + (m.flatNo || m.memCode || '—');
-            var opAmt = parseFloat(m.opPrincipal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            return '<tr>' +
-              '<td style="text-align:center;">' + (idx + 1) + '</td>' +
-              '<td style="font-weight:700; color:#1565C0;">' + escHtml(flat) + '</td>' +
-              '<td style="font-weight:700;">' + escHtml(m.memName || '—') + '</td>' +
-              '<td style="text-align:right; font-weight:700;">₹ ' + opAmt + '</td>' +
-              '</tr>';
-          }).join('');
-        }
-        _pendingFirstBillProceed = onProceed;
-        var modal = document.getElementById('modal-first-bill-confirm');
-        if (modal) modal.style.display = 'flex';
-        return;
-      }
-    } catch (e) {
-      console.warn('First-bill check failed, proceeding:', e);
+      var results = await Promise.all([
+        asyncTask(),
+        new Promise(function (resolve) { setTimeout(resolve, minMs || 3000); })
+      ]);
+      return results[0];
+    } finally {
+      if (loader) loader.style.display = 'none';
     }
-    if (typeof onProceed === 'function') await onProceed();
   }
 
   window.runAutoGenerate = async function () {
@@ -1630,68 +1567,69 @@
 
     var sid = parseInt(getActiveSocietyId(), 10);
     var fyid = parseInt(getFyId(), 10);
-    var memberFromVal = document.getElementById('ag-member-from') ? document.getElementById('ag-member-from').value : 'ALL';
-    var memberToVal = document.getElementById('ag-member-to') ? document.getElementById('ag-member-to').value : 'ALL';
 
-    var executeBatchGenerate = async function () {
-      try {
-        var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-        var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/generate-batch';
-        var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+    var outcome = await withMinLoader(
+      'Generating Bills...',
+      'Auto-generating ' + billTypeVal + ' bills for ' + periodVal,
+      async function () {
+        try {
+          var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+          var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/generate-batch';
+          var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+          var headers = { 'Content-Type': 'application/json' };
+          if (token) headers['Authorization'] = 'Bearer ' + token;
 
-        var res = await fetch(url, {
-          method: 'POST',
-          headers: headers,
-          body: JSON.stringify({
-            societyId: sid,
-            fyId: fyid,
-            billType: billTypeVal,
-            billTypeId: billTypeIdVal ? parseInt(billTypeIdVal, 10) : null,
-            startNo: startNo,
-            period: periodVal,
-            particular1: particularVal,
-            billDate: billDateVal,
-            dueDate: dueDateVal,
-            memberFrom: memberFromVal === 'ALL' ? null : parseInt(memberFromVal, 10),
-            memberTo: memberToVal === 'ALL' ? null : parseInt(memberToVal, 10)
-          })
-        });
+          var memberFromVal = document.getElementById('ag-member-from') ? document.getElementById('ag-member-from').value : 'ALL';
+          var memberToVal = document.getElementById('ag-member-to') ? document.getElementById('ag-member-to').value : 'ALL';
 
-        var json = await res.json();
-        if (res.ok && json && json.success) {
-          closeModal('modal-auto-generate');
-          toast(json.message || 'Bills generated successfully from Billing Master!', true);
-          if (activeBillType !== 'ALL') {
-            activeBillType = billTypeVal.toUpperCase();
-            document.querySelectorAll('.mb-type-pill').forEach(function(p) {
-              if (p.textContent.trim().toUpperCase() === activeBillType) {
-                p.classList.add('active');
-              } else {
-                p.classList.remove('active');
-              }
-            });
+          var res = await fetch(url, {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify({
+              societyId: sid,
+              fyId: fyid,
+              billType: billTypeVal,
+              billTypeId: billTypeIdVal ? parseInt(billTypeIdVal, 10) : null,
+              startNo: startNo,
+              period: periodVal,
+              particular1: particularVal,
+              billDate: billDateVal,
+              dueDate: dueDateVal,
+              memberFrom: memberFromVal === 'ALL' ? null : parseInt(memberFromVal, 10),
+              memberTo: memberToVal === 'ALL' ? null : parseInt(memberToVal, 10)
+            })
+          });
+
+          var json = await res.json();
+          if (res.ok && json && json.success) {
+            if (activeBillType !== 'ALL') {
+              activeBillType = billTypeVal.toUpperCase();
+              document.querySelectorAll('.mb-type-pill').forEach(function(p) {
+                if (p.textContent.trim().toUpperCase() === activeBillType) {
+                  p.classList.add('active');
+                } else {
+                  p.classList.remove('active');
+                }
+              });
+            }
+            await loadBills();
+            return { ok: true, message: json.message || 'Bills generated successfully from Billing Master!' };
           }
-          await loadBills();
-          return;
-        } else {
-          toast((json && json.message) || 'Failed to generate bills.', false);
-          return;
+          return { ok: false, message: (json && json.message) || 'Failed to generate bills.' };
+        } catch (e) {
+          console.warn('API batch generation error:', e);
+          return { ok: false, message: 'Failed to connect to billing service.' };
         }
-      } catch (e) {
-        console.warn('API batch generation error:', e);
-        toast('Failed to connect to billing service.', false);
-        return;
-      }
-    };
+      },
+      3000
+    );
 
-    await checkFirstBillAndConfirm({
-      billType: billTypeVal,
-      billTypeId: billTypeIdVal ? parseInt(billTypeIdVal, 10) : null,
-      memberFrom: memberFromVal === 'ALL' ? null : parseInt(memberFromVal, 10),
-      memberTo: memberToVal === 'ALL' ? null : parseInt(memberToVal, 10)
-    }, executeBatchGenerate);
+    if (outcome && outcome.ok) {
+      closeModal('modal-auto-generate');
+      toast(outcome.message, true);
+    } else {
+      toast((outcome && outcome.message) || 'Failed to generate bills.', false);
+    }
     return;
 
     // Client-side fallback reading live matrix
@@ -1802,35 +1740,50 @@
     var sid = parseInt(getActiveSocietyId(), 10);
     var fyid = parseInt(getFyId(), 10);
 
-    try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/multi-delete';
-      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-      var headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = 'Bearer ' + token;
+    var delOutcome = await withMinLoader(
+      'Deleting Bills...',
+      'Removing bills from ' + fromNo + ' to ' + toNo,
+      async function () {
+        try {
+          var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+          var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/multi-delete';
+          var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+          var headers = { 'Content-Type': 'application/json' };
+          if (token) headers['Authorization'] = 'Bearer ' + token;
 
-      var res = await fetch(url, {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({
-          societyId: sid,
-          fyId: fyid,
-          fromBillNo: fromNo,
-          toBillNo: toNo
-        })
-      });
+          var res = await fetch(url, {
+            method: 'POST',
+            headers: headers,
+            body: JSON.stringify({
+              societyId: sid,
+              fyId: fyid,
+              fromBillNo: fromNo,
+              toBillNo: toNo
+            })
+          });
 
-      var json = await res.json();
-      if (res.ok && json && json.success) {
+          var json = await res.json();
+          if (res.ok && json && json.success) {
+            await loadBills();
+            return { handled: true, ok: true, message: json.message || 'Bills in range deleted successfully.' };
+          }
+          return { handled: true, ok: false, message: (json && json.message) || 'Failed to delete bills in range.' };
+        } catch (e) {
+          console.warn('Multi-delete API error:', e);
+          return { handled: false };
+        }
+      },
+      3000
+    );
+
+    if (delOutcome && delOutcome.handled) {
+      if (delOutcome.ok) {
         closeModal('modal-multi-delete');
-        toast(json.message || 'Bills in range deleted successfully.', true);
-        await loadBills();
-        return;
+        toast(delOutcome.message, true);
       } else {
-        toast((json && json.message) || 'Failed to delete bills in range.', false);
+        toast(delOutcome.message, false);
       }
-    } catch (e) {
-      console.warn('Multi-delete API error:', e);
+      return;
     }
 
     // Client-side fallback if offline

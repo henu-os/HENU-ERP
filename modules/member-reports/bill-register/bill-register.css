@@ -258,7 +258,8 @@ body.erp-module {
 
 .br-matrix-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 7.2pt;
   line-height: 1.25;
   white-space: nowrap;
@@ -270,7 +271,8 @@ body.erp-module {
   padding: 5px 6px;
   font-weight: 700;
   text-align: left;
-  border: 1px solid #475569;
+  border-right: 1px solid #475569;
+  border-bottom: 1px solid #475569;
   font-size: 7pt;
   letter-spacing: 0.2px;
 }
@@ -293,18 +295,34 @@ body.erp-module {
 
 .br-matrix-table td {
   padding: 3.5px 6px;
-  border: 1px solid var(--br-border);
+  border-right: 1px solid var(--br-border);
+  border-bottom: 1px solid var(--br-border);
+  background-color: #ffffff;
   color: #1e293b;
 }
 
 .br-matrix-table td.center, .br-matrix-table th.center { text-align: center; }
 .br-matrix-table td.right, .br-matrix-table th.right { text-align: right; }
 
-.br-matrix-table tbody tr:hover {
+.br-matrix-table tbody tr:hover td {
   background-color: #f1f5f9;
 }
-.br-matrix-table tbody tr:nth-child(even) {
+.br-matrix-table tbody tr:nth-child(even) td {
   background-color: #f8fafc;
+}
+.br-matrix-table tbody tr:nth-child(even):hover td {
+  background-color: #f1f5f9;
+}
+.br-matrix-table .br-sticky-col {
+  position: sticky;
+  z-index: 2;
+}
+.br-matrix-table thead th.br-sticky-col {
+  z-index: 4;
+}
+.br-matrix-table .br-sticky-edge {
+  box-shadow: 3px 0 6px -2px rgba(15, 23, 42, 0.18);
+  border-right: 1.5px solid #94a3b8 !important;
 }
 
 .badge-bill-type {
@@ -398,5 +416,9 @@ body.erp-module {
   .tr-subtotal-row, .tr-grand-total {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+  .br-matrix-table .br-sticky-col {
+    position: static !important;
+    box-shadow: none !important;
   }
 }

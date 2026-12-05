@@ -311,15 +311,15 @@
         const code = flatNo || memCode || ('FL-' + memId);
         const name = m.memName || m.MemName || m.MemberName || '';
 
+        const wing = (m.wing || m.Wing || '').trim().toLowerCase();
         const existing = savedMatrix.find(x => {
           const xId = x.memberId || x.MemberId || 0;
+          if (memId > 0 && xId > 0) return xId === memId;
           const xNo = (x.memNo || x.MemNo || '').trim().toLowerCase();
           const xFlat = (x.flatNo || x.FlatNo || '').trim().toLowerCase();
-          return (memId > 0 && xId === memId) ||
-                 (code && xNo === String(code).trim().toLowerCase()) ||
-                 (memCode && xNo === String(memCode).trim().toLowerCase()) ||
-                 (flatNo && xFlat === String(flatNo).trim().toLowerCase()) ||
-                 (flatNo && xNo === String(flatNo).trim().toLowerCase());
+          const xWing = (x.wing || x.Wing || '').trim().toLowerCase();
+          return (memCode && xNo === String(memCode).trim().toLowerCase()) ||
+                 (flatNo && xFlat === String(flatNo).trim().toLowerCase() && xWing === wing);
         });
 
         const amounts = {};
@@ -1119,26 +1119,38 @@
       return (closingBal !== null && !isNaN(closingBal)) ? Math.min(roundedPrinc, Math.round(closingBal)) : roundedPrinc;
     },
 
+    closeFirstBillConfirm: async function (proceed) {
+      const overlay = document.getElementById('bm-first-bill-confirm-overlay');
+      if (overlay) overlay.classList.remove('active');
+      const fn = BM._pendingFirstBillInterestFn;
+      BM._pendingFirstBillInterestFn = null;
+      if (proceed && typeof fn === 'function') {
+        await fn();
+      }
+    },
+
     closeInterestConfirm: async function (confirmed) {
       document.getElementById('bm-interest-confirm-overlay').classList.remove('active');
       if (confirmed) {
-        BM._interestRecalculated = true;
         const cfg = BM._activeIntConfig || { interestMethod: 'M-CM', interestRate: '21%' };
-        const rateNum = parseFloat((cfg.interestRate || '21').toString().replace(/[^0-9.]/g, '')) || 21;
         const mCode = (cfg.interestMethod || 'M-CM').toUpperCase().trim();
-        const dueDay = parseInt(cfg.billDue, 10) || 15;
-        const grossDays = parseInt(cfg.grossDate, 10) || 0;
-        const dayBasis = parseInt(cfg.dayCountBasis, 10) || 365;
-
         const socId = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1';
-        const fyId = (window.Auth && Auth.getFYId && Auth.getFYId()) ||
-                     sessionStorage.getItem('activeFYId') ||
-                     localStorage.getItem('activeFYId') ||
-                     (window.parent && window.parent.sessionStorage && window.parent.sessionStorage.getItem('activeFYId')) ||
-                     (window.parent && window.parent.localStorage && window.parent.localStorage.getItem('activeFYId')) ||
-                     '1';
         const typeData = billTypes[currentBillType];
         const currentTypeId = BM._activeBtId || (typeData ? (typeData.id || typeData.billTypeId || 0) : 0);
+
+        const runInterestCalculation = async function () {
+          BM._interestRecalculated = true;
+          const rateNum = parseFloat((cfg.interestRate || '21').toString().replace(/[^0-9.]/g, '')) || 21;
+          const dueDay = parseInt(cfg.billDue, 10) || 15;
+          const grossDays = parseInt(cfg.grossDate, 10) || 0;
+          const dayBasis = parseInt(cfg.dayCountBasis, 10) || 365;
+
+          const fyId = (window.Auth && Auth.getFYId && Auth.getFYId()) ||
+                       sessionStorage.getItem('activeFYId') ||
+                       localStorage.getItem('activeFYId') ||
+                       (window.parent && window.parent.sessionStorage && window.parent.sessionStorage.getItem('activeFYId')) ||
+                       (window.parent && window.parent.localStorage && window.parent.localStorage.getItem('activeFYId')) ||
+                       '1';
 
         toast('Fetching Accumulated Principal from Member Account Head-Wise...', true);
 
@@ -1176,11 +1188,9 @@
           let accPrinc = null;
           if (m.id && memberAccMap['id_' + m.id] !== undefined) {
             accPrinc = memberAccMap['id_' + m.id];
-          } else if (m.memNo && memberAccMap['code_' + String(m.memNo).trim().toLowerCase()] !== undefined) {
-            accPrinc = memberAccMap['code_' + String(m.memNo).trim().toLowerCase()];
           } else if (m.wing && m.flatNo && memberAccMap['wf_' + String(m.wing).trim().toLowerCase() + '_' + String(m.flatNo).trim().toLowerCase()] !== undefined) {
             accPrinc = memberAccMap['wf_' + String(m.wing).trim().toLowerCase() + '_' + String(m.flatNo).trim().toLowerCase()];
-          } else if (m.flatNo && memberAccMap['flat_' + String(m.flatNo).trim().toLowerCase()] !== undefined) {
+          } else if (!m.wing && m.flatNo && memberAccMap['flat_' + String(m.flatNo).trim().toLowerCase()] !== undefined) {
             accPrinc = memberAccMap['flat_' + String(m.flatNo).trim().toLowerCase()];
           }
 
@@ -1233,6 +1243,52 @@
         if (mCode === 'M-DDME') methodDesc = 'Monthly | Due Date → Month-End Only';
         else if (mCode === 'D-DD' || mCode === 'DAILY_PRO_RATA') methodDesc = 'Day-Wise | Delayed Days Only';
         toast(`Interest calculated for ${count} member(s) via ${methodDesc} @ ${rateNum}% p.a. (${zeroCount} member(s) zeroed)`, true);
+        };
+
+        if (mCode === 'M-DDME' || mCode === 'D-DD' || mCode === 'DAILY_PRO_RATA') {
+          try {
+            const checkUrl = `${bmApiBase()}/api/member-bills/check-first-bill`;
+            const chkRes = await fetch(checkUrl, {
+              method: 'POST',
+              headers: Object.assign({ 'Content-Type': 'application/json' }, getAuthHeaders()),
+              body: JSON.stringify({
+                societyId: parseInt(socId, 10),
+                billType: currentBillType,
+                billTypeId: currentTypeId || null
+              })
+            });
+            if (chkRes.ok) {
+              const chkJson = await chkRes.json();
+              if (chkJson && chkJson.success && chkJson.requiresConfirmation && chkJson.firstBillMembers && chkJson.firstBillMembers.length > 0) {
+                const list = chkJson.firstBillMembers;
+                const total = chkJson.totalTargetMembers || list.length;
+                const sumEl = document.getElementById('bm-fbc-summary-text');
+                if (sumEl) sumEl.textContent = `${list.length} of ${total} member(s) do not have a prior ${currentBillType} bill:`;
+                const tbody = document.getElementById('bm-fbc-member-tbody');
+                if (tbody) {
+                  tbody.innerHTML = list.map((m, idx) => {
+                    const flat = (m.wing ? m.wing + '-' : '') + (m.flatNo || m.memCode || '—');
+                    const opAmt = parseFloat(m.opPrincipal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                    return `<tr style="border-bottom:1px solid #F1F5F9;">
+                      <td style="padding:6px 10px; text-align:center;">${idx + 1}</td>
+                      <td style="padding:6px 10px; font-weight:700; color:#1565C0;">${flat}</td>
+                      <td style="padding:6px 10px; font-weight:700;">${m.memName || '—'}</td>
+                      <td style="padding:6px 10px; text-align:right; font-weight:700;">₹ ${opAmt}</td>
+                    </tr>`;
+                  }).join('');
+                }
+                BM._pendingFirstBillInterestFn = runInterestCalculation;
+                const fbcOverlay = document.getElementById('bm-first-bill-confirm-overlay');
+                if (fbcOverlay) fbcOverlay.classList.add('active');
+                return;
+              }
+            }
+          } catch (e) {
+            console.warn('First-bill check failed in Billing Master:', e);
+          }
+        }
+
+        await runInterestCalculation();
       }
     },
 

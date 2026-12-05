@@ -152,6 +152,44 @@
       </div>
     </div>
 
+    <!-- FIRST BILL / OPENING BALANCE INTEREST NOTICE MODAL -->
+    <div class="bm-modal-overlay" id="bm-first-bill-confirm-overlay">
+      <div class="bm-modal" style="width:600px; max-width:94vw; border-radius:8px; background:#FFFFFF; overflow:hidden;">
+        <div class="bm-modal-titlebar"
+          style="background:#D97706; padding:10px 16px; font-weight:800; font-size:12px; letter-spacing:0.3px;">
+          <span><i class="bi bi-exclamation-triangle-fill"></i> OPENING BALANCE INTEREST NOTICE</span>
+          <button class="bm-modal-close" onclick="BM.closeFirstBillConfirm(false)">✕</button>
+        </div>
+        <div class="bm-modal-body" style="padding:16px 18px; display:flex; flex-direction:column; gap:12px;">
+          <div style="background:#FFFBEB; border:1px solid #FCD34D; border-left:4px solid #D97706; border-radius:6px; padding:10px 14px; color:#92400E; font-size:12.5px; font-weight:800; letter-spacing:0.2px;">
+            NO DATA IN SYSTEM SO INTEREST IS CALCULATION UPON OPENING BALANCE
+          </div>
+          <div id="bm-fbc-summary-text" style="font-size:12px; font-weight:700; color:#1E293B;"></div>
+          <div style="border:1px solid #E2E8F0; border-radius:6px; overflow:hidden; max-height:250px; overflow-y:auto;">
+            <table style="width:100%; border-collapse:collapse; font-size:12px;">
+              <thead>
+                <tr style="background:#F1F5F9; color:#334155; text-align:left;">
+                  <th style="padding:7px 10px; width:40px; text-align:center; border-bottom:1px solid #CBD5E1;">#</th>
+                  <th style="padding:7px 10px; width:100px; border-bottom:1px solid #CBD5E1;">Flat / Code</th>
+                  <th style="padding:7px 10px; border-bottom:1px solid #CBD5E1;">Member Name</th>
+                  <th style="padding:7px 10px; width:125px; text-align:right; border-bottom:1px solid #CBD5E1;">Opening Balance</th>
+                </tr>
+              </thead>
+              <tbody id="bm-fbc-member-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="bm-modal-footer"
+          style="padding:10px 16px; background:#F8FAFC; border-top:1px solid #E2E8F0; display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" class="bm-btn-modern" onclick="BM.closeFirstBillConfirm(false)"
+            style="min-width:85px; height:30px; font-weight:700;">CANCEL</button>
+          <button type="button" class="bm-btn-modern" onclick="BM.closeFirstBillConfirm(true)"
+            style="background:#16A34A; color:#FFF; border-color:#16A34A; min-width:110px; height:30px; font-weight:700;"><i
+              class="bi bi-check2-circle"></i> PROCEED</button>
+        </div>
+      </div>
+    </div>
+
     <!-- CONDITION B MODAL: FIRST SET INTEREST TO ZERO -->
     <div class="bm-modal-overlay" id="bm-gst-must-zero-overlay">
       <div class="bm-modal"

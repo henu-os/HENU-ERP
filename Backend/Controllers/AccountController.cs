@@ -121,6 +121,7 @@ namespace JeevikaERP.Controllers
             ("LIA-1018", "Prov. Accounting Software AMC Exp.", "Current Liabilities & Provisions", 2),
             ("LIA-1019", "Prov. Income Tax", "Current Liabilities & Provisions", 2),
             ("LIA-1020", "Advance From Members", "Advance from Members", 2),
+            ("LIA-1021", "Professional Tax Payable", "Current Liabilities & Provisions", 2),
             ("LIA-1023", "Output IGST", "OUTPUT GST", 2),
             ("LIA-1032", "CGST 9%", "Current Liabilities & Provisions", 2),
             ("LIA-1033", "SGST 9%", "Current Liabilities & Provisions", 2),
@@ -652,7 +653,7 @@ namespace JeevikaERP.Controllers
             "ASS-1025", "ASS-1026", "ASS-1027", "ASS-1028", "ASS-1029", "ASS-1999",
 
             // Liability
-            "LIA-1001", "LIA-1002", "LIA-1004", "LIA-1020", "LIA-1023", "LIA-1032", "LIA-1033", "LIA-1999"
+            "LIA-1001", "LIA-1002", "LIA-1004", "LIA-1020", "LIA-1021", "LIA-1023", "LIA-1032", "LIA-1033", "LIA-1999"
         };
 
         // ── Helpers ──────────────────────────────────────────────
@@ -706,8 +707,9 @@ namespace JeevikaERP.Controllers
                            @isDef, FALSE, NOW()
                     WHERE NOT EXISTS (
                         SELECT 1 FROM jeevika_erp.SocAccount
-                        WHERE SocietyId = @sid AND AccCode = @code
-                    );
+                        WHERE SocietyId = @sid AND LOWER(TRIM(AccCode)) = LOWER(TRIM(@code))
+                    )
+                    ON CONFLICT DO NOTHING;
 
                     UPDATE jeevika_erp.SocAccount
                     SET IsDefault = @isDef,
@@ -724,7 +726,12 @@ namespace JeevikaERP.Controllers
                         GroupId = COALESCE(@gid, GroupId),
                         GrpMainId = @mainId,
                         IsDeleted = FALSE
-                    WHERE SocietyId = @sid AND AccCode = @code;
+                    WHERE AccountId = (
+                        SELECT AccountId FROM jeevika_erp.SocAccount
+                        WHERE SocietyId = @sid AND LOWER(TRIM(AccCode)) = LOWER(TRIM(@code))
+                        ORDER BY IsDeleted ASC, AccountId DESC
+                        LIMIT 1
+                    );
                 ";
                 cmd.Parameters.AddWithValue("@sid", societyId);
                 cmd.Parameters.AddWithValue("@code", a.code);

@@ -20,6 +20,7 @@
   var members = [];
   var vendors = [];
   var staff = [];
+  var societyPtNo = '';
   var accounts = [];
   var gridRows = [];
   var selectedPaymentId = null;
@@ -236,6 +237,16 @@
         };
       });
     }
+
+    // Load Society P.T. No.
+    try {
+      var socData = await fetchApiData('/api/societies');
+      var socArr = (socData && Array.isArray(socData)) ? socData : ((socData && socData.data) ? socData.data : []);
+      var curSoc = socArr.find(function (s) { return String(s.societyId || s.id) === String(sid || '1'); }) || socArr[0];
+      if (curSoc) {
+        societyPtNo = curSoc.ptNo || curSoc.PTNo || '';
+      }
+    } catch (e) {}
 
     // Load Purchase Orders
     await loadPurchaseOrders();
@@ -737,6 +748,7 @@
     }
 
     if (pType) switchSidebarTab(pType);
+    else updateStaffPtUi(false);
   };
 
   window.onPersonSelect = function () {
@@ -810,6 +822,17 @@
     }
   };
 
+  function updateStaffPtUi(isStaff) {
+    var ptCalcRow = document.getElementById('pt-calc-row');
+    if (ptCalcRow) ptCalcRow.style.display = isStaff ? 'flex' : 'none';
+    var ptWrap = document.getElementById('sb-pt-wrap');
+    if (ptWrap) ptWrap.style.display = isStaff ? 'block' : 'none';
+    if (isStaff) {
+      var ptInp = document.getElementById('sb-ptno');
+      if (ptInp) ptInp.value = societyPtNo || '';
+    }
+  }
+
   window.switchSidebarTab = function (tabName) {
     activeSidebarTab = tabName;
     ['Member', 'Vendor', 'Staff'].forEach(function (t) {
@@ -819,6 +842,7 @@
         else tabEl.classList.remove('active');
       }
     });
+    updateStaffPtUi(tabName === 'Staff');
   };
 
   window.toggleMoreInfo = function () {
@@ -1265,6 +1289,56 @@
     renderGridTable();
     var netPay = Math.max(0, grossDr - tdsAmt);
     toast('Applied ' + tdsRate + '% TDS (₹' + tdsAmt.toFixed(2) + '). Net Bank Outflow: ₹' + netPay.toFixed(2), true);
+  };
+
+  window.quickApplyPt = function (rate) {
+    var grossDr = gridRows.reduce(function (s, r) { return s + (parseFloat(r.dr) || 0); }, 0);
+    if (grossDr <= 0) {
+      grossDr = parseFloat(document.getElementById('entry-amount').value) || 0;
+    }
+    if (grossDr <= 0) {
+      toast('Please enter or add a salary/expense Debit line first before calculating P.T.', false);
+      return;
+    }
+
+    var ptRate = parseFloat(rate) || 1;
+    var ptAmt = Math.round(grossDr * (ptRate / 100) * 100) / 100;
+    if (ptAmt <= 0) {
+      toast('P.T. amount must be greater than 0.', false);
+      return;
+    }
+
+    var ptAcc = accounts.find(function (a) {
+      return (a.accCode && a.accCode.toUpperCase() === 'LIA-1021') ||
+             (a.accName && a.accName.toLowerCase().includes('professional tax payable'));
+    });
+
+    var code = ptAcc ? ptAcc.accCode : 'LIA-1021';
+    var name = ptAcc ? ptAcc.accName : 'Professional Tax Payable';
+
+    var existingIdx = gridRows.findIndex(function (r) {
+      return (r.code && r.code.toUpperCase() === 'LIA-1021') ||
+             (r.name && r.name.toLowerCase().includes('professional tax payable'));
+    });
+
+    if (existingIdx >= 0) {
+      gridRows[existingIdx].cr = ptAmt;
+      gridRows[existingIdx].particulars = 'P.T. @ ' + ptRate + '% on ' + grossDr.toFixed(2);
+    } else {
+      gridRows.push({
+        sr: gridRows.length + 1,
+        code: code,
+        name: name,
+        dr: 0,
+        cr: ptAmt,
+        particulars: 'P.T. @ ' + ptRate + '% on ' + grossDr.toFixed(2)
+      });
+    }
+
+    renderGridTable();
+    var totalCr = gridRows.reduce(function (s, r) { return s + (parseFloat(r.cr) || 0); }, 0);
+    var netPay = Math.max(0, grossDr - totalCr);
+    toast('Applied ' + ptRate + '% P.T. (₹' + ptAmt.toFixed(2) + '). Net Bank Outflow: ₹' + netPay.toFixed(2), true);
   };
 
   window.updateCustomTdsDeductionButton = function () {

@@ -1611,23 +1611,52 @@ namespace JeevikaERP.Services
                 }
             }
 
-            // 3b. Bulk-fetch member prior bills and receipts for ledger-based Arrears & Arrears Int
-            var memberPriorBillsMap = new Dictionary<int, List<(int billId, DateTime billDate, decimal prin, decimal intr)>>();
-            var memberReceiptsMap = new Dictionary<string, List<(DateTime vDate, decimal amt)>>(StringComparer.OrdinalIgnoreCase);
+            // 3b. Bulk-fetch per-bill-type opening balances, prior bills, and receipts/notes for ledger-based Arrears & Arrears Int
+            var memberOpBalMap = new Dictionary<(int memberId, string billType), (decimal opPrin, decimal opInt)>();
+            var memberPriorBillsMap = new Dictionary<int, List<(int billId, DateTime billDate, int billTypeId, string billTypeName, decimal prin, decimal intr)>>();
+            var memberVouchersMap = new Dictionary<string, List<(DateTime vDate, string vType, decimal amt)>>(StringComparer.OrdinalIgnoreCase);
 
             var distinctMemberIds = rawBills.Select(x => (int)x["memberId"]).Distinct().ToArray();
             if (distinctMemberIds.Length > 0)
             {
+                using (var opCmd = conn.CreateCommand())
+                {
+                    opCmd.CommandText = @"
+                        SELECT MemberId, LOWER(TRIM(COALESCE(BillType, ''))) AS BType,
+                               COALESCE(OpPrincipal, 0) AS OpPrincipal, COALESCE(OpInterest, 0) AS OpInterest
+                        FROM jeevika_erp.SocMemberOpBalance
+                        WHERE (SocietyId = @sid OR @sid <= 0)
+                          AND MemberId = ANY(@mids)";
+                    opCmd.Parameters.AddWithValue("@sid", societyId);
+                    opCmd.Parameters.AddWithValue("@mids", distinctMemberIds);
+                    using var rOp = opCmd.ExecuteReader();
+                    while (rOp.Read())
+                    {
+                        int mId = Convert.ToInt32(rOp["MemberId"]);
+                        string btKey = rOp["BType"]?.ToString() ?? "";
+                        if (!string.IsNullOrEmpty(btKey))
+                        {
+                            memberOpBalMap[(mId, btKey)] = (
+                                Convert.ToDecimal(rOp["OpPrincipal"]),
+                                Convert.ToDecimal(rOp["OpInterest"])
+                            );
+                        }
+                    }
+                }
+
                 using (var pbCmd = conn.CreateCommand())
                 {
                     pbCmd.CommandText = @"
-                        SELECT BillId, MemberId, BillDate, PrincipalAmount, InterestAmount
-                        FROM jeevika_erp.SocMemberBill
-                        WHERE (SocietyId = @sid OR @sid <= 0)
-                          AND IsDeleted = FALSE
-                          AND MemberId = ANY(@mids)
-                          AND BillDate <= @bTo
-                        ORDER BY BillDate ASC, BillId ASC";
+                        SELECT b.BillId, b.MemberId, b.BillDate, b.BillTypeId,
+                               COALESCE(bt.BillTypeName, b.BillType, 'Maintenance') AS BillTypeName,
+                               b.PrincipalAmount, b.InterestAmount
+                        FROM jeevika_erp.SocMemberBill b
+                        LEFT JOIN jeevika_erp.SocBillType bt ON b.BillTypeId = bt.BillTypeId
+                        WHERE (b.SocietyId = @sid OR @sid <= 0)
+                          AND b.IsDeleted = FALSE
+                          AND b.MemberId = ANY(@mids)
+                          AND b.BillDate <= @bTo
+                        ORDER BY b.BillDate ASC, b.BillId ASC";
                     pbCmd.Parameters.AddWithValue("@sid", societyId);
                     pbCmd.Parameters.AddWithValue("@mids", distinctMemberIds);
                     pbCmd.Parameters.AddWithValue("@bTo", bTo);
@@ -1636,10 +1665,12 @@ namespace JeevikaERP.Services
                     {
                         int mId = Convert.ToInt32(rPb["MemberId"]);
                         if (!memberPriorBillsMap.ContainsKey(mId))
-                            memberPriorBillsMap[mId] = new List<(int, DateTime, decimal, decimal)>();
+                            memberPriorBillsMap[mId] = new List<(int, DateTime, int, string, decimal, decimal)>();
                         memberPriorBillsMap[mId].Add((
                             Convert.ToInt32(rPb["BillId"]),
                             Convert.ToDateTime(rPb["BillDate"]).Date,
+                            rPb["BillTypeId"] != DBNull.Value ? Convert.ToInt32(rPb["BillTypeId"]) : 0,
+                            rPb["BillTypeName"]?.ToString()?.Trim() ?? "Maintenance",
                             rPb["PrincipalAmount"] != DBNull.Value ? Convert.ToDecimal(rPb["PrincipalAmount"]) : 0m,
                             rPb["InterestAmount"] != DBNull.Value ? Convert.ToDecimal(rPb["InterestAmount"]) : 0m
                         ));
@@ -1649,11 +1680,11 @@ namespace JeevikaERP.Services
                 using (var rcCmd = conn.CreateCommand())
                 {
                     rcCmd.CommandText = @"
-                        SELECT VoucherDate, COALESCE(NULLIF(TRIM(PersonCode), ''), NULLIF(TRIM(RefNo), ''), '') AS MCode, Amount
+                        SELECT VoucherDate, VoucherType, COALESCE(NULLIF(TRIM(PersonCode), ''), NULLIF(TRIM(RefNo), ''), '') AS MCode, Amount
                         FROM jeevika_erp.SocVoucherHeader
                         WHERE (SocietyId = @sid OR @sid <= 0)
                           AND IsDeleted = FALSE
-                          AND VoucherType IN ('MemberReceipt', 'Receipt')
+                          AND VoucherType IN ('MemberReceipt', 'Receipt', 'DebitNote', 'CreditNote')
                           AND VoucherDate <= @bTo";
                     rcCmd.Parameters.AddWithValue("@sid", societyId);
                     rcCmd.Parameters.AddWithValue("@bTo", bTo);
@@ -1662,10 +1693,11 @@ namespace JeevikaERP.Services
                     {
                         string mc = rRc["MCode"]?.ToString()?.Trim() ?? "";
                         if (string.IsNullOrEmpty(mc)) continue;
-                        if (!memberReceiptsMap.ContainsKey(mc))
-                            memberReceiptsMap[mc] = new List<(DateTime, decimal)>();
-                        memberReceiptsMap[mc].Add((
+                        if (!memberVouchersMap.ContainsKey(mc))
+                            memberVouchersMap[mc] = new List<(DateTime, string, decimal)>();
+                        memberVouchersMap[mc].Add((
                             Convert.ToDateTime(rRc["VoucherDate"]).Date,
+                            rRc["VoucherType"]?.ToString()?.Trim() ?? "",
                             rRc["Amount"] != DBNull.Value ? Convert.ToDecimal(rRc["Amount"]) : 0m
                         ));
                     }
@@ -1761,19 +1793,43 @@ namespace JeevikaERP.Services
             {
                 int bId = (int)b["billId"];
                 int mId = (int)b["memberId"];
+                int bTypeId = (int)b["billTypeId"];
+                string bTypeName = ((string)b["billType"]).Trim();
+                string bTypeKey = bTypeName.ToLowerInvariant();
                 string mCode = (string)b["memberCode"];
                 DateTime bDate = (DateTime)b["billDateRaw"];
                 decimal prin = (decimal)b["principalAmount"];
                 decimal intr = (decimal)b["interestAmount"];
 
-                // Compute running ledger Arrears (Principal & Interest) prior to this bill
-                decimal cumPrin = (decimal)b["opPrincipal"];
-                decimal cumInt = (decimal)b["opInterest"];
+                // Resolve per-bill-type Opening Balance (fallback to SocMember OpPrincipal/OpInterest only for Maintenance or when no bill-type row exists)
+                decimal cumPrin = 0m;
+                decimal cumInt = 0m;
+                if (memberOpBalMap.TryGetValue((mId, bTypeKey), out var btOp))
+                {
+                    cumPrin = btOp.opPrin;
+                    cumInt = btOp.opInt;
+                }
+                else if (bTypeKey == "maintenance" || bTypeKey == "")
+                {
+                    cumPrin = (decimal)b["opPrincipal"];
+                    cumInt = (decimal)b["opInterest"];
+                }
+
+                // If opening interest is negative (credit/advance), fold credit into principal so Arrears Int is never negative
+                if (cumInt < 0m)
+                {
+                    cumPrin += cumInt;
+                    cumInt = 0m;
+                }
+
+                // Accumulate prior bills of the SAME Bill Type only
                 if (memberPriorBillsMap.TryGetValue(mId, out var pBills))
                 {
                     foreach (var pb in pBills)
                     {
-                        if (pb.billDate < bDate || (pb.billDate == bDate && pb.billId < bId))
+                        bool sameType = (bTypeId > 0 && pb.billTypeId == bTypeId)
+                                     || pb.billTypeName.Equals(bTypeName, StringComparison.OrdinalIgnoreCase);
+                        if (sameType && (pb.billDate < bDate || (pb.billDate == bDate && pb.billId < bId)))
                         {
                             cumPrin += pb.prin;
                             cumInt += pb.intr;
@@ -1781,12 +1837,19 @@ namespace JeevikaERP.Services
                     }
                 }
 
+                // Accumulate prior receipts, credit notes, and debit notes
                 decimal cumPaid = 0m;
-                if (!string.IsNullOrEmpty(mCode) && memberReceiptsMap.TryGetValue(mCode, out var pRecs))
+                if (!string.IsNullOrEmpty(mCode) && memberVouchersMap.TryGetValue(mCode, out var pVchs))
                 {
-                    foreach (var rc in pRecs)
+                    foreach (var v in pVchs)
                     {
-                        if (rc.vDate < bDate) cumPaid += rc.amt;
+                        if (v.vDate < bDate)
+                        {
+                            if (v.vType.Equals("DebitNote", StringComparison.OrdinalIgnoreCase))
+                                cumPrin += v.amt;
+                            else
+                                cumPaid += v.amt; // MemberReceipt, Receipt, CreditNote
+                        }
                     }
                 }
 

@@ -9,12 +9,13 @@
   const REPORT_KEY = 'bill-register';
   let currentReportData = null;
   let activeBillTypes = [];
+  let allMembersList = [];
   let isInitialLoad = true;
 
   // ── Initialization ──────────────────────────────────────────
   async function init() {
     setupEventListeners();
-    handlePeriodPresetChange();
+    setDefaultFYDates();
     await loadBillRegister();
   }
 
@@ -26,66 +27,28 @@
     document.getElementById('btnPrint')?.addEventListener('click', () => window.print());
     document.getElementById('btnExportPdf')?.addEventListener('click', () => window.print());
 
-    // Period preset listener
-    document.getElementById('filterPeriodPreset')?.addEventListener('change', handlePeriodPresetChange);
-
-    // Search input listener (quick client-side filter)
+    // Member Range & quick client-side filters
+    document.getElementById('filterMemberFrom')?.addEventListener('change', applyClientFilters);
+    document.getElementById('filterMemberTo')?.addEventListener('change', applyClientFilters);
     document.getElementById('filterSearch')?.addEventListener('input', debounce(applyClientFilters, 250));
     document.getElementById('filterGstCategory')?.addEventListener('change', applyClientFilters);
   }
 
-  // ── Preset Date Calculator ──────────────────────────────────
-  function handlePeriodPresetChange() {
-    const preset = document.getElementById('filterPeriodPreset')?.value || 'start_current';
+  // ── Default FY Date Range ───────────────────────────────────
+  function setDefaultFYDates() {
     const fromInput = document.getElementById('filterDateFrom');
     const toInput = document.getElementById('filterDateTo');
     if (!fromInput || !toInput) return;
 
     const today = new Date();
-    const curYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1; // FY starts April 1
+    const curYear = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
     const fyStart = new Date(curYear, 3, 1);
-    const fyEnd = new Date(curYear + 1, 2, 31);
 
     const pad = n => String(n).padStart(2, '0');
     const toYMD = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-    switch (preset) {
-      case 'start_current':
-        fromInput.value = toYMD(fyStart);
-        toInput.value = toYMD(today);
-        break;
-      case 'current_month':
-        fromInput.value = toYMD(new Date(today.getFullYear(), today.getMonth(), 1));
-        toInput.value = toYMD(new Date(today.getFullYear(), today.getMonth() + 1, 0));
-        break;
-      case 'last_month':
-        fromInput.value = toYMD(new Date(today.getFullYear(), today.getMonth() - 1, 1));
-        toInput.value = toYMD(new Date(today.getFullYear(), today.getMonth(), 0));
-        break;
-      case 'q1':
-        fromInput.value = `${curYear}-04-01`;
-        toInput.value = `${curYear}-06-30`;
-        break;
-      case 'q2':
-        fromInput.value = `${curYear}-07-01`;
-        toInput.value = `${curYear}-09-30`;
-        break;
-      case 'q3':
-        fromInput.value = `${curYear}-10-01`;
-        toInput.value = `${curYear}-12-31`;
-        break;
-      case 'q4':
-        fromInput.value = `${curYear + 1}-01-01`;
-        toInput.value = `${curYear + 1}-03-31`;
-        break;
-      case 'full_fy':
-        fromInput.value = toYMD(fyStart);
-        toInput.value = toYMD(fyEnd);
-        break;
-      case 'custom':
-        // keep existing dates
-        break;
-    }
+    fromInput.value = toYMD(fyStart);
+    toInput.value = toYMD(today);
   }
 
   // ── Load Data from Backend API ──────────────────────────────
@@ -102,13 +65,11 @@
                     (typeof window.getApiBaseUrl === 'function' ? window.getApiBaseUrl() + '/api' : 'http://localhost:5002/api');
 
     const billTypeId = document.getElementById('filterBillType')?.value || '0';
-    const wing = document.getElementById('filterWing')?.value?.trim() || '';
     const fromDate = document.getElementById('filterDateFrom')?.value || '';
     const toDate = document.getElementById('filterDateTo')?.value || '';
 
     let url = `${apiBase}/reports/member/bill-register?societyId=${ctx.societyId || 0}&fyId=${ctx.fyId || 0}`;
     if (billTypeId && billTypeId !== '0') url += `&billTypeId=${encodeURIComponent(billTypeId)}`;
-    if (wing) url += `&wing=${encodeURIComponent(wing)}`;
     if (fromDate) url += `&fromDate=${encodeURIComponent(fromDate)}`;
     if (toDate) url += `&toDate=${encodeURIComponent(toDate)}`;
 
@@ -123,9 +84,10 @@
 
       currentReportData = data;
 
-      // Populate Bill Types dropdown if not populated or initial
+      // Populate Bill Types & Member Range dropdowns if not populated or initial
       if (isInitialLoad || forceRefresh) {
         populateBillTypes(data.billTypes || []);
+        await populateMemberRangeDropdowns(apiBase, ctx.societyId || 0, data.bills || []);
         if (data.defaultBounds && (!fromDate || !toDate)) {
           if (!fromDate && document.getElementById('filterDateFrom')) {
             document.getElementById('filterDateFrom').value = data.defaultBounds.start || '';
@@ -173,15 +135,95 @@
     activeBillTypes = types;
   }
 
+  async function populateMemberRangeDropdowns(apiBase, societyId, fallbackBills) {
+    const fromSel = document.getElementById('filterMemberFrom');
+    const toSel = document.getElementById('filterMemberTo');
+    if (!fromSel || !toSel) return;
+
+    const prevFrom = fromSel.value || 'ALL';
+    const prevTo = toSel.value || 'ALL';
+
+    let mems = [];
+    try {
+      const res = await fetch(`${apiBase}/members?societyId=${societyId}`);
+      if (res.ok) {
+        const json = await res.json();
+        const raw = Array.isArray(json) ? json : (json && Array.isArray(json.data) ? json.data : []);
+        mems = raw.map(m => {
+          const wing = m.wing || m.Wing || '';
+          const flat = m.flatNo || m.FlatNo || m.memCode || m.MemCode || '';
+          const unit = (wing ? wing + '-' : '') + flat;
+          const name = m.memName || m.MemName || m.name || '';
+          return {
+            memberId: Number(m.memberId || m.MemberId || m.socMemId || 0),
+            unit: unit,
+            memberName: name
+          };
+        }).filter(m => m.memberId > 0);
+      }
+    } catch (_) {}
+
+    if (mems.length === 0 && Array.isArray(fallbackBills)) {
+      const seen = new Set();
+      fallbackBills.forEach(b => {
+        const id = Number(b.memberId || 0);
+        if (id > 0 && !seen.has(id)) {
+          seen.add(id);
+          mems.push({ memberId: id, unit: b.unit || b.memberCode || '', memberName: b.memberName || '' });
+        }
+      });
+    }
+
+    mems.sort((a, b) => a.unit.localeCompare(b.unit, undefined, { numeric: true }));
+    allMembersList = mems;
+
+    let fromHtml = '<option value="ALL">All Members (Start)</option>';
+    let toHtml = '<option value="ALL">All Members (End)</option>';
+    mems.forEach(m => {
+      const lbl = `[${m.unit}] ${m.memberName}`;
+      const esc = HenuOsReportEngine.escapeHtml(lbl);
+      fromHtml += `<option value="${m.memberId}">${esc}</option>`;
+      toHtml += `<option value="${m.memberId}">${esc}</option>`;
+    });
+
+    fromSel.innerHTML = fromHtml;
+    toSel.innerHTML = toHtml;
+    if (prevFrom !== 'ALL') fromSel.value = prevFrom;
+    if (prevTo !== 'ALL') toSel.value = prevTo;
+  }
+
   // ── Client-side Filtering & KPI Update ──────────────────────
   function applyClientFilters() {
     if (!currentReportData) return;
 
     const searchTerm = document.getElementById('filterSearch')?.value?.toLowerCase().trim() || '';
     const gstFilter = document.getElementById('filterGstCategory')?.value || 'all';
+    const memberFromVal = document.getElementById('filterMemberFrom')?.value || 'ALL';
+    const memberToVal = document.getElementById('filterMemberTo')?.value || 'ALL';
     const isGstSociety = !!currentReportData.society?.isGst;
 
+    let allowedMemberIds = null;
+    if ((memberFromVal !== 'ALL' || memberToVal !== 'ALL') && allMembersList.length > 0) {
+      let fromIdx = 0;
+      let toIdx = allMembersList.length - 1;
+      if (memberFromVal !== 'ALL') {
+        const fi = allMembersList.findIndex(m => String(m.memberId) === String(memberFromVal));
+        if (fi >= 0) fromIdx = fi;
+      }
+      if (memberToVal !== 'ALL') {
+        const ti = allMembersList.findIndex(m => String(m.memberId) === String(memberToVal));
+        if (ti >= 0) toIdx = ti;
+      }
+      if (fromIdx > toIdx) { const tmp = fromIdx; fromIdx = toIdx; toIdx = tmp; }
+      allowedMemberIds = new Set(allMembersList.slice(fromIdx, toIdx + 1).map(m => m.memberId));
+    }
+
     let filtered = (currentReportData.bills || []).filter(b => {
+      // 0. Member range filter
+      if (allowedMemberIds && !allowedMemberIds.has(Number(b.memberId || 0))) {
+        return false;
+      }
+
       // 1. Search filter (member name, code, flat, bill no)
       if (searchTerm) {
         const hay = `${b.billNo} ${b.memberCode} ${b.memberName} ${b.unit} ${b.billType}`.toLowerCase();
@@ -248,6 +290,44 @@
     } else {
       container.innerHTML = buildNonGstRegisterHtml(bills, heads, society, data);
     }
+    applyStickyColumns(container);
+  }
+
+  function applyStickyColumns(container) {
+    const table = container.querySelector('#matrixTable');
+    if (!table) return;
+    const headerRows = table.querySelectorAll('thead tr');
+    const subHeader = headerRows[headerRows.length - 1];
+    if (!subHeader) return;
+    const ths = Array.from(subHeader.children);
+    const stickyCount = Math.min(5, ths.length); // #, Bill No, Date, Unit, Member Name
+    if (stickyCount < 5) return;
+
+    const offsets = [];
+    let cumLeft = 0;
+    for (let i = 0; i < stickyCount; i++) {
+      offsets.push(cumLeft);
+      cumLeft += ths[i].getBoundingClientRect().width;
+    }
+
+    // Apply to sub-header cells
+    for (let i = 0; i < stickyCount; i++) {
+      ths[i].classList.add('br-sticky-col');
+      if (i === stickyCount - 1) ths[i].classList.add('br-sticky-edge');
+      ths[i].style.left = offsets[i] + 'px';
+    }
+
+    // Apply to body data rows (skip colspan section/subtotal rows)
+    const bodyRows = table.querySelectorAll('tbody tr');
+    bodyRows.forEach(tr => {
+      const cells = tr.children;
+      if (!cells || cells.length <= stickyCount) return;
+      for (let i = 0; i < stickyCount; i++) {
+        cells[i].classList.add('br-sticky-col');
+        if (i === stickyCount - 1) cells[i].classList.add('br-sticky-edge');
+        cells[i].style.left = offsets[i] + 'px';
+      }
+    });
   }
 
   // ═════════════════════════════════════════════════════════════
@@ -743,13 +823,11 @@
   }
 
   function resetFilters() {
-    const selPreset = document.getElementById('filterPeriodPreset');
-    if (selPreset) {
-      selPreset.value = 'start_current';
-      handlePeriodPresetChange();
-    }
-    const wing = document.getElementById('filterWing');
-    if (wing) wing.value = '';
+    setDefaultFYDates();
+    const mFrom = document.getElementById('filterMemberFrom');
+    if (mFrom) mFrom.value = 'ALL';
+    const mTo = document.getElementById('filterMemberTo');
+    if (mTo) mTo.value = 'ALL';
     const search = document.getElementById('filterSearch');
     if (search) search.value = '';
     const bType = document.getElementById('filterBillType');
