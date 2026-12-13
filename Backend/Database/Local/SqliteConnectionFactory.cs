@@ -15,29 +15,39 @@ namespace JeevikaERP
     public class SqliteConnectionFactory : IDbConnectionFactory
     {
         private readonly string _connectionString;
+        private readonly bool _allowCreate;
 
-        public SqliteConnectionFactory(string connectionString)
+        public SqliteConnectionFactory(string connectionString, bool allowCreate = true)
         {
             _connectionString = connectionString ?? throw new ArgumentNullException(nameof(connectionString));
-            EnsureDirectoryExists(_connectionString);
+            _allowCreate = allowCreate;
+            if (_allowCreate)
+            {
+                EnsureDirectoryExists(_connectionString);
+            }
         }
 
         public string ProviderName => "SQLite";
 
         public DbConnection CreateConnection()
         {
-            return new SqliteConnection(_connectionString);
+            var builder = new SqliteConnectionStringBuilder(_connectionString);
+            if (!_allowCreate && builder.DataSource != ":memory:")
+            {
+                builder.Mode = SqliteOpenMode.ReadWrite;
+            }
+            return new SqliteConnection(builder.ConnectionString);
         }
 
         public DbConnection CreateOpenConnection()
         {
-            var conn = new SqliteConnection(_connectionString);
+            var conn = (SqliteConnection)CreateConnection();
             conn.Open();
 
-            // Enable foreign key enforcement and journal mode
+            // Enable foreign key enforcement, WAL mode, safe sync, and busy timeout
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;";
+                cmd.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;";
                 cmd.ExecuteNonQuery();
             }
 

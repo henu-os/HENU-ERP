@@ -258,6 +258,7 @@ const WorkspaceManager = (() => {
     { id: 'user-management', label: 'User & Password Setup', category: 'admin', path: 'modules/admin/user-management/user-management.html' },
     { id: 'role-permissions', label: 'Role Access Permissions', category: 'admin', path: 'modules/admin/role-permissions/role-permissions.html' },
     { id: 'audit-log', label: 'System Audit Logs', category: 'admin', path: 'modules/admin/audit-log/audit-log.html' },
+    { id: 'database-management', label: 'Database Management', category: 'admin', path: 'modules/settings/database-manager/database-manager.html' },
 
     // HENU OS
     { id: 'henu-os-design', label: 'Member Reports Designs', category: 'henu-os', path: 'modules/settings/henu-os-design/henu-os-design.html' }

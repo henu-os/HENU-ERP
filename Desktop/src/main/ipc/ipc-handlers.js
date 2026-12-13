@@ -6,7 +6,7 @@
 // - Zero renderer-controlled shell or filesystem operations
 // ═══════════════════════════════════════════════════════════
 
-const { ipcMain, BrowserWindow } = require('electron');
+const { ipcMain, BrowserWindow, dialog } = require('electron');
 const constants = require('../../shared/constants');
 const backendManager = require('../backend-manager');
 const readinessCheck = require('../readiness-check');
@@ -58,6 +58,36 @@ function registerIpcHandlers(config) {
       version: '2.0.0',
       environment: 'Desktop Host',
       platform: process.platform
+    };
+  });
+
+  // 4. Safe Native Folder Picker (never leaks fs to renderer)
+  ipcMain.handle(constants.IPC_CHANNELS.SELECT_FOLDER, async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Select HENU ERP Data Folder',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    return {
+      canceled: res.canceled,
+      path: res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0]
+    };
+  });
+
+  // 5. Safe Native Backup / JSON Package Picker
+  ipcMain.handle(constants.IPC_CHANNELS.SELECT_PACKAGE_FILE, async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Select Backup or JSON Package',
+      properties: ['openFile'],
+      filters: [
+        { name: 'HENU Packages', extensions: ['zip', 'henuenc', 'json'] },
+        { name: 'All Files', extensions: ['*'] }
+      ]
+    });
+    return {
+      canceled: res.canceled,
+      path: res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0]
     };
   });
 }

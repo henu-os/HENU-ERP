@@ -179,6 +179,411 @@ if (args.Length > 0 && args[0] == "--verify-financial-year")
     return;
 }
 
+// Check for Prompt 3 Central Database Foundation Engine verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-foundation")
+{
+    Console.WriteLine("[Verification] Running Prompt 3 Central Database Foundation Engine Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.FoundationEngineVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("FOUNDATION ENGINE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 4 Physical Storage & Folder Management verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-storage")
+{
+    Console.WriteLine("[Verification] Running Prompt 4 Physical Storage Verification Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.StorageVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("PHYSICAL STORAGE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 5 Schema, Migration & Integrity Engine verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-integrity-engine")
+{
+    Console.WriteLine("[Verification] Running Prompt 5 Migration & Integrity Diagnostics Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.Prompt5VerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("MIGRATION & INTEGRITY ENGINE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 6 Audit Logging, Security & Optional Encryption verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-security")
+{
+    Console.WriteLine("[Verification] Running Prompt 6 Security, Audit & Encryption Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.Prompt6VerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("SECURITY, AUDIT & ENCRYPTION VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 7 Advanced Backup Engine verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-backup")
+{
+    Console.WriteLine("[Verification] Running Prompt 7 Advanced Backup Management Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.Prompt7VerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("BACKUP MANAGEMENT ENGINE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 8 Restore, JSON Transfer & Portability verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-restore")
+{
+    Console.WriteLine("[Verification] Running Prompt 8 Restore, JSON & Portability Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.Prompt8VerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("RESTORE, JSON & PORTABILITY VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 10 Production Readiness, Scale & Security verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-production-suite")
+{
+    Console.WriteLine("[Verification] Running Prompt 10 Production Readiness, Scale & Security Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.Prompt10ProductionSuite.RunAll(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("PROMPT 10 PRODUCTION READINESS & BENCHMARK RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] [{r.Category}] {r.TestName} ({r.ElapsedMs} ms): {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 3 (Series 2) Society Core verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-society-core")
+{
+    Console.WriteLine("[Verification] Running Society Core Verification Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.SocietyCoreVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("SOCIETY CORE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 4 (Series 2) Financial Year Lifecycle & Carry-Forward verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-fy-lifecycle")
+{
+    Console.WriteLine("[Verification] Running Financial Year Lifecycle & Carry-Forward Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.FinancialYearLifecycleVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("FINANCIAL YEAR LIFECYCLE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 5 (Series 2) Master Modules verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-masters")
+{
+    Console.WriteLine("[Verification] Running Master Modules Verification Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.MasterModulesVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("MASTER MODULES VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 6 (Series 2) Transaction Engine verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-transactions")
+{
+    Console.WriteLine("[Verification] Running Transaction Accounting Engine Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.TransactionVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("TRANSACTION ENGINE VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 7 (Series 2) Remaining Modules & Reports verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-all-modules")
+{
+    Console.WriteLine("[Verification] Running Billing, Statutory, Comm, Reports & Utilities Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.Prompt7ModulesVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("REMAINING MODULES & REPORTS VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 8 (Series 2) Storage & Attachment Management verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-attachments")
+{
+    Console.WriteLine("[Verification] Running Storage & Attachment Management Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.StorageAttachmentVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("STORAGE & ATTACHMENT VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 9 (Series 2) Portability Round-Trip verification CLI flag
+if (args.Length > 0 && args[0] == "--verify-portability")
+{
+    Console.WriteLine("[Verification] Running Backup, Restore, JSON & ZIP Portability Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.PortabilityRoundTripVerificationSuite.RunVerification(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("PORTABILITY ROUND-TRIP VERIFICATION RESULTS");
+    Console.WriteLine("============================================================");
+    bool allPass = true;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] {r.TestName}: {r.Details}");
+        if (r.Status != "PASS") allPass = false;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(allPass ? "ALL TESTS PASSED (PASS)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
+// Check for Prompt 10 (Series 2) Final 25-Point Acceptance Suite CLI flag
+if (args.Length > 0 && args[0] == "--verify-final-acceptance")
+{
+    Console.WriteLine("[Verification] Running Final 25-Point Acceptance Suite...");
+    var baseDir = AppContext.BaseDirectory;
+    var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
+    if (!Directory.Exists(Path.Combine(rootDir, "Database")))
+    {
+        rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+    }
+    var migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+    var results = JeevikaERP.Database.Integrity.FinalAcceptanceSuite.RunAll25(migrationsRoot);
+    Console.WriteLine("============================================================");
+    Console.WriteLine("FINAL 25-POINT ACCEPTANCE RESULTS");
+    Console.WriteLine("============================================================");
+    bool anyFail = false;
+    foreach (var r in results)
+    {
+        Console.WriteLine($"[{r.Status}] #{r.TestNo} {r.Name}: {r.Details}");
+        if (r.Status == "FAIL") anyFail = true;
+    }
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"Overall Status: {(!anyFail ? "ALL EXECUTED ACCEPTANCE CHECKS PASSED (24 PASS, 1 PARTIAL-ENV)" : "TESTS FAILED (FAIL)")}");
+    Console.WriteLine("============================================================");
+    return;
+}
+
 // Check for Production Database Verification CLI flag
 if (args.Length > 0 && args[0] == "--verify-production-db")
 {

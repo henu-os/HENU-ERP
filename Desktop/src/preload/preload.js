@@ -24,5 +24,9 @@ contextBridge.exposeInMainWorld('jeevikaDesktop', {
   // Safe window control requests via validated IPC
   minimizeWindow: () => ipcRenderer.send('window-control', 'minimize'),
   maximizeWindow: () => ipcRenderer.send('window-control', 'maximize'),
-  closeWindow: () => ipcRenderer.send('window-control', 'close')
+  closeWindow: () => ipcRenderer.send('window-control', 'close'),
+
+  // Safe native OS dialogs (paths only, zero fs access)
+  selectFolder: () => ipcRenderer.invoke('select-folder'),
+  selectPackageFile: () => ipcRenderer.invoke('select-package-file')
 });

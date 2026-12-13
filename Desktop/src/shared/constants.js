@@ -33,7 +33,9 @@ const WINDOW_CONFIG = {
 const IPC_CHANNELS = {
   WINDOW_CONTROL: 'window-control',
   GET_BACKEND_STATUS: 'get-backend-status',
-  GET_APP_INFO: 'get-app-info'
+  GET_APP_INFO: 'get-app-info',
+  SELECT_FOLDER: 'select-folder',
+  SELECT_PACKAGE_FILE: 'select-package-file'
 };
 
 module.exports = {
