@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Member Receipt Register — HENU ERP</title>
+  <script src="../../../config.js"></script>
+  <link rel="stylesheet" href="../../../assets/vendor/bootstrap-icons/bootstrap-icons.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="../henu-os-report-engine.css">
+  <link rel="stylesheet" href="receipt-register.css">
+  <!-- Styled SheetJS for professional Excel (.xlsx) export -->
+  <script src="../../../assets/js/xlsx-js-style.bundle.js"></script>
+</head>
+<body class="erp-module">
+
+  <!-- Top Action Bar -->
+  <header class="module-top-bar no-print">
+    <div class="module-title">
+      <i class="bi bi-cash-coin text-success"></i>
+      <span>Member Reports ➔ Receipt Register (Collections Register)</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-top" id="btnRefresh" title="Reload from Server">
+        <i class="bi bi-arrow-clockwise"></i> Refresh
+      </button>
+      <button class="btn-top" id="btnReset" title="Reset Filters to Default">
+        <i class="bi bi-x-circle"></i> Reset
+      </button>
+      <button class="btn-top btn-top-success" id="btnExportExcel" title="Export to Excel (.xlsx)">
+        <i class="bi bi-file-earmark-excel"></i> Export Excel
+      </button>
+      <button class="btn-top btn-top-primary" id="btnPrint" title="Print Register">
+        <i class="bi bi-printer"></i> Print
+      </button>
+      <button class="btn-top btn-top-warning" id="btnExportPdf" title="Export PDF">
+        <i class="bi bi-file-earmark-pdf"></i> Export PDF
+      </button>
+    </div>
+  </header>
+
+  <!-- Filter Strip -->
+  <div class="filter-strip no-print">
+    <!-- From Date -->
+    <div class="filter-group" style="width: 135px;">
+      <label class="filter-label">From Date:</label>
+      <input type="date" class="filter-input" id="filterFromDate">
+    </div>
+
+    <!-- To Date -->
+    <div class="filter-group" style="width: 135px;">
+      <label class="filter-label">To Date:</label>
+      <input type="date" class="filter-input" id="filterToDate">
+    </div>
+
+    <!-- Mode Filter -->
+    <div class="filter-group" style="width: 130px;">
+      <label class="filter-label">Payment Mode:</label>
+      <select class="filter-input" id="filterMode">
+        <option value="all" selected>All Modes</option>
+        <option value="Cheque">Cheque</option>
+        <option value="UPI">UPI / QR</option>
+        <option value="NEFT">NEFT / RTGS</option>
+        <option value="IMPS">IMPS</option>
+        <option value="TRF">Internal Transfer</option>
+        <option value="Cash">Cash</option>
+      </select>
+    </div>
+
+    <!-- Wing Filter -->
+    <div class="filter-group" style="width: 100px;">
+      <label class="filter-label">Wing:</label>
+      <input type="text" class="filter-input" id="filterWing" placeholder="All">
+    </div>
+
+    <!-- Search / Member -->
+    <div class="filter-group" style="min-width: 160px; flex-grow: 1;">
+      <label class="filter-label">Search:</label>
+      <input type="text" class="filter-input" id="filterSearch" placeholder="Filter by Member / Flat / Chq / Bank...">
+    </div>
+
+    <!-- Action Buttons -->
+    <div class="filter-group" style="align-self: flex-end;">
+      <button class="btn-top btn-top-primary" id="btnApplyFilters">
+        <i class="bi bi-funnel"></i> Apply
+      </button>
+    </div>
+  </div>
+
+  <!-- KPI Summary Strip -->
+  <div class="kpi-summary-strip no-print" id="kpiStrip">
+    <div class="kpi-pill">
+      <span class="kpi-lbl">Total Receipts:</span>
+      <span class="kpi-val" id="kpiReceiptCount">0</span>
+    </div>
+    <div class="kpi-pill">
+      <span class="kpi-lbl">Cheque:</span>
+      <span class="kpi-val" id="kpiCheque">₹ 0.00</span>
+    </div>
+    <div class="kpi-pill">
+      <span class="kpi-lbl">Digital (UPI/NEFT/IMPS):</span>
+      <span class="kpi-val" id="kpiDigital">₹ 0.00</span>
+    </div>
+    <div class="kpi-pill">
+      <span class="kpi-lbl">Cash:</span>
+      <span class="kpi-val" id="kpiCash">₹ 0.00</span>
+    </div>
+    <div class="kpi-pill" style="border-left: 2px solid var(--rr-primary, #1e3a8a);">
+      <span class="kpi-lbl">Total Collections:</span>
+      <span class="kpi-val" id="kpiTotalCollections" style="color:var(--rr-primary, #1e3a8a); font-weight:800;">₹ 0.00</span>
+    </div>
+  </div>
+
+  <!-- Main Viewport -->
+  <main class="report-viewport">
+    <div id="rrContainer" style="width: 100%; display: flex; flex-direction: column; align-items: center;">
+      <!-- Dynamic Receipt Register Rendered Here -->
+    </div>
+  </main>
+
+  <script src="../henu-os-report-engine.js"></script>
+  <script src="receipt-register.js"></script>
+</body>
+</html>

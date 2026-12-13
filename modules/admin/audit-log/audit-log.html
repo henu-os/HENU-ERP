@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>System Audit Log &amp; System Health — HENU ERP</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5f9; color: #1e293b; display: flex; flex-direction: column; }
+    .adm-header { background: #fff; border-bottom: 1px solid #cbd5e1; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; flex-shrink: 0; }
+    .adm-title { font-size: 16px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+    .adm-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .adm-btn { padding: 7px 13px; border-radius: 6px; border: 1px solid transparent; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .adm-btn-primary { background: #1565C0; color: #fff; }
+    .adm-btn-primary:hover { background: #0d47a1; }
+    .adm-btn-secondary { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
+    .adm-btn-secondary:hover { background: #e2e8f0; }
+    .adm-btn-sm { padding: 4px 8px; font-size: 11px; }
+    .adm-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; gap: 12px; overflow: hidden; }
+    .al-health-grid { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 10px; flex-shrink: 0; }
+    @media (max-width: 780px) { .al-health-grid { grid-template-columns: repeat(2, 1fr); } }
+    .al-kpi { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 13px; }
+    .al-kpi label { display: block; font-size: 10.5px; text-transform: uppercase; color: #64748b; font-weight: 700; margin-bottom: 3px; letter-spacing: 0.3px; }
+    .al-kpi .val { font-size: 15.5px; font-weight: 700; color: #0f172a; }
+    .adm-card { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+    .adm-toolbar { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex-shrink: 0; background: #f8fafc; }
+    .adm-input { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; background: #fff; color: #0f172a; }
+    .adm-input:focus { outline: none; border-color: #1565C0; box-shadow: 0 0 0 2px rgba(21,101,192,0.12); }
+    .adm-count { margin-left: auto; font-size: 12px; font-weight: 600; color: #475569; background: #e2e8f0; padding: 4px 10px; border-radius: 12px; }
+    .adm-table-wrap { flex: 1; overflow: auto; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+    thead th { position: sticky; top: 0; z-index: 2; background: #1565C0; color: #fff; padding: 9px 12px; text-align: left; font-weight: 600; font-size: 12px; white-space: nowrap; }
+    tbody td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    tbody tr:hover { background: #eef6fb; }
+    .td-center { text-align: center; }
+    .al-badge { display: inline-block; padding: 2px 9px; border-radius: 12px; font-size: 11px; font-weight: 700; }
+    .al-ok { background: #dcfce7; color: #166534; }
+    .al-err { background: #fee2e2; color: #991b1b; }
+    .al-info { background: #e0f2fe; color: #075985; }
+    .adm-toast { position: fixed; bottom: 18px; right: 18px; padding: 10px 16px; border-radius: 6px; color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.2); z-index: 2000; display: none; }
+    .adm-toast.show { display: block; }
+    .adm-toast.success { background: #16a34a; }
+    .adm-toast.error { background: #dc2626; }
+    .adm-toast.info { background: #1565C0; }
+    .al-modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
+    .al-modal-backdrop.open { display: flex; }
+    .al-modal { background: #fff; border-radius: 8px; width: 100%; max-width: 620px; padding: 18px 20px; box-shadow: 0 12px 32px rgba(0,0,0,0.22); }
+    .al-json { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; font-size: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; margin: 10px 0 0; }
+  </style>
+</head>
+<body>
+  <header class="adm-header">
+    <div>
+      <div class="adm-title"><i class="bi bi-journal-check" style="color:#1565C0;"></i> System Audit Log &amp; System Health</div>
+      <div class="adm-sub">Tamper-evident hash-chained activity log &amp; real-time SQLite database health monitor</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <button class="adm-btn adm-btn-secondary" onclick="AuditHealth.verifyChain()"><i class="bi bi-link-45deg"></i> Verify Hash Chain</button>
+      <button class="adm-btn adm-btn-secondary" onclick="AuditHealth.exportCsv()"><i class="bi bi-download"></i> Export CSV</button>
+      <button class="adm-btn adm-btn-primary" onclick="AuditHealth.refresh()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+    </div>
+  </header>
+
+  <main class="adm-body">
+    <div class="al-health-grid">
+      <div class="al-kpi"><label>System Status</label><div class="val" id="hkStatus">Loading...</div></div>
+      <div class="al-kpi"><label>Global DB Size</label><div class="val" id="hkGlobalDb">-</div></div>
+      <div class="al-kpi"><label>Societies / FY DBs</label><div class="val" id="hkSocFy">-</div></div>
+      <div class="al-kpi"><label>Active Users</label><div class="val" id="hkUsers">-</div></div>
+      <div class="al-kpi"><label>Backups Recorded</label><div class="val" id="hkBackups">-</div></div>
+      <div class="al-kpi"><label>Available Disk</label><div class="val" id="hkDisk">-</div></div>
+      <div class="al-kpi"><label>SQLite Mode</label><div class="val" id="hkMode">-</div></div>
+      <div class="al-kpi"><label>Backend Uptime</label><div class="val" id="hkUptime">-</div></div>
+    </div>
+
+    <div class="adm-card">
+      <div class="adm-toolbar">
+        <input type="text" id="searchInput" class="adm-input" style="flex:1;min-width:220px;" placeholder="Search user, action, entity, details..." onkeydown="if(event.key==='Enter'){AuditHealth.loadLogs();}">
+        <select id="actionFilter" class="adm-input" style="min-width:190px;" onchange="AuditHealth.loadLogs()">
+          <option value="">All Actions</option>
+        </select>
+        <button class="adm-btn adm-btn-secondary" onclick="AuditHealth.loadLogs()"><i class="bi bi-search"></i> Filter</button>
+        <span id="chainBanner"></span>
+        <span class="adm-count" id="recordCount">Total: 0</span>
+      </div>
+
+      <div class="adm-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:60px;" class="td-center">ID</th>
+              <th style="width:120px;">User</th>
+              <th style="width:170px;">Action</th>
+              <th style="width:185px;">Module / Entity</th>
+              <th>Record Ref</th>
+              <th style="width:95px;" class="td-center">Soc / FY</th>
+              <th style="width:165px;">Timestamp</th>
+              <th style="width:75px;" class="td-center">Details</th>
+            </tr>
+          </thead>
+          <tbody id="mainTableBody">
+            <tr><td colspan="8" class="td-center" style="padding:28px;color:#64748b;">Loading audit logs...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <div class="al-modal-backdrop" id="detailsModal">
+    <div class="al-modal">
+      <h3 style="margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:7px;"><i class="bi bi-file-earmark-code" style="color:#1565C0;"></i> Audit Event Details</h3>
+      <div id="dmMeta" style="font-size:12px;color:#475569;"></div>
+      <pre class="al-json" id="dmJson"></pre>
+      <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+        <button class="adm-btn adm-btn-primary" onclick="AuditHealth.closeModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="adm-toast" id="admToast"></div>
+  <script src="audit-log.js?v=20261213"></script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+/**
+ * credit-note.css — Member Credit Note (A4 Document Format)
+ * Identity: Deep Emerald (#064E3B & #047857)
+ */
+
+:root {
+  --cn-primary: #064e3b;
+  --cn-accent: #047857;
+  --cn-border: #a7f3d0;
+  --cn-border-dark: #065f46;
+  --cn-text: #064e3b;
+  --cn-text-muted: #475569;
+  --cn-bg: #ffffff;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+.credit-module-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px;
+  background: #f1f5f9;
+  min-height: calc(100vh - 120px);
+  overflow-y: auto;
+}
+
+.credit-note-page {
+  width: 210mm;
+  min-height: 297mm;
+  background: var(--cn-bg);
+  color: #1e293b;
+  font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-size: 11px;
+  padding: 14mm 14mm 12mm 14mm;
+  box-sizing: border-box;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+  border: 1px solid #cbd5e1;
+  margin-bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.credit-note-page.page-break {
+  page-break-after: always;
+  break-after: page;
+}
+
+.credit-header {
+  border-bottom: 2px solid var(--cn-primary);
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.credit-soc-name {
+  font-size: 14pt;
+  font-weight: 800;
+  color: var(--cn-primary);
+  text-transform: uppercase;
+}
+
+.credit-soc-meta {
+  font-size: 8.5pt;
+  color: var(--cn-text-muted);
+  margin-top: 2px;
+}
+
+.credit-title-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--cn-primary);
+  color: #ffffff;
+  padding: 5px 12px;
+  border-radius: 3px;
+  margin-bottom: 12px;
+}
+
+.credit-doc-title {
+  font-size: 11pt;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.credit-meta-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.credit-meta-box {
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 8px 10px;
+  background: #f0fdf4;
+  font-size: 9pt;
+  line-height: 1.5;
+}
+
+.credit-meta-title {
+  font-size: 8pt;
+  font-weight: 800;
+  color: var(--cn-primary);
+  text-transform: uppercase;
+  border-bottom: 1px solid #a7f3d0;
+  padding-bottom: 3px;
+  margin-bottom: 5px;
+}
+
+.credit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9pt;
+  border: 1px solid #065f46;
+  margin-bottom: 14px;
+}
+
+.credit-table th {
+  background: var(--cn-primary);
+  color: #ffffff;
+  padding: 6px 8px;
+  font-weight: 700;
+  text-align: left;
+  border: 1px solid #065f46;
+  text-transform: uppercase;
+  font-size: 8.5pt;
+}
+
+.credit-table td {
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+}
+
+.credit-table td.right, .credit-table th.right { text-align: right; }
+.credit-table td.center, .credit-table th.center { text-align: center; }
+
+.credit-summary-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #ecfdf5;
+  border: 1.5px solid var(--cn-primary);
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.credit-status-badge {
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #166534;
+  font-weight: 700;
+  font-size: 8.5pt;
+  padding: 3px 8px;
+  border-radius: 3px;
+}
+
+.credit-footer {
+  margin-top: auto;
+  border-top: 1px solid #cbd5e1;
+  padding-top: 12px;
+}
+
+.credit-sig-row {
+  display: flex;
+  justify-content: space-between;
+  text-align: center;
+  margin-top: 30px;
+}
+
+.credit-sig-col {
+  width: 28%;
+}
+
+.credit-sig-line {
+  border-top: 1px solid #334155;
+  padding-top: 4px;
+  font-weight: 600;
+}
+
+@media print {
+  body, html {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  .module-top-bar, .filter-bar, .no-print, .sample-preview-badge {
+    display: none !important;
+  }
+  .credit-module-wrapper {
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  .credit-note-page {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 12mm 14mm !important;
+    width: 210mm !important;
+    min-height: 297mm !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+}

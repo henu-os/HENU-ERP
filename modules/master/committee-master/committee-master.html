@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Committee Master — HENU ERP</title>
+  <script src="../../../config.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      font-size: 12px;
+      background: #f4f6f9;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+    }
+
+    #committee-master-panel {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+      background: #fff;
+    }
+
+    /* MODULE HEADER */
+    .comm-header {
+      background: #fff;
+      padding: 7px 14px 5px;
+      border-bottom: 1px solid #d0d7de;
+      flex-shrink: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .comm-header h2 {
+      font-size: 14px;
+      font-weight: 700;
+      color: #1a1a2e;
+      letter-spacing: 0.3px;
+      margin: 0;
+    }
+
+    .comm-header .tag {
+      font-size: 11px;
+      color: #555;
+      font-style: italic;
+      font-family: 'Segoe UI', Arial, sans-serif;
+    }
+
+    /* TOP COMMAND STRIP */
+    .comm-cmd-strip {
+      background: #f8f9fa;
+      border-bottom: 1px solid #d0d7de;
+      padding: 4px 12px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .comm-cmd-strip .sep {
+      border-right: 1px solid #ccc;
+      height: 16px;
+      margin: 0 4px;
+    }
+
+    .cmd-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      background: #fff;
+      border: 1px solid #bbb;
+      font-size: 11px;
+      font-weight: 600;
+      color: #333;
+      cursor: pointer;
+      border-radius: 2px;
+      white-space: nowrap;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+
+    .cmd-btn:hover {
+      background: #e8f0fe;
+      border-color: #1976D2;
+      color: #1565C0;
+    }
+
+    .cmd-btn.primary {
+      color: #1565C0;
+      border-color: #1565C0;
+    }
+
+    .cmd-btn.primary:hover {
+      background: #1565C0;
+      color: #fff;
+    }
+
+    .cmd-btn.danger:hover {
+      background: #fde8e8;
+      border-color: #e53e3e;
+      color: #C62828;
+    }
+
+    .cmd-btn-exit {
+      margin-left: auto;
+      background: #fff;
+      border: 1px solid #bbb;
+      color: #444;
+    }
+
+    .cmd-btn-exit:hover {
+      background: #fff3cd;
+      border-color: #e0a800;
+      color: #856404;
+    }
+
+    /* OTHER DROPDOWN */
+    .comm-dropdown {
+      position: relative;
+      display: inline-block;
+    }
+
+    .comm-dropdown-content {
+      display: none;
+      position: absolute;
+      top: 26px;
+      left: 0;
+      background: #fff;
+      border: 1px solid #ccc;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+      z-index: 500;
+      min-width: 170px;
+      border-radius: 3px;
+    }
+
+    .comm-dropdown-content a {
+      color: #333;
+      padding: 7px 12px;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .comm-dropdown-content a:hover {
+      background: #e8f0fe;
+      color: #1565C0;
+    }
+
+    .comm-dropdown:hover .comm-dropdown-content {
+      display: block;
+    }
+
+    /* SEARCH STRIP */
+    .comm-search-strip {
+      background: #f1f4f8;
+      border-bottom: 1px solid #d0d7de;
+      padding: 5px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 11.5px;
+      flex-shrink: 0;
+    }
+
+    .comm-search-input {
+      padding: 3px 8px;
+      border: 1px solid #bbb;
+      border-radius: 2px;
+      font-size: 11.5px;
+      width: 240px;
+      font-family: inherit;
+    }
+
+    .comm-select-filter {
+      padding: 3px 6px;
+      border: 1px solid #bbb;
+      border-radius: 2px;
+      font-size: 11.5px;
+      font-family: inherit;
+    }
+
+    /* MAIN TABLE GRID */
+    .comm-workspace {
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: #f4f6f9;
+    }
+
+    .comm-table-container {
+      flex: 1;
+      overflow: auto;
+      background: #fff;
+    }
+
+    .comm-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      table-layout: auto;
+    }
+
+    .comm-table th {
+      background: #1976D2;
+      color: #fff;
+      text-align: left;
+      padding: 6px 8px;
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: 0.3px;
+      border-right: 1px solid rgba(255, 255, 255, 0.2);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      white-space: nowrap;
+    }
+
+    .comm-table th:last-child {
+      border-right: none;
+    }
+
+    .comm-table td {
+      padding: 5px 8px;
+      border-bottom: 1px solid #e0e0e0;
+      border-right: 1px solid #f0f0f0;
+      color: #222;
+      white-space: nowrap;
+    }
+
+    .comm-table tr:hover {
+      background: #f1f7fe;
+      cursor: pointer;
+    }
+
+    .comm-table tr.selected {
+      background: #e3f2fd !important;
+      outline: 1px solid #90caf9;
+    }
+
+    .comm-table tr.selected td {
+      color: #0d47a1;
+      font-weight: 500;
+    }
+
+    .desig-cell {
+      font-weight: 700;
+      color: #1565C0;
+    }
+
+    .badge-status-active {
+      color: #2E7D32;
+      font-weight: 700;
+      font-size: 10px;
+      background: #e8f5e9;
+      padding: 2px 6px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    .badge-status-inactive {
+      color: #C62828;
+      font-weight: 700;
+      font-size: 10px;
+      background: #ffebee;
+      padding: 2px 6px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    .badge-signatory {
+      color: #1565C0;
+      font-weight: 700;
+      font-size: 10px;
+      background: #e8f0fe;
+      padding: 2px 6px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    /* INLINE FORM SECTION (CURRENT UI ONLY — NO POPUP WINDOWS) */
+    .comm-form-section {
+      display: none;
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      background: #eef2f6;
+      justify-content: center;
+      align-items: flex-start;
+    }
+
+    .comm-form-card {
+      background: #f0f0f0;
+      border: 1px solid #adadad;
+      border-radius: 4px;
+      width: 520px;
+      max-width: 100%;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .comm-form-card-header {
+      background: #fff;
+      padding: 8px 16px;
+      border-bottom: 1px solid #dcdcdc;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .comm-form-card-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #1565C0;
+    }
+
+    .comm-form-card-body {
+      padding: 28px 36px 16px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      background: #f0f0f0;
+    }
+
+    .comm-form-row {
+      display: grid;
+      grid-template-columns: 110px 1fr;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .comm-form-row label {
+      font-size: 12px;
+      color: #222;
+      text-align: left;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .comm-input {
+      width: 100%;
+      height: 26px;
+      padding: 3px 8px;
+      background: #fff;
+      border: 1px solid #abadb3;
+      border-radius: 2px;
+      font-size: 12px;
+      font-family: inherit;
+      color: #000;
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.06);
+      outline: none;
+    }
+
+    .comm-input:focus {
+      border-color: #0078d7;
+      box-shadow: 0 0 0 1px #0078d7;
+    }
+
+    .comm-form-card-footer {
+      padding: 12px 36px 24px 36px;
+      display: flex;
+      justify-content: center;
+      gap: 14px;
+      background: #f0f0f0;
+    }
+
+    .comm-btn-action {
+      min-width: 85px;
+      padding: 4px 18px;
+      background: #e1e1e1;
+      border: 1px solid #adadad;
+      border-radius: 3px;
+      font-size: 12px;
+      font-family: inherit;
+      color: #000;
+      cursor: pointer;
+      text-align: center;
+      font-weight: 500;
+      transition: all 0.1s ease;
+    }
+
+    .comm-btn-action:hover {
+      background: #e5f1fb;
+      border-color: #0078d7;
+    }
+
+    .comm-btn-action:active {
+      background: #cce4f7;
+      border-color: #005499;
+    }
+
+    /* STATUSBAR */
+    .comm-statusbar {
+      background: #f8f9fa;
+      border-top: 1px solid #d0d7de;
+      padding: 4px 14px;
+      font-size: 11px;
+      color: #555;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      min-height: 22px;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="committee-master-panel">
+
+    <!-- MODULE HEADER -->
+    <div class="comm-header">
+      <div>
+        <h2>COMMITTEE MASTER</h2>
+      </div>
+      <div class="tag">[Management Committee Designations &amp; Tenure Control]</div>
+    </div>
+
+    <!-- TOP COMMAND STRIP (CURRENT UI VIEW) -->
+    <div class="comm-cmd-strip">
+      <button class="cmd-btn" id="comm-btn-add" onclick="COMM.openAdd()"><i class="bi bi-plus-lg"></i> ADD</button>
+      <button class="cmd-btn" id="comm-btn-alter" onclick="COMM.openAlter()"><i class="bi bi-pencil-square"></i> ALTER</button>
+      <button class="cmd-btn danger" id="comm-btn-delete" onclick="COMM.deleteSingle()"><i class="bi bi-trash"></i> DELETE</button>
+
+      <div class="sep" id="comm-strip-sep"></div>
+
+      <!-- INLINE EDIT ACTION BUTTONS IN TOP STRIP -->
+      <button class="cmd-btn primary" id="comm-btn-save-top" onclick="COMM.saveMember()" style="display:none;"><i class="bi bi-check-lg"></i> SAVE</button>
+      <button class="cmd-btn" id="comm-btn-cancel-top" onclick="COMM.closeForm()" style="display:none;"><i class="bi bi-arrow-left"></i> BACK / CANCEL</button>
+
+      <button class="cmd-btn" id="comm-btn-print" onclick="COMM.printRegister()"><i class="bi bi-printer"></i> PRINT REGISTER</button>
+
+      <!-- OTHER DROPDOWN -->
+      <div class="comm-dropdown" id="comm-other-dropdown">
+        <button class="cmd-btn">OTHER <i class="bi bi-chevron-down" style="font-size:9px;"></i></button>
+        <div class="comm-dropdown-content">
+          <a href="#" onclick="event.preventDefault(); COMM.exportRoster()"><i class="bi bi-cloud-download-fill"></i> Export Roster CSV</a>
+        </div>
+      </div>
+
+      <button class="cmd-btn" id="comm-btn-search-toggle" onclick="COMM.toggleSearchStrip()" title="Toggle Search Bar">
+        <i class="bi bi-search"></i> SEARCH
+      </button>
+
+      <button class="cmd-btn cmd-btn-exit" onclick="COMM.exit()"><i class="bi bi-door-open"></i> EXIT</button>
+    </div>
+
+    <!-- SEARCH STRIP -->
+    <div class="comm-search-strip" id="comm-search-strip" style="display:none;">
+      <label style="font-weight:700; color:#333;">Search:</label>
+      <input type="text" id="comm-search" class="comm-search-input" placeholder="Search name, designation, flat or contact..." oninput="COMM.render()">
+
+      <label style="font-weight:700; color:#333; margin-left:8px;">Designation Filter:</label>
+      <select id="comm-filter-desig" class="comm-select-filter" onchange="COMM.render()">
+        <option value="">All Designations</option>
+        <option value="Chairman">Chairman / President</option>
+        <option value="Secretary">Secretary</option>
+        <option value="Treasurer">Treasurer</option>
+        <option value="Committee Member">Committee Member</option>
+        <option value="Vice Chairman">Vice Chairman</option>
+        <option value="Joint Secretary">Joint Secretary</option>
+        <option value="Co-opted Member">Co-opted Member</option>
+        <option value="Associate Member">Associate Member</option>
+      </select>
+
+      <span style="font-weight:700; color:#1565C0; margin-left:auto;" id="comm-count">0 Members</span>
+    </div>
+
+    <!-- MAIN OPERATIONAL WORKSPACE (CURRENT UI ONLY) -->
+    <div class="comm-workspace">
+
+      <!-- VIEW 1: TABLE GRID -->
+      <div id="comm-list-section" style="display:flex; flex-direction:column; flex:1; overflow:hidden;">
+        <div class="comm-table-container">
+          <table class="comm-table" id="comm-table">
+            <thead>
+              <tr>
+                <th style="width:30px; text-align:center;">
+                  <input type="checkbox" id="comm-chk-all" onclick="COMM.toggleAll(this.checked)" style="accent-color:#1565C0; cursor:pointer;">
+                </th>
+                <th style="width:160px;">DESIGNATION</th>
+                <th>COMMITTEE MEMBER NAME</th>
+                <th style="width:90px; text-align:center;">UNIT NO</th>
+                <th style="width:140px;">MOBILE/WHATSAPP</th>
+                <th style="width:180px; text-align:center;">TENURE PERIOD</th>
+                <th style="width:90px; text-align:center;">SIGNATORY</th>
+                <th style="width:90px; text-align:center;">STATUS</th>
+              </tr>
+            </thead>
+            <tbody id="comm-tbody">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- VIEW 2: INLINE FORM VIEW (DIRECTLY IN CURRENT UI) -->
+      <div id="comm-form-section" class="comm-form-section">
+        <div class="comm-form-card">
+          
+          <div class="comm-form-card-header">
+            <div class="comm-form-card-title">
+              <i class="bi bi-person-badge-fill"></i>
+              <span id="comm-form-title-text">Committee Member Add</span>
+            </div>
+            <button type="button" class="cmd-btn" onclick="COMM.closeForm()" title="Back to List" style="padding:2px 8px; font-size:11px;">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+
+          <div class="comm-form-card-body">
+            <input type="hidden" id="comm_form_id" value="0">
+
+            <!-- Member Name -->
+            <div class="comm-form-row">
+              <label for="comm_form_memberName">Member Name</label>
+              <input type="text" id="comm_form_memberName" class="comm-input" autofocus autocomplete="off">
+            </div>
+
+            <!-- Flat No. -->
+            <div class="comm-form-row">
+              <label for="comm_form_flatNo">Flat No.</label>
+              <input type="text" id="comm_form_flatNo" class="comm-input" autocomplete="off">
+            </div>
+
+            <!-- Designation -->
+            <div class="comm-form-row">
+              <label for="comm_form_designation">Designation</label>
+              <input type="text" id="comm_form_designation" class="comm-input" list="comm_desig_datalist" autocomplete="off">
+              <datalist id="comm_desig_datalist">
+                <option value="Chairman">
+                <option value="Secretary">
+                <option value="Treasurer">
+                <option value="Committee Member">
+                <option value="Vice Chairman">
+                <option value="Joint Secretary">
+                <option value="Co-opted Member">
+                <option value="Associate Member">
+              </datalist>
+            </div>
+
+            <!-- Contact No. -->
+            <div class="comm-form-row">
+              <label for="comm_form_contactNo">Contact No.</label>
+              <input type="text" id="comm_form_contactNo" class="comm-input" autocomplete="off">
+            </div>
+
+            <!-- Email_Id -->
+            <div class="comm-form-row">
+              <label for="comm_form_emailId">Email_Id</label>
+              <input type="text" id="comm_form_emailId" class="comm-input" autocomplete="off">
+            </div>
+
+            <!-- Working Period -->
+            <div class="comm-form-row">
+              <label for="comm_form_workingPeriod">Working Period</label>
+              <input type="text" id="comm_form_workingPeriod" class="comm-input" placeholder="e.g. 2024-2027 or 01-04-2024 to 31-03-2029" autocomplete="off">
+            </div>
+
+            <!-- Address -->
+            <div class="comm-form-row">
+              <label for="comm_form_address">Address</label>
+              <input type="text" id="comm_form_address" class="comm-input" autocomplete="off">
+            </div>
+
+            <!-- Remark -->
+            <div class="comm-form-row">
+              <label for="comm_form_remark">Remark</label>
+              <input type="text" id="comm_form_remark" class="comm-input" autocomplete="off">
+            </div>
+
+          </div>
+
+          <!-- FOOTER BUTTONS: SAVE & EXIT (MATCHING REFERENCE EXACTLY) -->
+          <div class="comm-form-card-footer">
+            <button type="button" class="comm-btn-action" id="comm-btn-save" onclick="COMM.saveMember()">Save</button>
+            <button type="button" class="comm-btn-action" id="comm-btn-exit" onclick="COMM.closeForm()">Exit</button>
+          </div>
+
+        </div>
+      </div>
+
+    </div><!-- /comm-workspace -->
+
+    <!-- STATUSBAR -->
+    <div class="comm-statusbar">
+      <span id="comm-status-msg"><i class="bi bi-info-circle"></i> Ready</span>
+      <span id="comm-status-hint">Use ↑/↓ keys to select member row. Press Enter to edit.</span>
+    </div>
+
+  </div>
+
+  <script src="../../../assets/js/api.js"></script>
+  <script src="../../../assets/js/auth.js"></script>
+  <script src="../../../assets/js/utils.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      var members = [];
+      var selectedId = null;
+      var checked = {};
+      var isFormOpen = false;
+
+      function toast(m, ok) {
+        if (typeof window.showToast === 'function') {
+          window.showToast(m, ok ? 'success' : 'error');
+        } else {
+          var d = document.createElement('div');
+          d.style.cssText = 'position:fixed;top:12px;right:12px;z-index:999999;padding:8px 16px;font-size:12px;font-weight:600;color:#FFF;border-radius:3px;box-shadow:0 3px 12px rgba(0,0,0,0.25);background:' + (ok !== false ? '#2E7D32' : '#C62828') + ';';
+          d.textContent = m;
+          document.body.appendChild(d);
+          setTimeout(function () { d.remove(); }, 2500);
+        }
+      }
+
+      function getApiBase() {
+        if (window.CONFIG && window.CONFIG.apiBase) return window.CONFIG.apiBase;
+        if (window.APP_CONFIG && window.APP_CONFIG.API_BASE) return window.APP_CONFIG.API_BASE.replace(/\/api\/?$/, '');
+        return 'http://localhost:5002';
+      }
+
+      function getActiveSocietyId() {
+        return (window.Auth && Auth.getSocietyId && Auth.getSocietyId() !== '—') 
+          ? Auth.getSocietyId() 
+          : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
+      }
+
+      async function load() {
+        try {
+          var socId = getActiveSocietyId();
+          var res = await fetch(getApiBase() + '/api/committee?societyId=' + socId + '&includeInactive=true');
+          if (res.ok) {
+            var json = await res.json();
+            if (json && json.success && Array.isArray(json.data)) members = json.data;
+            else if (Array.isArray(json)) members = json;
+          }
+        } catch (e) {
+          console.warn("API load failed, using local storage.", e);
+          var saved = localStorage.getItem('jeevika_committee_' + getActiveSocietyId());
+          if (saved) {
+            try { members = JSON.parse(saved); } catch (ex) { }
+          }
+        }
+
+        render();
+        if (members.length > 0 && !selectedId) {
+          selectRow(members[0].committeeId || members[0].CommMemberId);
+        }
+      }
+
+      function render() {
+        var searchEl = document.getElementById('comm-search');
+        var search = (searchEl ? searchEl.value : '').toLowerCase().trim();
+        var desigEl = document.getElementById('comm-filter-desig');
+        var desigFilter = desigEl ? desigEl.value : '';
+
+        var filtered = members.filter(function (m) {
+          var desig = (m.designation || m.Designation || '');
+          if (desigFilter && desig !== desigFilter) return false;
+
+          if (search) {
+            var name = (m.memberName || m.MemberName || m.name || m.Name || '').toLowerCase();
+            var unit = (m.flatNo || m.FlatNo || m.unitNo || m.UnitNo || '').toLowerCase();
+            var phone = (m.contactNo || m.ContactNo || m.phone || m.Phone || '').toLowerCase();
+            var period = (m.workingPeriod || m.WorkingPeriod || '').toLowerCase();
+            if (name.indexOf(search) < 0 && desig.toLowerCase().indexOf(search) < 0 && unit.indexOf(search) < 0 && phone.indexOf(search) < 0 && period.indexOf(search) < 0) {
+              return false;
+            }
+          }
+          return true;
+        });
+
+        var badge = document.getElementById('comm-count');
+        if (badge) badge.textContent = filtered.length + ' Committee Members';
+
+        var tbody = document.getElementById('comm-tbody');
+        if (!filtered.length) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:30px; color:#888;"><i class="bi bi-inbox"></i> No committee members found.</td></tr>';
+          return;
+        }
+
+        var html = '';
+        filtered.forEach(function (m) {
+          var id = m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId;
+          var isRowSelected = id === selectedId;
+          var isChecked = checked[id] ? 'checked' : '';
+
+          var desig = m.designation || m.Designation || 'Committee Member';
+          var name = m.memberName || m.MemberName || m.name || m.Name || '—';
+          var unit = m.flatNo || m.FlatNo || m.unitNo || m.UnitNo || '—';
+          var phone = m.contactNo || m.ContactNo || m.phone || m.Phone || '—';
+          
+          var period = m.workingPeriod || m.WorkingPeriod || '';
+          if (!period && (m.fromDate || m.FromDate || m.toDate || m.ToDate)) {
+            var f = (m.fromDate || m.FromDate || '').split('T')[0];
+            var t = (m.toDate || m.ToDate || '').split('T')[0];
+            period = (f || '') + ' to ' + (t || '');
+          }
+          if (!period) period = '—';
+
+          var isSign = m.isSignatory || m.IsSignatory;
+          var sigBadge = isSign 
+            ? '<span class="badge-signatory"><i class="bi bi-check-circle-fill"></i> YES</span>' 
+            : '<span style="color:#999;">—</span>';
+
+          var isActive = (m.isActive !== false && m.IsActive !== false);
+          var statusBadge = isActive 
+            ? '<span class="badge-status-active">ACTIVE</span>' 
+            : '<span class="badge-status-inactive">INACTIVE</span>';
+
+          html += '<tr class="' + (isRowSelected ? 'selected' : '') + '" onclick="COMM.selectRow(' + id + ')" ondblclick="COMM.openAlter()">' +
+            '<td style="text-align:center;" onclick="event.stopPropagation()"><input type="checkbox" ' + isChecked + ' onchange="COMM.toggleRowCheck(' + id + ', this.checked)" style="accent-color:#1565C0; cursor:pointer;"></td>' +
+            '<td class="desig-cell">' + escapeHtml(desig) + '</td>' +
+            '<td style="font-weight:600; color:#111;">' + escapeHtml(name) + '</td>' +
+            '<td style="text-align:center;">' + escapeHtml(unit) + '</td>' +
+            '<td>' + escapeHtml(phone) + '</td>' +
+            '<td style="text-align:center; font-family:monospace; font-size:11px;">' + escapeHtml(period) + '</td>' +
+            '<td style="text-align:center;">' + sigBadge + '</td>' +
+            '<td style="text-align:center;">' + statusBadge + '</td>' +
+            '</tr>';
+        });
+
+        tbody.innerHTML = html;
+      }
+
+      function escapeHtml(s) {
+        if (!s) return '';
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function selectRow(id) {
+        selectedId = id;
+        render();
+        var item = members.find(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) === id; });
+        var statusMsg = document.getElementById('comm-status-msg');
+        if (statusMsg && item) {
+          statusMsg.innerHTML = '<i class="bi bi-person-check-fill" style="color:#1565C0;"></i> Selected: <b>' + escapeHtml(item.memberName || item.name || '') + '</b> (' + escapeHtml(item.designation || '') + ')';
+        }
+      }
+
+      function toggleRowCheck(id, isChecked) {
+        if (isChecked) checked[id] = true;
+        else delete checked[id];
+      }
+
+      function toggleAll(isChecked) {
+        members.forEach(function (m) {
+          var id = m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId;
+          if (isChecked) checked[id] = true;
+          else delete checked[id];
+        });
+        render();
+      }
+
+      // ── INLINE VIEW TRANSITIONS (NO POPUP WINDOWS) ────────────────────────
+      function openAdd() {
+        isFormOpen = true;
+        document.getElementById('comm-form-title-text').textContent = 'Committee Member Add';
+        document.getElementById('comm_form_id').value = '0';
+        document.getElementById('comm_form_memberName').value = '';
+        document.getElementById('comm_form_flatNo').value = '';
+        document.getElementById('comm_form_designation').value = '';
+        document.getElementById('comm_form_contactNo').value = '';
+        document.getElementById('comm_form_emailId').value = '';
+        document.getElementById('comm_form_workingPeriod').value = '';
+        document.getElementById('comm_form_address').value = '';
+        document.getElementById('comm_form_remark').value = '';
+
+        // Switch to form view inside current UI
+        document.getElementById('comm-list-section').style.display = 'none';
+        document.getElementById('comm-form-section').style.display = 'flex';
+
+        // Update command strip
+        document.getElementById('comm-btn-add').style.display = 'none';
+        document.getElementById('comm-btn-alter').style.display = 'none';
+        document.getElementById('comm-btn-delete').style.display = 'none';
+        document.getElementById('comm-btn-print').style.display = 'none';
+        document.getElementById('comm-other-dropdown').style.display = 'none';
+        document.getElementById('comm-btn-search-toggle').style.display = 'none';
+        document.getElementById('comm-search-strip').style.display = 'none';
+        document.getElementById('comm-btn-save-top').style.display = 'inline-flex';
+        document.getElementById('comm-btn-cancel-top').style.display = 'inline-flex';
+
+        var hint = document.getElementById('comm-status-hint');
+        if (hint) hint.textContent = 'Enter details and click Save (or press Ctrl+Enter). Click Exit or Esc to return.';
+
+        setTimeout(function () {
+          document.getElementById('comm_form_memberName').focus();
+        }, 50);
+      }
+
+      function openAlter() {
+        if (!selectedId) {
+          toast('Please select a committee member from the list first.', false);
+          return;
+        }
+
+        var item = members.find(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) === selectedId; });
+        if (!item) {
+          toast('Selected member not found.', false);
+          return;
+        }
+
+        isFormOpen = true;
+        document.getElementById('comm-form-title-text').textContent = 'Committee Member Edit';
+        document.getElementById('comm_form_id').value = item.committeeId || item.CommitteeId || item.commMemberId || item.CommMemberId || '0';
+        document.getElementById('comm_form_memberName').value = item.memberName || item.MemberName || item.name || '';
+        document.getElementById('comm_form_flatNo').value = item.flatNo || item.FlatNo || item.unitNo || item.UnitNo || '';
+        document.getElementById('comm_form_designation').value = item.designation || item.Designation || '';
+        document.getElementById('comm_form_contactNo').value = item.contactNo || item.ContactNo || item.phone || '';
+        document.getElementById('comm_form_emailId').value = item.email || item.Email || item.email_Id || '';
+        document.getElementById('comm_form_workingPeriod').value = item.workingPeriod || item.WorkingPeriod || '';
+        document.getElementById('comm_form_address').value = item.address || item.Address || '';
+        document.getElementById('comm_form_remark').value = item.remark || item.Remark || '';
+
+        // Switch to form view inside current UI
+        document.getElementById('comm-list-section').style.display = 'none';
+        document.getElementById('comm-form-section').style.display = 'flex';
+
+        // Update command strip
+        document.getElementById('comm-btn-add').style.display = 'none';
+        document.getElementById('comm-btn-alter').style.display = 'none';
+        document.getElementById('comm-btn-delete').style.display = 'none';
+        document.getElementById('comm-btn-print').style.display = 'none';
+        document.getElementById('comm-other-dropdown').style.display = 'none';
+        document.getElementById('comm-btn-search-toggle').style.display = 'none';
+        document.getElementById('comm-search-strip').style.display = 'none';
+        document.getElementById('comm-btn-save-top').style.display = 'inline-flex';
+        document.getElementById('comm-btn-cancel-top').style.display = 'inline-flex';
+
+        var hint = document.getElementById('comm-status-hint');
+        if (hint) hint.textContent = 'Modify details and click Save (or press Ctrl+Enter). Click Exit or Esc to return.';
+
+        setTimeout(function () {
+          document.getElementById('comm_form_memberName').focus();
+        }, 50);
+      }
+
+      function closeForm() {
+        isFormOpen = false;
+        document.getElementById('comm-list-section').style.display = 'flex';
+        document.getElementById('comm-form-section').style.display = 'none';
+
+        // Restore command strip
+        document.getElementById('comm-btn-add').style.display = 'inline-flex';
+        document.getElementById('comm-btn-alter').style.display = 'inline-flex';
+        document.getElementById('comm-btn-delete').style.display = 'inline-flex';
+        document.getElementById('comm-btn-print').style.display = 'inline-flex';
+        document.getElementById('comm-other-dropdown').style.display = 'inline-block';
+        document.getElementById('comm-btn-search-toggle').style.display = 'inline-flex';
+        document.getElementById('comm-btn-save-top').style.display = 'none';
+        document.getElementById('comm-btn-cancel-top').style.display = 'none';
+
+        var hint = document.getElementById('comm-status-hint');
+        if (hint) hint.textContent = 'Use ↑/↓ keys to select member row. Press Enter to edit.';
+
+        render();
+        if (selectedId) selectRow(selectedId);
+      }
+
+      async function saveMember() {
+        var editId = parseInt(document.getElementById('comm_form_id').value) || 0;
+        var memberName = document.getElementById('comm_form_memberName').value.trim();
+        var flatNo = document.getElementById('comm_form_flatNo').value.trim();
+        var designation = document.getElementById('comm_form_designation').value.trim();
+        var contactNo = document.getElementById('comm_form_contactNo').value.trim();
+        var emailId = document.getElementById('comm_form_emailId').value.trim();
+        var workingPeriod = document.getElementById('comm_form_workingPeriod').value.trim();
+        var address = document.getElementById('comm_form_address').value.trim();
+        var remark = document.getElementById('comm_form_remark').value.trim();
+
+        if (!memberName) {
+          toast('Please enter Member Name.', false);
+          document.getElementById('comm_form_memberName').focus();
+          return;
+        }
+
+        var isSignatory = (designation.toLowerCase().indexOf('chairman') >= 0 || designation.toLowerCase().indexOf('secretary') >= 0 || designation.toLowerCase().indexOf('treasurer') >= 0);
+
+        var payload = {
+          societyId: parseInt(getActiveSocietyId()) || 1,
+          committeeId: editId,
+          commMemberId: editId,
+          memberName: memberName,
+          name: memberName,
+          flatNo: flatNo,
+          unitNo: flatNo,
+          designation: designation || 'Committee Member',
+          contactNo: contactNo,
+          phone: contactNo,
+          email: emailId,
+          email_Id: emailId,
+          workingPeriod: workingPeriod,
+          address: address,
+          remark: remark,
+          isSignatory: isSignatory,
+          isActive: true
+        };
+
+        try {
+          var isNew = editId === 0;
+          var method = isNew ? 'POST' : 'PUT';
+          var endpoint = isNew ? getApiBase() + '/api/committee' : getApiBase() + '/api/committee/' + editId;
+
+          var response = await fetch(endpoint, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+          if (response.ok) {
+            var resJson = await response.json();
+            if (resJson && resJson.data) {
+              payload.committeeId = resJson.data.committeeId || resJson.committeeId || payload.committeeId;
+              payload.commMemberId = payload.committeeId;
+            } else if (resJson && resJson.committeeId) {
+              payload.committeeId = resJson.committeeId;
+              payload.commMemberId = resJson.committeeId;
+            }
+          }
+        } catch (e) {
+          console.warn("API request failed, updating local state.", e);
+        }
+
+        if (editId === 0) {
+          if (!payload.committeeId) {
+            payload.committeeId = members.length ? Math.max.apply(null, members.map(function (m) { return m.committeeId || m.CommitteeId || m.commMemberId || 0; })) + 1 : 1;
+            payload.commMemberId = payload.committeeId;
+          }
+          members.push(payload);
+          selectedId = payload.committeeId;
+        } else {
+          var idx = members.findIndex(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) === editId; });
+          if (idx >= 0) members[idx] = payload;
+          selectedId = editId;
+        }
+
+        localStorage.setItem('jeevika_committee_' + getActiveSocietyId(), JSON.stringify(members));
+
+        toast(editId === 0 ? 'Committee member added successfully.' : 'Committee member updated successfully.', true);
+        closeForm();
+      }
+
+      async function deleteSingle() {
+        if (!selectedId) {
+          toast('Please select a committee member to delete.', false);
+          return;
+        }
+
+        var item = members.find(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) === selectedId; });
+        var name = item ? (item.memberName || item.MemberName || item.name || '') : '';
+        if (!confirm('Are you sure you want to delete committee member: [' + name + ']?')) return;
+
+        try {
+          await fetch(getApiBase() + '/api/committee/' + selectedId, { method: 'DELETE' });
+        } catch (e) { }
+
+        members = members.filter(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) !== selectedId; });
+        localStorage.setItem('jeevika_committee_' + getActiveSocietyId(), JSON.stringify(members));
+
+        selectedId = members.length ? (members[0].committeeId || members[0].CommitteeId || members[0].commMemberId) : null;
+        toast('Committee member deleted.', true);
+        render();
+        if (selectedId) selectRow(selectedId);
+      }
+
+      function exportRoster() {
+        var csv = 'Designation,Member Name,Flat No,Contact No,Email,Working Period,Address,Remark,Signatory,Status\n';
+        members.forEach(function (m) {
+          csv += '"' + (m.designation || '') + '","' + (m.memberName || m.name || '') + '","' + (m.flatNo || m.unitNo || '') + '","' + (m.contactNo || m.phone || '') + '","' + (m.email || '') + '","' + (m.workingPeriod || '') + '","' + (m.address || '') + '","' + (m.remark || '') + '","' + (m.isSignatory ? 'YES' : 'NO') + '","' + (m.isActive ? 'ACTIVE' : 'INACTIVE') + '"\n';
+        });
+
+        var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'Committee_Master_Roster_' + getActiveSocietyId() + '.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+        toast('Committee Roster CSV exported successfully.', true);
+      }
+
+      function printRegister() {
+        var socName = (window.Auth && Auth.getSocietyName && Auth.getSocietyName() !== '—') ? Auth.getSocietyName() : 'HENU ERP';
+        var printContent = '<!DOCTYPE html><html><head><title>Committee Members Register</title><style>body{font-family:Arial,sans-serif;font-size:12px;margin:20px;} h2{text-align:center;color:#1565C0;margin-bottom:4px;} p{text-align:center;font-size:11px;color:#555;margin-bottom:15px;} table{width:100%;border-collapse:collapse;margin-top:10px;} th,td{border:1px solid #333;padding:6px 8px;font-size:11.5px;} th{background:#e8f0fe;font-weight:bold;text-align:left;}</style></head><body>' +
+          '<h2>' + escapeHtml(socName) + ' — COMMITTEE MEMBERS REGISTER</h2>' +
+          '<p>Management Committee Designations &amp; Tenure Control</p>' +
+          '<table><thead><tr><th>Designation</th><th>Member Name</th><th style="text-align:center;">Flat No</th><th>Contact No</th><th>Email</th><th style="text-align:center;">Working Period</th><th style="text-align:center;">Signatory</th><th style="text-align:center;">Status</th></tr></thead><tbody>';
+
+        members.forEach(function (m) {
+          printContent += '<tr>' +
+            '<td><b>' + escapeHtml(m.designation || '') + '</b></td>' +
+            '<td>' + escapeHtml(m.memberName || m.name || '') + '</td>' +
+            '<td style="text-align:center;">' + escapeHtml(m.flatNo || m.unitNo || '—') + '</td>' +
+            '<td>' + escapeHtml(m.contactNo || m.phone || '—') + '</td>' +
+            '<td>' + escapeHtml(m.email || '—') + '</td>' +
+            '<td style="text-align:center; font-family:monospace;">' + escapeHtml(m.workingPeriod || '—') + '</td>' +
+            '<td style="text-align:center;">' + (m.isSignatory ? 'YES' : 'NO') + '</td>' +
+            '<td style="text-align:center;">' + (m.isActive !== false ? 'ACTIVE' : 'INACTIVE') + '</td>' +
+            '</tr>';
+        });
+
+        printContent += '</tbody></table></body></html>';
+
+        var w = window.open();
+        if (!w) { toast('Pop-up blocked. Please allow pop-ups to print.', false); return; }
+        w.document.write(printContent);
+        w.document.close();
+        w.print();
+      }
+
+      function exit() {
+        if (isFormOpen) {
+          closeForm();
+          return;
+        }
+        if (typeof window.WorkspaceBridge !== 'undefined') {
+          window.WorkspaceBridge.closeTab('committee-master');
+          window.WorkspaceBridge.closeTab('committee-master-comm');
+        } else {
+          var panel = document.getElementById('committee-master-panel');
+          if (panel) panel.style.display = 'none';
+        }
+      }
+
+      function toggleSearchStrip() {
+        var strip = document.getElementById('comm-search-strip');
+        if (!strip) return;
+        if (strip.style.display === 'none') {
+          strip.style.display = 'flex';
+          var s = document.getElementById('comm-search');
+          if (s) s.focus();
+        } else {
+          strip.style.display = 'none';
+        }
+      }
+
+      // Keyboard support: Arrow keys, Enter, Escape, Ctrl+A
+      document.addEventListener('keydown', function (e) {
+        if (isFormOpen) {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            closeForm();
+          } else if (e.key === 'Enter' && (e.ctrlKey || e.target.id === 'comm-btn-save')) {
+            e.preventDefault();
+            saveMember();
+          }
+          return;
+        }
+
+        if (e.ctrlKey && e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          openAdd();
+        } else if (e.key === 'Delete' && selectedId) {
+          e.preventDefault();
+          deleteSingle();
+        } else if (e.key === 'Enter' && selectedId) {
+          e.preventDefault();
+          openAlter();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          var idx = members.findIndex(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) === selectedId; });
+          if (e.key === 'ArrowDown') idx = Math.min(idx + 1, members.length - 1);
+          else idx = Math.max(idx - 1, 0);
+
+          if (members[idx]) {
+            selectRow(members[idx].committeeId || members[idx].CommitteeId || members[idx].commMemberId || members[idx].CommMemberId);
+            var rows = document.querySelectorAll('#comm-tbody tr');
+            if (rows[idx]) rows[idx].scrollIntoView({ block: 'nearest' });
+          }
+        }
+      });
+
+      window.COMM = {
+        render: render,
+        selectRow: selectRow,
+        toggleRowCheck: toggleRowCheck,
+        toggleAll: toggleAll,
+        openAdd: openAdd,
+        openAlter: openAlter,
+        closeForm: closeForm,
+        saveMember: saveMember,
+        deleteSingle: deleteSingle,
+        exportRoster: exportRoster,
+        printRegister: printRegister,
+        exit: exit,
+        toggleSearchStrip: toggleSearchStrip
+      };
+
+      load();
+    })();
+  </script>
+</body>
+
+</html>

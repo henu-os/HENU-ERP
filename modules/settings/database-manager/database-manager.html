@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Settings — Database Management | HENU ERP</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="../../../assets/css/global.css">
+  <link rel="stylesheet" href="../../../assets/css/components.css">
+  <style>
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5f9; color: #1e293b; }
+    .db-shell { display: flex; height: 100vh; overflow: hidden; }
+    .db-nav { width: 245px; background: #0f172a; color: #cbd5e1; padding: 12px 10px; flex-shrink: 0; overflow-y: auto; transition: width 0.2s ease, padding 0.2s ease; box-sizing: border-box; }
+    .db-nav.collapsed { width: 0; padding-left: 0; padding-right: 0; overflow: hidden; }
+    .db-nav-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 2px 10px; }
+    .db-nav h1 { font-size: 13.5px; color: #fff; margin: 0; display: flex; align-items: center; gap: 7px; white-space: nowrap; overflow: hidden; }
+    .db-sidebar-toggle { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 5px; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; font-size: 14px; }
+    .db-sidebar-toggle:hover { background: #334155; color: #fff; }
+    .db-topbar-strip { display: none; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .db-shell.nav-collapsed .db-topbar-strip { display: flex; }
+    .db-expand-btn { background: #0f172a; color: #fff; border: 0; border-radius: 6px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .db-expand-btn:hover { background: #1e293b; }
+    .db-nav-btn { width: 100%; text-align: left; background: transparent; border: 0; color: #cbd5e1; padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: 12.5px; display: flex; align-items: center; gap: 8px; margin-bottom: 2px; white-space: nowrap; }
+    .db-nav-btn:hover { background: #1e293b; color: #fff; }
+    .db-nav-btn.active { background: #1565C0; color: #fff; font-weight: 600; }
+    .db-main { flex: 1; min-width: 0; height: 100%; padding: 14px 16px; overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; }
+    .db-section { display: none; }
+    .db-section.active { display: block; }
+    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); box-sizing: border-box; }
+    .card-title { font-size: 15px; font-weight: 700; color: #0f172a; margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+    .kpi { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; }
+    .kpi label { font-size: 11px; text-transform: uppercase; color: #64748b; display: block; margin-bottom: 4px; }
+    .kpi .val { font-size: 14px; font-weight: 700; color: #0f172a; word-break: break-all; }
+    .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
+    .form-group { display: flex; flex-direction: column; gap: 4px; min-width: 190px; flex: 1; }
+    .form-group label { font-size: 12px; font-weight: 600; color: #334155; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; }
+    .btn { padding: 7px 13px; border-radius: 6px; border: 1px solid transparent; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .btn-primary { background: #1565C0; color: #fff; }
+    .btn-secondary { background: #e2e8f0; color: #1e293b; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-success { background: #16a34a; color: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+    th { background: #f8fafc; font-weight: 700; color: #334155; }
+    .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 700; }
+    .badge-ok { background: #dcfce7; color: #166534; }
+    .badge-warn { background: #fef9c3; color: #854d0e; }
+    .badge-err { background: #fee2e2; color: #991b1b; }
+    pre.output-box { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 6px; font-size: 12px; max-height: 280px; overflow: auto; white-space: pre-wrap; margin: 10px 0 0; }
+    pre.output-box:empty { display: none; }
+    .card-desc { margin: -4px 0 12px; font-size: 12.5px; color: #64748b; line-height: 1.4; }
+    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 6px; }
+    .table-wrap table { margin: 0; }
+    .form-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+    .enc-toggle-box { display: flex; flex-direction: column; gap: 8px; padding: 9px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 10px; }
+    .enc-lock-note { background: #fef9c3; border: 1px solid #fde047; color: #854d0e; padding: 7px 10px; border-radius: 5px; font-size: 12px; margin-bottom: 6px; }
+    #sec-easy-data.active { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+    #sec-easy-data .card { display: flex; flex-direction: column; flex: 1; min-height: 0; margin-bottom: 0; overflow: hidden; padding: 12px 14px; }
+    #sec-easy-data .form-row { margin-bottom: 8px; flex-shrink: 0; }
+    #sec-easy-data .form-group { min-width: 150px; }
+    .edm-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; flex-shrink: 0; }
+    .edm-grid-wrap { border: 1px solid #cbd5e1; border-radius: 6px; overflow: auto; flex: 1; min-height: 160px; background: #fff; }
+    table.edm-grid { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+    table.edm-grid thead th { position: sticky; top: 0; z-index: 2; background: #f1f5f9; border-bottom: 2px solid #cbd5e1; border-right: 1px solid #e2e8f0; padding: 7px 10px; white-space: nowrap; cursor: pointer; user-select: none; }
+    table.edm-grid thead th.edm-rownum-hdr { position: sticky; left: 0; z-index: 3; width: 46px; min-width: 46px; text-align: center; cursor: default; }
+    table.edm-grid tbody td { border-bottom: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; padding: 6px 10px; white-space: nowrap; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+    table.edm-grid tbody td.edm-rownum { position: sticky; left: 0; z-index: 1; background: #f8fafc; color: #64748b; text-align: center; font-weight: 600; width: 46px; min-width: 46px; user-select: none; }
+    table.edm-grid tbody tr:hover td { background: #f8fafc; }
+    table.edm-grid tbody td.edm-editable:hover { outline: 1px dashed #2563eb; cursor: cell; }
+    table.edm-grid tbody td.edm-dirty { background: #fef9c3 !important; font-weight: 600; color: #854d0e; }
+    table.edm-grid tbody td.edm-null { color: #94a3b8; font-style: italic; }
+    table.edm-grid tbody td.edm-redacted { color: #991b1b; font-style: italic; font-size: 11.5px; }
+    table.edm-grid tbody td input.edm-cell-input { width: 100%; min-width: 110px; padding: 3px 6px; font-size: 12.5px; border: 2px solid #1565C0; border-radius: 3px; outline: none; box-sizing: border-box; }
+    .edm-banner { padding: 7px 12px; border-radius: 6px; font-size: 12px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; flex-shrink: 0; }
+    .edm-banner-ro { background: #f1f5f9; border: 1px solid #cbd5e1; color: #334155; }
+    .edm-banner-rw { background: #dcfce7; border: 1px solid #86efac; color: #166534; }
+    .edm-banner-err { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; }
+    .edm-pager { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding-top: 9px; margin-top: 8px; border-top: 1px solid #e2e8f0; flex-wrap: wrap; font-size: 12.5px; color: #475569; flex-shrink: 0; background: #fff; }
+  </style>
+</head>
+<body>
+<div class="db-shell" id="dbShell">
+  <aside class="db-nav" id="dbNav">
+    <div class="db-nav-header">
+      <h1><i class="bi bi-database-fill-gear"></i> Settings &rarr; Database</h1>
+      <button type="button" class="db-sidebar-toggle" id="dbSidebarToggleBtn" title="Hide Database Menu" onclick="DbManagerUI.toggleSidebar()">
+        <i class="bi bi-layout-sidebar-inset"></i>
+      </button>
+    </div>
+    <button class="db-nav-btn active" data-sec="overview"><i class="bi bi-speedometer2"></i> 1. Database Overview</button>
+    <button class="db-nav-btn" data-sec="location"><i class="bi bi-folder2-open"></i> 2. Database Location</button>
+    <button class="db-nav-btn" data-sec="explorer"><i class="bi bi-diagram-3"></i> 3. Database Explorer</button>
+    <button class="db-nav-btn" data-sec="societies"><i class="bi bi-buildings"></i> 4. Society Management</button>
+    <button class="db-nav-btn" data-sec="financial-years"><i class="bi bi-calendar3"></i> 5. Financial-Year DBs</button>
+    <button class="db-nav-btn" data-sec="backup"><i class="bi bi-cloud-arrow-up"></i> 6. Backup Manager</button>
+    <button class="db-nav-btn" data-sec="custom-backup"><i class="bi bi-sliders"></i> 7. Custom Backup</button>
+    <button class="db-nav-btn" data-sec="restore"><i class="bi bi-arrow-counterclockwise"></i> 8. Restore Manager</button>
+    <button class="db-nav-btn" data-sec="import-export"><i class="bi bi-arrow-left-right"></i> 9. Import &amp; Export</button>
+    <button class="db-nav-btn" data-sec="zip-packages"><i class="bi bi-file-earmark-zip"></i> 10. ZIP Package Manager</button>
+    <button class="db-nav-btn" data-sec="json-mgmt"><i class="bi bi-filetype-json"></i> 11. JSON Management</button>
+    <button class="db-nav-btn" data-sec="encryption"><i class="bi bi-shield-lock"></i> 12. Encryption &amp; Security</button>
+    <button class="db-nav-btn" data-sec="audit-logs"><i class="bi bi-journal-check"></i> 13. Audit Logs</button>
+    <button class="db-nav-btn" data-sec="db-logs"><i class="bi bi-terminal"></i> 14. Database Logs</button>
+    <button class="db-nav-btn" data-sec="diagnostics"><i class="bi bi-heart-pulse"></i> 15. Integrity Diagnostics</button>
+    <button class="db-nav-btn" data-sec="migrations"><i class="bi bi-layers"></i> 16. Migration Manager</button>
+    <button class="db-nav-btn" data-sec="storage"><i class="bi bi-hdd"></i> 17. Storage Management</button>
+    <button class="db-nav-btn" data-sec="advanced"><i class="bi bi-gear"></i> 18. Advanced Settings</button>
+    <button class="db-nav-btn" data-sec="easy-data"><i class="bi bi-table"></i> 19. Easy Data Management</button>
+  </aside>
+
+  <main class="db-main">
+    <div class="db-topbar-strip" id="dbTopbarStrip">
+      <button type="button" class="db-expand-btn" onclick="DbManagerUI.toggleSidebar()">
+        <i class="bi bi-list"></i> Show Database Menu
+      </button>
+    </div>
+    <!-- 1. Overview -->
+    <section id="sec-overview" class="db-section active">
+      <div class="card">
+        <div class="card-title">
+          <span>Database Overview</span>
+          <button class="btn btn-primary" onclick="DbManagerUI.loadOverview()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+        </div>
+        <div id="overviewKpis" class="kpi-grid"></div>
+      </div>
+    </section>
+
+    <!-- 2. Location -->
+    <section id="sec-location" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Configured Storage Architecture</span>
+          <button class="btn btn-secondary" onclick="DbManagerUI.loadOverview()"><i class="bi bi-arrow-clockwise"></i> Refresh Paths</button>
+        </div>
+        <p style="margin:0 0 10px;font-size:12.5px;color:#64748b;">All society databases, backups, imports, exports, and logs are dynamically resolved from the active root path. Click <strong>Open</strong> to open any folder directly in Windows Explorer.</p>
+        <div id="storagePathsList" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="color:#64748b;font-size:12.5px;">Loading configured paths...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Database Location &amp; Safe Move</span></div>
+        <div class="form-row">
+          <div class="form-group"><label>Target Root Path</label><input type="text" id="locPathInput" placeholder="D:\HENU_ERP_DATA"></div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.pickFolder('locPathInput')"><i class="bi bi-folder"></i> Browse</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.verifyLocation()">Verify Path</button>
+          <button class="btn btn-primary" onclick="DbManagerUI.moveLocation()">Move Data Directory</button>
+          <button class="btn btn-success" onclick="DbManagerUI.recoverLocation()">Recover Root</button>
+        </div>
+        <pre id="locationOutput" class="output-box">Ready.</pre>
+      </div>
+    </section>
+
+    <!-- 3. Explorer -->
+    <section id="sec-explorer" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Database Explorer (Society &rarr; Financial Year &rarr; Category &rarr; Submodule)</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary" onclick="DbManagerUI.verifySelectedStructure()"><i class="bi bi-shield-check"></i> Verify Structure</button>
+            <button class="btn btn-success" onclick="DbManagerUI.initMissingSelectedFolders()"><i class="bi bi-folder-plus"></i> Init Missing Folders</button>
+            <button class="btn btn-primary" onclick="DbManagerUI.loadExplorer()"><i class="bi bi-arrow-clockwise"></i> Refresh Tree</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="expSocSelect">Society Selector</label>
+            <select id="expSocSelect" onchange="DbManagerUI.onExplorerSocietyChange()"><option value="">Loading societies...</option></select>
+          </div>
+          <div class="form-group">
+            <label for="expFySelect">Financial Year Selector</label>
+            <select id="expFySelect" onchange="DbManagerUI.onExplorerFyChange()"><option value="">Select a society</option></select>
+          </div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.viewHistory('imports')"><i class="bi bi-upload"></i> Imports</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.viewHistory('exports')"><i class="bi bi-download"></i> Exports</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.viewHistory('documents')"><i class="bi bi-file-earmark-pdf"></i> Documents</button>
+        </div>
+        <div id="explorerStatusBanner" style="margin-bottom:10px;"></div>
+        <div id="explorerContainer"></div>
+        <pre id="explorerActionOutput" class="output-box" style="margin-top:12px;display:none;"></pre>
+      </div>
+    </section>
+
+    <!-- 4. Society Management -->
+    <section id="sec-societies" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Register &amp; Initialize New Society Database</span></div>
+        <p class="card-desc">Creates a brand-new Society Core SQLite database, registers the society inside Global DB (<code>global.sqlite</code>), and automatically builds its canonical folder hierarchy.</p>
+        <div class="form-row">
+          <div class="form-group"><label>Society Code</label><input type="text" id="newSocCode" placeholder="SOC_001"></div>
+          <div class="form-group"><label>Society Name</label><input type="text" id="newSocName" placeholder="Sunrise Co-op Housing Society"></div>
+          <div class="form-group"><label>Reg No (Optional)</label><input type="text" id="newSocReg" placeholder="MUM/HSG/1234"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.createSociety()"><i class="bi bi-building-add"></i> Create Society DB</button>
+        </div>
+        <pre id="societyOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 5. Financial-Year DBs -->
+    <section id="sec-financial-years" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Create &amp; Switch Financial-Year Database</span></div>
+        <p class="card-desc">Creates an isolated Financial-Year SQLite database under a society, builds all 133 module/submodule folders, or switches the active Society / FY context.</p>
+        <div class="form-row">
+          <div class="form-group" style="max-width:130px;"><label>Society ID</label><input type="number" id="fySocId" value="1"></div>
+          <div class="form-group"><label>FY Code</label><input type="text" id="fyCode" placeholder="2025_26"></div>
+          <div class="form-group"><label>FY Label</label><input type="text" id="fyLabel" placeholder="2025-2026"></div>
+          <div class="form-group" style="max-width:160px;"><label>Start Date</label><input type="text" id="fyStart" value="2025-04-01"></div>
+          <div class="form-group" style="max-width:160px;"><label>End Date</label><input type="text" id="fyEnd" value="2026-03-31"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.createFy()"><i class="bi bi-calendar-plus"></i> Create FY DB</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.switchContext()"><i class="bi bi-arrow-left-right"></i> Switch Active Context</button>
+        </div>
+        <pre id="fyOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 6. Backup Manager -->
+    <section id="sec-backup" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Backup &amp; Restore Center</span>
+          <button class="btn btn-secondary" onclick="DbManagerUI.loadBackupHistory()"><i class="bi bi-arrow-clockwise"></i> Refresh History</button>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:6px;">Backup Type</div>
+          <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="radio" name="bkpSmartType" value="ZIP" checked>
+              <strong>Folder / ZIP Backup</strong> <span style="color:#64748b;">(Includes SQLite DBs, folders &amp; files)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="radio" name="bkpSmartType" value="JSON">
+              <strong>JSON Backup</strong> <span style="color:#64748b;">(Structured database &amp; metadata snapshot)</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;margin-bottom:6px;">Backup Scope</div>
+          <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="radio" name="bkpSmartScope" value="ALL" checked onchange="DbManagerUI.onBackupScopeChange()">
+              <strong>Default: All Societies</strong> <span style="color:#64748b;">(Entire Societies tree + Global DB)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input type="radio" name="bkpSmartScope" value="CUSTOM" onchange="DbManagerUI.onBackupScopeChange()">
+              <strong>Customize Backup</strong> <span style="color:#64748b;">(Select specific Society / Financial Year)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="bkpCustomScopeRow" class="form-row" style="display:none;background:#f8fafc;border:1px solid #e2e8f0;padding:10px;border-radius:6px;">
+          <div class="form-group" style="max-width:140px;"><label>Society ID</label><input type="number" id="bkpSmartSocId" value="1"></div>
+          <div class="form-group" style="max-width:200px;"><label>FY Code (optional for ZIP)</label><input type="text" id="bkpSmartFyCode" placeholder="FY_2025_26"></div>
+        </div>
+
+        <div class="enc-toggle-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+                <input type="checkbox" id="bkpIncludeConfig" checked>
+                <strong>Include System Config &amp; Logs</strong> <span style="color:#64748b;">(storage settings, registry, and configuration)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+                <input type="checkbox" id="bkpEnableEncryption" onchange="DbManagerUI.onBackupEncryptionToggle('bkpEnableEncryption','bkpSmartPassRow')">
+                <strong><i class="bi bi-shield-lock"></i> Enable Encryption &amp; Password Protection</strong> <span style="color:#64748b;">(creates encrypted <code>.henuenc</code> archive)</span>
+              </label>
+            </div>
+            <button class="btn btn-primary" onclick="DbManagerUI.runSmartBackup()"><i class="bi bi-cloud-arrow-up"></i> Start Backup</button>
+          </div>
+          <div id="bkpSmartPassRow" style="display:none;max-width:340px;">
+            <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px;">Backup Password (min 8 characters)</label>
+            <input type="password" id="bkpSmartPassphrase" placeholder="Enter strong password for this backup..." style="width:100%;box-sizing:border-box;">
+          </div>
+        </div>
+
+        <div class="form-row" style="border-top:1px solid #e2e8f0;padding-top:10px;">
+          <div class="form-group"><label>Auto Schedule</label><select id="bkpSchedule"><option>Daily</option><option>Weekly</option><option>Monthly</option><option>OnAppClose</option></select></div>
+          <div class="form-group" style="max-width:160px;"><label>Auto Retention</label><input type="number" id="bkpRetention" value="10"></div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.saveSchedule()">Save Schedule</button>
+        </div>
+        <pre id="bkpSmartOutput" class="output-box"></pre>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Backup Archives History</span></div>
+        <div class="table-wrap">
+          <table id="backupHistoryTable"><thead><tr><th>Archive File</th><th>Created At</th><th>Scope / Type</th><th>Size</th><th>Integrity</th><th>Actions</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Custom Backup -->
+    <section id="sec-custom-backup" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Custom Backup &amp; Dependency Analyzer</span></div>
+        <p class="card-desc">Back up a specific Society, Financial Year, Module, Submodule, Attachments, or Config/Logs with automatic dependency checking.</p>
+        <div class="form-row">
+          <div class="form-group"><label>Backup Type</label><select id="custBkpType"><option>SelectedSociety</option><option>SelectedFinancialYear</option><option>SelectedModule</option><option>SelectedSubmodule</option><option>AttachmentsOnly</option><option>ConfigAndLogs</option></select></div>
+          <div class="form-group" style="max-width:160px;"><label>Society IDs (comma)</label><input type="text" id="custSocIds" value="1"></div>
+          <div class="form-group"><label>FY Codes (comma)</label><input type="text" id="custFyCodes" placeholder="FY_2025_26"></div>
+          <div class="form-group"><label>Submodules (comma)</label><input type="text" id="custSubmodules" placeholder="Accounting_Vouchers"></div>
+        </div>
+        <div class="enc-toggle-box">
+          <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;cursor:pointer;">
+            <input type="checkbox" id="custEnableEncryption" onchange="DbManagerUI.onBackupEncryptionToggle('custEnableEncryption','custPassRow')">
+            <strong><i class="bi bi-shield-lock"></i> Enable Encryption &amp; Password Protection</strong>
+          </label>
+          <div id="custPassRow" style="display:none;max-width:340px;">
+            <label style="font-size:12px;font-weight:600;color:#334155;display:block;margin-bottom:4px;">Backup Password (min 8 characters)</label>
+            <input type="password" id="custPassphrase" placeholder="Enter strong password..." style="width:100%;box-sizing:border-box;">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-secondary" onclick="DbManagerUI.analyzeCustomBackup()"><i class="bi bi-diagram-2"></i> Analyze Dependencies</button>
+          <button class="btn btn-primary" onclick="DbManagerUI.runCustomBackup()"><i class="bi bi-cloud-arrow-up"></i> Create Custom Backup</button>
+        </div>
+        <pre id="customBkpOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 8. Restore Manager -->
+    <section id="sec-restore" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Safe Restore Manager (Preview &rarr; Confirm &rarr; Commit)</span></div>
+        <p class="card-desc">Validate any <code>.zip</code> or encrypted <code>.henuenc</code> backup before restoring. If the file is password-protected, you will automatically be asked for its password.</p>
+        <div class="form-row">
+          <div class="form-group" style="flex:2;"><label>Package Path (.zip / .henuenc)</label><input type="text" id="rstPkgPath" placeholder="Select a backup archive..." oninput="DbManagerUI.onRestorePathChange()"></div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.pickRestorePackage()"><i class="bi bi-folder2-open"></i> Browse</button>
+          <div class="form-group" style="max-width:210px;"><label>Restore Scope</label><select id="rstScope"><option>FullSystem</option><option>SelectedSociety</option><option>SelectedFinancialYear</option><option>AttachmentsOnly</option><option>ConfigurationOnly</option></select></div>
+        </div>
+        <div id="rstPassContainer" style="display:none;margin-bottom:10px;">
+          <div class="enc-lock-note"><i class="bi bi-lock-fill"></i> This backup is password-protected (encrypted). Enter the backup password to preview and restore.</div>
+          <div class="form-group" style="max-width:340px;"><label>Backup Password</label><input type="password" id="rstPassphrase" placeholder="Enter backup password..."></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.previewRestore()"><i class="bi bi-search"></i> 1. Preview &amp; Validate</button>
+          <button class="btn btn-danger" id="btnCommitRestore" disabled onclick="DbManagerUI.commitRestore()"><i class="bi bi-arrow-counterclockwise"></i> 2. Confirm &amp; Commit Restore</button>
+        </div>
+        <pre id="restoreOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 9. Import & Export -->
+    <section id="sec-import-export" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Portability &amp; Cross-PC Folder Validator</span></div>
+        <p class="card-desc">Checks whether a copied <code>HENU_ERP_DATA</code> folder moved from another PC/drive is complete, healthy, and ready to use without missing SQLite databases or broken paths.</p>
+        <div class="form-row">
+          <div class="form-group" style="flex:2;"><label>Transferred Data Directory</label><input type="text" id="portPath" placeholder="e.g. D:\HENU_ERP_DATA"></div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.pickFolder('portPath')"><i class="bi bi-folder"></i> Browse</button>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.validatePortability()"><i class="bi bi-check2-circle"></i> Validate Cross-PC Portability</button>
+        </div>
+        <pre id="portOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 10. ZIP Package Manager -->
+    <section id="sec-zip-packages" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>ZIP Package Verifier</span></div>
+        <p class="card-desc">Independently checks a backup ZIP's manifest and SHA-256 checksums to confirm the file is not corrupted or tampered with before relying on it.</p>
+        <div class="form-row">
+          <div class="form-group" style="flex:2;"><label>ZIP Package Path</label><input type="text" id="zipVerifyPath" placeholder="Select a .zip backup package..."></div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.pickPackage('zipVerifyPath')"><i class="bi bi-folder2-open"></i> Browse</button>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.verifyZip()"><i class="bi bi-shield-check"></i> Verify SHA-256 &amp; Manifest</button>
+        </div>
+        <pre id="zipOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 11. JSON Management -->
+    <section id="sec-json-mgmt" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Scoped JSON Export / Import</span></div>
+        <p class="card-desc">Exports or imports structured JSON data for one specific Society and Financial Year with conflict protection (reject, skip, add as new, or interactive resolution).</p>
+        <div class="form-row">
+          <div class="form-group" style="max-width:140px;"><label>Society ID</label><input type="number" id="jsonSocId" value="1"></div>
+          <div class="form-group" style="max-width:190px;"><label>FY Code</label><input type="text" id="jsonFyCode" value="FY_2025_26"></div>
+          <div class="form-group"><label>Conflict Policy</label><select id="jsonPolicy"><option>RejectConflicts</option><option>SkipExisting</option><option>AddAsNew</option><option>InteractiveResolution</option></select></div>
+        </div>
+        <textarea id="jsonPayload" rows="6" style="width:100%;box-sizing:border-box;font-family:Consolas,monospace;font-size:12px;margin-bottom:8px;" placeholder="Exported JSON package appears here, or paste a JSON package to import..."></textarea>
+        <div class="form-actions">
+          <button class="btn btn-secondary" onclick="DbManagerUI.exportJson()"><i class="bi bi-download"></i> Export JSON</button>
+          <button class="btn btn-primary" onclick="DbManagerUI.importJson()"><i class="bi bi-upload"></i> Import JSON</button>
+        </div>
+        <pre id="jsonOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 12. Encryption & Security -->
+    <section id="sec-encryption" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Encryption &amp; Security Keys</span></div>
+        <p class="card-desc">Manage the optional AES-256 backup encryption key. You can also toggle encryption directly inside <strong>6. Backup Manager</strong> and <strong>7. Custom Backup</strong> — when enabled, backups ask for a password; when restoring, encrypted backups automatically prompt for that password.</p>
+        <div class="form-row">
+          <div class="form-group" style="max-width:340px;"><label>Encryption Passphrase (min 8 chars)</label><input type="password" id="encPass" placeholder="Enter passphrase..."></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.configureKey()"><i class="bi bi-key"></i> Configure Key</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.verifyKey()"><i class="bi bi-shield-check"></i> Verify Key</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.loadEncryptionStatus()"><i class="bi bi-info-circle"></i> Check DB Encryption Status</button>
+        </div>
+        <pre id="encOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 13. Audit Logs -->
+    <section id="sec-audit-logs" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Append-Only Audit Logs</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary" onclick="DbManagerUI.verifyAuditChain()"><i class="bi bi-link-45deg"></i> Verify Hash Chain</button>
+            <button class="btn btn-primary" onclick="DbManagerUI.loadAuditLogs()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+          </div>
+        </div>
+        <p class="card-desc">Tamper-evident record of every administrative and database action (backups, restores, Easy Data edits, migrations).</p>
+        <div id="auditChainBanner" style="margin-bottom:10px;"></div>
+        <div class="table-wrap">
+          <table id="auditTable"><thead><tr><th>ID</th><th>User</th><th>Society</th><th>FY</th><th>Action</th><th>Entity</th><th>Timestamp</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 14. Database Logs -->
+    <section id="sec-db-logs" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Operational Database Logs</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary" onclick="DbManagerUI.exportLogsZip()"><i class="bi bi-file-earmark-zip"></i> Export Logs ZIP</button>
+            <button class="btn btn-primary" onclick="DbManagerUI.loadDbLogs()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+          </div>
+        </div>
+        <p class="card-desc">Inspect operational SQLite log files and export them as a ZIP bundle for troubleshooting.</p>
+        <pre id="dbLogsOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 15. Integrity Diagnostics -->
+    <section id="sec-diagnostics" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Integrity &amp; Accounting Diagnostics</span></div>
+        <p class="card-desc">Runs SQLite integrity checks, foreign-key validation, and accounting reconciliation checks for the selected Society and Financial Year.</p>
+        <div class="form-row">
+          <div class="form-group" style="max-width:150px;"><label>Society ID</label><input type="number" id="diagSocId" value="1"></div>
+          <div class="form-group" style="max-width:220px;"><label>FY Code</label><input type="text" id="diagFyCode" value="FY_2025_26"></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.runDiagnostics()"><i class="bi bi-heart-pulse"></i> Run Full Diagnostics</button>
+        </div>
+        <pre id="diagOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 16. Migration Manager -->
+    <section id="sec-migrations" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Schema Migration History</span><button class="btn btn-primary" onclick="DbManagerUI.loadMigrations()"><i class="bi bi-arrow-clockwise"></i> Refresh</button></div>
+        <p class="card-desc">Displays applied versioned SQLite schema migrations across Global, Society Core, and Financial Year databases.</p>
+        <div class="table-wrap">
+          <table id="migTable"><thead><tr><th>Version</th><th>Name</th><th>Status</th><th>Applied At</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 17. Storage Management -->
+    <section id="sec-storage" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Storage Usage Summary</span>
+          <button class="btn btn-primary" onclick="DbManagerUI.loadOverview()"><i class="bi bi-arrow-clockwise"></i> Refresh Storage</button>
+        </div>
+        <p class="card-desc">Live disk breakdown across databases, imports, exports, PDFs, attachments, backups, and available free space.</p>
+        <div id="storageKpis" class="kpi-grid" style="margin-bottom:12px;"></div>
+        <pre id="storageOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 18. Advanced Settings -->
+    <section id="sec-advanced" class="db-section">
+      <div class="card">
+        <div class="card-title"><span>Advanced SQLite Concurrency &amp; Operational Settings</span></div>
+        <p class="card-desc">Tune SQLite journal mode, synchronous durability, and lock busy timeout. Changes persist in <code>storage-config.json</code>.</p>
+        <div class="form-row">
+          <div class="form-group" style="max-width:200px;"><label>Busy Timeout (ms)</label><input type="number" id="advTimeout" value="5000"></div>
+          <div class="form-group" style="max-width:200px;"><label>Journal Mode</label><select id="advJournal"><option>WAL</option><option>DELETE</option></select></div>
+          <div class="form-group" style="max-width:200px;"><label>Synchronous Mode</label><select id="advSync"><option>NORMAL</option><option>FULL</option></select></div>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="DbManagerUI.saveAdvanced()"><i class="bi bi-floppy"></i> Save Settings</button>
+        </div>
+        <pre id="advOutput" class="output-box"></pre>
+      </div>
+    </section>
+
+    <!-- 19. Easy Data Management (Excel-like SQLite Editor) -->
+    <section id="sec-easy-data" class="db-section">
+      <div class="card">
+        <div class="card-title">
+          <span>Easy Data Management <span id="edmModeBadge" class="badge badge-warn">SELECT TABLE</span></span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span id="edmUnsavedBadge" class="badge badge-warn" style="display:none;">0 unsaved</span>
+            <button class="btn btn-success" id="edmSaveBtn" disabled onclick="EasyDataUI.saveChanges()"><i class="bi bi-floppy"></i> Save Changes</button>
+            <button class="btn btn-secondary" id="edmCancelBtn" disabled onclick="EasyDataUI.discardChanges()"><i class="bi bi-x-circle"></i> Cancel</button>
+            <button class="btn btn-secondary" onclick="EasyDataUI.exportExcel()"><i class="bi bi-file-earmark-excel"></i> Export Excel</button>
+            <button class="btn btn-primary" onclick="EasyDataUI.refreshGrid()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group" style="max-width:170px;">
+            <label for="edmTierSelect">Database Tier</label>
+            <select id="edmTierSelect" onchange="EasyDataUI.onTierChange()">
+              <option value="SYSTEM">Global (global.sqlite)</option>
+              <option value="SOCIETY">Society Core</option>
+              <option value="FY" selected>Financial Year</option>
+            </select>
+          </div>
+          <div class="form-group" id="edmSocGroup">
+            <label for="edmSocSelect">Society</label>
+            <select id="edmSocSelect" onchange="EasyDataUI.onSocietyChange()"><option value="">Loading societies...</option></select>
+          </div>
+          <div class="form-group" id="edmFyGroup">
+            <label for="edmFySelect">Financial Year</label>
+            <select id="edmFySelect" onchange="EasyDataUI.onFyChange()"><option value="">Select society</option></select>
+          </div>
+          <div class="form-group" style="min-width:240px;">
+            <label for="edmTableSelect">Table</label>
+            <select id="edmTableSelect" onchange="EasyDataUI.onTableChange()"><option value="">Select a table...</option></select>
+          </div>
+        </div>
+
+        <div class="edm-toolbar">
+          <input type="text" id="edmSearchInput" placeholder="Search all columns in this table..." style="flex:1;min-width:220px;" onkeydown="if(event.key==='Enter'){EasyDataUI.applySearch();}">
+          <button class="btn btn-secondary" onclick="EasyDataUI.applySearch()"><i class="bi bi-search"></i> Search</button>
+          <button class="btn btn-secondary" onclick="EasyDataUI.clearSearch()">Clear</button>
+          <select id="edmPageSizeSelect" onchange="EasyDataUI.onPageSizeChange()" style="width:110px;">
+            <option value="25">25 / page</option>
+            <option value="50" selected>50 / page</option>
+            <option value="100">100 / page</option>
+            <option value="200">200 / page</option>
+          </select>
+        </div>
+
+        <div id="edmBanner" class="edm-banner edm-banner-ro">
+          <span>Select a database tier, society/financial year, and table to inspect records in the Excel-like grid. Protected accounting, auth, and audit tables are strictly read-only.</span>
+        </div>
+
+        <div id="edmGridWrap" class="edm-grid-wrap">
+          <table class="edm-grid" id="edmGridTable">
+            <thead><tr><th class="edm-rownum-hdr">#</th><th>No table loaded</th></tr></thead>
+            <tbody><tr><td class="edm-rownum">-</td><td style="color:#64748b;padding:18px;">Choose a table above to load data.</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="edm-pager">
+          <div id="edmPageInfo">Rows: 0</div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="edmRefreshedAt" style="font-size:11.5px;color:#64748b;"></span>
+            <button class="btn btn-secondary" id="edmPrevBtn" disabled onclick="EasyDataUI.prevPage()">&larr; Prev</button>
+            <button class="btn btn-secondary" id="edmNextBtn" disabled onclick="EasyDataUI.nextPage()">Next &rarr;</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="database-manager.js?v=20261213"></script>
+<script src="easy-data.js?v=20261213"></script>
+</body>
+</html>

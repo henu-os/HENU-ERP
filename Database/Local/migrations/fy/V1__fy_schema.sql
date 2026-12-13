@@ -1,0 +1,325 @@
+-- ============================================================
+-- HENU ERP v2 — Tier 3: Financial-Year Database Schema (FY_YYYY_YY.sqlite)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS FYMetadata (
+    Id INTEGER PRIMARY KEY CHECK (Id = 1),
+    SocietyUid TEXT NOT NULL,
+    FYUid TEXT NOT NULL,
+    FYCode TEXT NOT NULL,
+    FYLabel TEXT NOT NULL,
+    FYStart TEXT NOT NULL,
+    FYEnd TEXT NOT NULL,
+    IsClosed INTEGER NOT NULL DEFAULT 0,
+    CreatedAtUtc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS TxNumberConfig (
+    ConfigId INTEGER PRIMARY KEY AUTOINCREMENT,
+    VoucherType TEXT NOT NULL UNIQUE,
+    Prefix TEXT DEFAULT '',
+    NextNumber INTEGER NOT NULL DEFAULT 1,
+    Padding INTEGER NOT NULL DEFAULT 4
+);
+
+CREATE TABLE IF NOT EXISTS SocGroup (
+    GroupId INTEGER PRIMARY KEY AUTOINCREMENT,
+    GroupUid TEXT NOT NULL UNIQUE,
+    GroupCode TEXT NOT NULL UNIQUE,
+    GroupName TEXT NOT NULL,
+    ParentGroupId INTEGER,
+    Nature TEXT NOT NULL CHECK (Nature IN ('ASSET', 'LIABILITY', 'INCOME', 'EXPENSE')),
+    IsActive INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (ParentGroupId) REFERENCES SocGroup(GroupId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocAccount (
+    AccountId INTEGER PRIMARY KEY AUTOINCREMENT,
+    AccountUid TEXT NOT NULL UNIQUE,
+    GroupId INTEGER NOT NULL,
+    AccountCode TEXT NOT NULL UNIQUE,
+    AccountName TEXT NOT NULL,
+    AccountType TEXT DEFAULT 'GENERAL',
+    IsBankOrCash INTEGER NOT NULL DEFAULT 0,
+    IsActive INTEGER NOT NULL DEFAULT 1,
+    IsDeleted INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (GroupId) REFERENCES SocGroup(GroupId) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_socaccount_group ON SocAccount(GroupId);
+
+CREATE TABLE IF NOT EXISTS SocGstMaster (
+    GstId INTEGER PRIMARY KEY AUTOINCREMENT,
+    HsnSacCode TEXT NOT NULL UNIQUE,
+    Description TEXT,
+    CgstRate NUMERIC(6,2) DEFAULT 0,
+    SgstRate NUMERIC(6,2) DEFAULT 0,
+    IgstRate NUMERIC(6,2) DEFAULT 0,
+    IsActive INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS SocConfigNote (
+    NoteId INTEGER PRIMARY KEY AUTOINCREMENT,
+    NoteKey TEXT NOT NULL UNIQUE,
+    NoteText TEXT
+);
+
+CREATE TABLE IF NOT EXISTS SocBillType (
+    BillTypeId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillTypeCode TEXT NOT NULL UNIQUE,
+    BillTypeName TEXT NOT NULL,
+    Description TEXT,
+    IsActive INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS SocBillTypeHead (
+    HeadId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillTypeId INTEGER NOT NULL,
+    SrNo INTEGER DEFAULT 1,
+    AccountId INTEGER NOT NULL,
+    DisplayName TEXT,
+    GSTApplicable INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (BillTypeId) REFERENCES SocBillType(BillTypeId) ON DELETE CASCADE,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocBillTypeNote (
+    NoteId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillTypeId INTEGER NOT NULL UNIQUE,
+    Note1 TEXT, Note2 TEXT, Note3 TEXT, Note4 TEXT,
+    FOREIGN KEY (BillTypeId) REFERENCES SocBillType(BillTypeId) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS SocBillingMatrix (
+    MatrixId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillTypeId INTEGER NOT NULL,
+    AccountId INTEGER NOT NULL,
+    CalcMethod TEXT NOT NULL DEFAULT 'FIXED',
+    Rate NUMERIC(18,4) DEFAULT 0,
+    FOREIGN KEY (BillTypeId) REFERENCES SocBillType(BillTypeId) ON DELETE CASCADE,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocBillingSetting (
+    SettingId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillTypeId INTEGER NOT NULL UNIQUE,
+    DueDays INTEGER DEFAULT 15,
+    GraceDays INTEGER DEFAULT 0,
+    RoundingMode TEXT DEFAULT 'NEAREST_RUPEE',
+    FOREIGN KEY (BillTypeId) REFERENCES SocBillType(BillTypeId) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS SocBillPrintSetup (
+    SetupId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillTypeId INTEGER NOT NULL UNIQUE,
+    HeaderTitle TEXT,
+    FooterNote TEXT,
+    ShowQrCode INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (BillTypeId) REFERENCES SocBillType(BillTypeId) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS SocMemberBillOverride (
+    OverrideId INTEGER PRIMARY KEY AUTOINCREMENT,
+    MemberUid TEXT NOT NULL,
+    AccountId INTEGER NOT NULL,
+    OverrideAmount NUMERIC(18,2) DEFAULT 0,
+    IsExempted INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocVendor (
+    VendorId INTEGER PRIMARY KEY AUTOINCREMENT,
+    VendorUid TEXT NOT NULL UNIQUE,
+    VendorCode TEXT NOT NULL UNIQUE,
+    VendorName TEXT NOT NULL,
+    PanNo TEXT,
+    GstNo TEXT,
+    Phone TEXT,
+    Email TEXT,
+    IsActive INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS SocFixedAsset (
+    AssetId INTEGER PRIMARY KEY AUTOINCREMENT,
+    AssetUid TEXT NOT NULL UNIQUE,
+    AssetName TEXT NOT NULL,
+    AccountId INTEGER NOT NULL,
+    PurchaseDate TEXT,
+    GrossCost NUMERIC(18,2) DEFAULT 0,
+    DepreciationRate NUMERIC(6,2) DEFAULT 0,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocOpeningBalance (
+    OpeningId INTEGER PRIMARY KEY AUTOINCREMENT,
+    AccountId INTEGER NOT NULL,
+    MemberUid TEXT,
+    DrAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    CrAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocOpeningBankReco (
+    RecoId INTEGER PRIMARY KEY AUTOINCREMENT,
+    AccountId INTEGER NOT NULL,
+    ChequeNo TEXT,
+    ChequeDate TEXT,
+    Amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    DrCr TEXT NOT NULL CHECK (DrCr IN ('DR', 'CR')),
+    IsCleared INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocMemberBill (
+    BillId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillUid TEXT NOT NULL UNIQUE,
+    BillTypeId INTEGER NOT NULL,
+    BillNo TEXT NOT NULL,
+    BillDate TEXT NOT NULL,
+    DueDate TEXT,
+    MemberUid TEXT NOT NULL,
+    SubTotal NUMERIC(18,2) NOT NULL DEFAULT 0,
+    InterestAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    TaxAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    TotalAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    PaidAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    Status TEXT NOT NULL DEFAULT 'POSTED',
+    FOREIGN KEY (BillTypeId) REFERENCES SocBillType(BillTypeId) ON DELETE RESTRICT,
+    UNIQUE(BillTypeId, BillNo)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memberbill_member_date ON SocMemberBill(MemberUid, BillDate);
+
+CREATE TABLE IF NOT EXISTS SocMemberBillItem (
+    ItemId INTEGER PRIMARY KEY AUTOINCREMENT,
+    BillId INTEGER NOT NULL,
+    AccountId INTEGER NOT NULL,
+    Amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    TaxAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    FOREIGN KEY (BillId) REFERENCES SocMemberBill(BillId) ON DELETE CASCADE,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocMemberNote (
+    NoteId INTEGER PRIMARY KEY AUTOINCREMENT,
+    NoteUid TEXT NOT NULL UNIQUE,
+    NoteType TEXT NOT NULL CHECK (NoteType IN ('DEBIT_NOTE', 'CREDIT_NOTE')),
+    NoteNo TEXT NOT NULL,
+    NoteDate TEXT NOT NULL,
+    MemberUid TEXT NOT NULL,
+    Amount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    Reason TEXT,
+    UNIQUE(NoteType, NoteNo)
+);
+
+CREATE TABLE IF NOT EXISTS SocVoucherHeader (
+    VoucherId INTEGER PRIMARY KEY AUTOINCREMENT,
+    VoucherUid TEXT NOT NULL UNIQUE,
+    VoucherType TEXT NOT NULL,
+    VoucherNo TEXT NOT NULL,
+    VoucherDate TEXT NOT NULL,
+    Narration TEXT,
+    TotalAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    Status TEXT NOT NULL DEFAULT 'POSTED',
+    CreatedByUserId INTEGER,
+    CreatedAtUtc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE(VoucherType, VoucherNo)
+);
+
+CREATE INDEX IF NOT EXISTS idx_voucher_type_date ON SocVoucherHeader(VoucherType, VoucherDate);
+
+CREATE TABLE IF NOT EXISTS SocVoucherDetail (
+    DetailId INTEGER PRIMARY KEY AUTOINCREMENT,
+    VoucherId INTEGER NOT NULL,
+    AccountId INTEGER NOT NULL,
+    MemberUid TEXT,
+    DrAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    CrAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    ClearedDate TEXT,
+    FOREIGN KEY (VoucherId) REFERENCES SocVoucherHeader(VoucherId) ON DELETE CASCADE,
+    FOREIGN KEY (AccountId) REFERENCES SocAccount(AccountId) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_voucherdetail_acct ON SocVoucherDetail(AccountId, VoucherId);
+
+CREATE TABLE IF NOT EXISTS SocFixedDeposit (
+    FdId INTEGER PRIMARY KEY AUTOINCREMENT,
+    FdUid TEXT NOT NULL UNIQUE,
+    BankName TEXT NOT NULL,
+    FdNumber TEXT NOT NULL,
+    PrincipalAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    InterestRate NUMERIC(6,3) DEFAULT 0,
+    StartDate TEXT NOT NULL,
+    MaturityDate TEXT NOT NULL,
+    Status TEXT DEFAULT 'ACTIVE'
+);
+
+CREATE TABLE IF NOT EXISTS SocPurchaseOrder (
+    POId INTEGER PRIMARY KEY AUTOINCREMENT,
+    POUid TEXT NOT NULL UNIQUE,
+    PONo TEXT NOT NULL UNIQUE,
+    PODate TEXT NOT NULL,
+    VendorId INTEGER NOT NULL,
+    TotalAmount NUMERIC(18,2) NOT NULL DEFAULT 0,
+    Status TEXT DEFAULT 'Draft',
+    FOREIGN KEY (VendorId) REFERENCES SocVendor(VendorId) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS SocPurchaseOrderItem (
+    POItemId INTEGER PRIMARY KEY AUTOINCREMENT,
+    POId INTEGER NOT NULL,
+    ItemName TEXT NOT NULL,
+    Qty NUMERIC(18,4) DEFAULT 1,
+    UnitPrice NUMERIC(18,2) DEFAULT 0,
+    Total NUMERIC(18,2) DEFAULT 0,
+    FOREIGN KEY (POId) REFERENCES SocPurchaseOrder(POId) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS SocInterestRule (
+    RuleId INTEGER PRIMARY KEY AUTOINCREMENT,
+    InterestType TEXT DEFAULT 'SIMPLE',
+    AnnualRate NUMERIC(6,2) DEFAULT 0,
+    GraceDays INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS SocInterestZeroOverride (
+    OverrideId INTEGER PRIMARY KEY AUTOINCREMENT,
+    MemberUid TEXT NOT NULL,
+    FromDate TEXT,
+    ToDate TEXT,
+    Reason TEXT
+);
+
+CREATE TABLE IF NOT EXISTS CommMessageLog (
+    LogId INTEGER PRIMARY KEY AUTOINCREMENT,
+    Channel TEXT NOT NULL,
+    Recipient TEXT NOT NULL,
+    Subject TEXT,
+    Status TEXT NOT NULL,
+    SentAtUtc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS AttachmentRef (
+    AttachmentId INTEGER PRIMARY KEY AUTOINCREMENT,
+    AttachmentUid TEXT NOT NULL UNIQUE,
+    EntityType TEXT NOT NULL,
+    EntityId INTEGER NOT NULL,
+    RelativeFilePath TEXT NOT NULL,
+    Sha256 TEXT,
+    SizeBytes INTEGER DEFAULT 0,
+    MimeType TEXT,
+    CreatedAtUtc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS FYAuditLog (
+    AuditId INTEGER PRIMARY KEY AUTOINCREMENT,
+    EventUid TEXT NOT NULL UNIQUE,
+    UserId INTEGER,
+    Action TEXT NOT NULL,
+    EntityType TEXT NOT NULL,
+    EntityId TEXT,
+    DetailsJson TEXT,
+    PrevHash TEXT NOT NULL,
+    EntryHash TEXT NOT NULL,
+    CreatedAtUtc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

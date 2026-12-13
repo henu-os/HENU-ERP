@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multi Report Pack Builder &amp; Assembler — JEEVIKA ERP</title>
+  <script src="../../../config.js"></script>
+  <script src="../../../assets/js/xlsx-js-style.bundle.js"></script>
+  <script src="../../../assets/js/pdf-lib.min.js"></script>
+  <link rel="stylesheet" href="../../../assets/css/global.css">
+  <link rel="stylesheet" href="../../../assets/css/components.css">
+  <link rel="stylesheet" href="multi-report.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+</head>
+<body class="erp-module">
+
+  <!-- ── Top Global Toolbar ────────────────────────────────────────────────── -->
+  <div class="mr-toolbar">
+    <div class="mr-filter-group">
+      <div class="mr-filter-item">
+        <label for="mr-fy"><i class="bi bi-calendar3"></i> Financial Year:</label>
+        <select id="mr-fy" class="mr-select" onchange="onPeriodChanged()">
+          <option value="2026-2027" selected>2026-2027</option>
+          <option value="2025-2026">2025-2026</option>
+          <option value="2024-2025">2024-2025</option>
+        </select>
+      </div>
+
+      <div class="mr-filter-item">
+        <label for="mr-from-date"><i class="bi bi-calendar-event"></i> From Date:</label>
+        <input type="date" id="mr-from-date" class="mr-input" style="width: 130px;" onchange="onCustomDateChanged()">
+      </div>
+
+      <div class="mr-filter-item">
+        <label for="mr-to-date"><i class="bi bi-calendar-event"></i> To Date:</label>
+        <input type="date" id="mr-to-date" class="mr-input" style="width: 130px;" onchange="onCustomDateChanged()">
+      </div>
+
+      <div class="mr-filter-item">
+        <input type="text" id="mr-search" class="mr-input" placeholder="Search report name or category..." style="width: 220px;" onkeyup="filterReportsTable()">
+      </div>
+    </div>
+
+    <div class="mr-filter-group btn-no-print">
+      <button class="mr-btn mr-btn-primary" onclick="generateMultiReport('all')" title="Generate and assemble full Multi Report pack">
+        <i class="bi bi-play-circle-fill"></i> Generate Multi Report
+      </button>
+      <button class="mr-btn mr-btn-danger" onclick="generateMultiReport('pdf')" title="Assemble and download consolidated PDF document with dynamic index">
+        <i class="bi bi-file-earmark-pdf"></i> Generate PDF
+      </button>
+      <button class="mr-btn mr-btn-success" onclick="generateMultiReport('excel')" title="Assemble and download multi-sheet Excel workbook">
+        <i class="bi bi-file-earmark-excel"></i> Generate Excel
+      </button>
+      <button class="mr-btn" onclick="saveSettings()" title="Persist the current order and ON/OFF settings to database">
+        <i class="bi bi-floppy"></i> Save Settings
+      </button>
+      <button class="mr-btn" onclick="resetToDefaultOrder()" title="Reset order to canonical 31-report sequence">
+        <i class="bi bi-arrow-counterclockwise"></i> Reset Order
+      </button>
+    </div>
+  </div>
+
+  <!-- ── Main Workspace Scrollable Container ────────────────────────────────── -->
+  <div class="mr-scroll-area">
+
+    <!-- ── Header Banner Card ───────────────────────────────────────────────── -->
+    <div class="soc-header-card">
+      <div class="soc-info">
+        <h2 id="soc-name">HENU CO-OPERATIVE HOUSING SOCIETY LTD.</h2>
+        <div class="soc-meta" id="soc-address">Plot 12, Sector 19, Seawoods, Navi Mumbai, Maharashtra - 400706</div>
+        <div class="soc-tax-badges">
+          <span class="tax-badge"><i class="bi bi-building"></i> PAN: <strong id="soc-pan">AAACH1234F</strong></span>
+          <span class="tax-badge"><i class="bi bi-file-earmark-text"></i> TAN: <strong id="soc-tan">MUMH01234F</strong></span>
+          <span class="tax-badge"><i class="bi bi-building-check"></i> GSTIN: <strong id="soc-gstin">27AAACH1234F1Z5</strong></span>
+          <span class="tax-badge"><i class="bi bi-calendar-event"></i> Period: <strong id="lbl-period-badge">FY 2026-2027</strong></span>
+        </div>
+      </div>
+      <div class="report-badge-legal">
+        <div><i class="bi bi-collection-fill"></i> MULTI-REPORT PACK ORCHESTRATOR</div>
+        <div style="font-size: 9.5px; color: #1e3a8a; font-weight: normal; margin-top: 2px;">
+          Unified Society Statutory &amp; Accounting Documentation Assembly
+        </div>
+      </div>
+    </div>
+
+    <!-- ── First Page / Index Template Upload Section ───────────────────────── -->
+    <div class="mr-template-grid">
+      <div class="template-card">
+        <div class="template-icon"><i class="bi bi-file-earmark-pdf-fill text-danger"></i></div>
+        <div class="template-info">
+          <h4>Custom First Page / Index PDF Template</h4>
+          <p>Upload a custom cover or index page (.pdf). It will automatically become the first section of the assembled PDF document.</p>
+          <div class="template-active" id="pdf-template-status">
+            <i class="bi bi-info-circle"></i> <span id="lbl-pdf-template-name">Using Standard Generated Dynamic Index Page</span>
+          </div>
+        </div>
+        <div class="template-actions">
+          <input type="file" id="file-pdf-template" accept=".pdf" style="display:none;" onchange="uploadTemplateFile('pdf', this.files[0])">
+          <button class="mr-btn mr-btn-sm" onclick="document.getElementById('file-pdf-template').click()">
+            <i class="bi bi-upload"></i> Upload PDF
+          </button>
+          <button class="mr-btn mr-btn-sm mr-btn-ghost" id="btn-clear-pdf" onclick="clearTemplate('pdf')" style="display:none;">
+            <i class="bi bi-x"></i> Clear
+          </button>
+        </div>
+      </div>
+
+      <div class="template-card">
+        <div class="template-icon"><i class="bi bi-file-earmark-excel-fill text-success"></i></div>
+        <div class="template-info">
+          <h4>Custom First Page / Index Excel Template</h4>
+          <p>Upload a custom Excel index template (.xlsx). It will be prepended as the opening worksheet of the assembled multi-sheet workbook.</p>
+          <div class="template-active" id="excel-template-status">
+            <i class="bi bi-info-circle"></i> <span id="lbl-excel-template-name">Using Standard Generated Table of Contents Sheet</span>
+          </div>
+        </div>
+        <div class="template-actions">
+          <input type="file" id="file-excel-template" accept=".xlsx" style="display:none;" onchange="uploadTemplateFile('excel', this.files[0])">
+          <button class="mr-btn mr-btn-sm" onclick="document.getElementById('file-excel-template').click()">
+            <i class="bi bi-upload"></i> Upload Excel
+          </button>
+          <button class="mr-btn mr-btn-sm mr-btn-ghost" id="btn-clear-excel" onclick="clearTemplate('excel')" style="display:none;">
+            <i class="bi bi-x"></i> Clear
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Summary Stats & Category Filter Strip ────────────────────────────── -->
+    <div class="mr-status-strip">
+      <div class="status-summary">
+        <span><i class="bi bi-check2-circle text-success"></i> Enabled: <strong id="cnt-enabled">31</strong> / <span id="cnt-total">31</span> Reports</span>
+        <span><i class="bi bi-files text-primary"></i> Estimated Pack Size: <strong id="est-pages">~45 Pages</strong></span>
+      </div>
+      <div class="category-tabs">
+        <button class="cat-tab-btn active" onclick="filterCategory('ALL', this)">All Reports (31)</button>
+        <button class="cat-tab-btn" onclick="filterCategory('Member Reports', this)">Member Reports (16)</button>
+        <button class="cat-tab-btn" onclick="filterCategory('Account Reports', this)">Account Reports (12)</button>
+        <button class="cat-tab-btn" onclick="filterCategory('Additional Reports', this)">Additional Reports (3)</button>
+      </div>
+    </div>
+
+    <!-- ── Main Multi Report Settings Table ─────────────────────────────────── -->
+    <div class="mr-table-card">
+      <div class="mr-card-header">
+        <h3><i class="bi bi-list-ol text-primary"></i> Configured Report Assembly Sequence &amp; Controls</h3>
+        <span style="font-size:12px; color:#64748b;">Use ↑ / ↓ to adjust document assembly order. Click ON/OFF to include or exclude reports.</span>
+      </div>
+      <div class="table-responsive">
+        <table class="mr-table" id="tbl-mr-registry">
+          <thead>
+            <tr>
+              <th class="text-center" style="width: 70px;">Sr. No.</th>
+              <th>Reports</th>
+              <th class="text-center" style="width: 140px;">Reorder</th>
+              <th class="text-center" style="width: 160px;">Action</th>
+            </tr>
+          </thead>
+          <tbody id="tbl-mr-body">
+            <tr>
+              <td colspan="4" class="text-center" style="padding: 28px; color: #94a3b8;">
+                <i class="bi bi-hourglass-split"></i> Loading Report Registry...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ── Dynamic Table of Contents / Index Preview ────────────────────────── -->
+    <div class="mr-table-card" style="margin-top: 20px;">
+      <div class="mr-card-header">
+        <h3><i class="bi bi-journal-bookmark-fill text-primary"></i> Generated Pack Index / Table of Contents Preview</h3>
+        <span style="font-size:12px; color:#64748b;">Calculated dynamic page ranges for PDF and worksheet names for Excel</span>
+      </div>
+      <div class="table-responsive">
+        <table class="mr-table">
+          <thead>
+            <tr>
+              <th class="text-center" style="width: 70px;">Sr No</th>
+              <th>Account Heads / Report Name</th>
+              <th>Category</th>
+              <th class="text-center" style="width: 140px;">Page No. (From To)</th>
+              <th class="text-center" style="width: 120px;">Reports Skip</th>
+            </tr>
+          </thead>
+          <tbody id="tbl-index-preview-body">
+            <tr>
+              <td colspan="5" class="text-center" style="padding: 20px; color: #94a3b8;">
+                Index will compute automatically upon report configuration.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Report Settings / Edit Modal ─────────────────────────────────────── -->
+  <div class="mr-modal" id="modal-edit-settings">
+    <div class="mr-modal-content">
+      <div class="mr-modal-header">
+        <h3 id="modal-report-title"><i class="bi bi-sliders"></i> Edit Report Configuration</h3>
+        <button class="modal-close-btn" onclick="closeModal('modal-edit-settings')">&times;</button>
+      </div>
+      <div class="mr-modal-body">
+        <input type="hidden" id="edit-report-id">
+        <div class="form-group">
+          <label>Report Name</label>
+          <input type="text" id="edit-report-name" class="mr-input" readonly style="background:#f1f5f9;">
+        </div>
+        <div class="form-group">
+          <label>Category &amp; Subgroup</label>
+          <input type="text" id="edit-report-cat" class="mr-input" readonly style="background:#f1f5f9;">
+        </div>
+        <div class="form-group">
+          <label>Participation in Multi Report</label>
+          <select id="edit-report-enabled" class="mr-select">
+            <option value="true">Included (ON)</option>
+            <option value="false">Skipped (OFF)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Specific Sub-Filter / Account Scope</label>
+          <input type="text" id="edit-report-scope" class="mr-input" placeholder="e.g. All Accounts, Specific Member / Group">
+        </div>
+      </div>
+      <div class="mr-modal-footer" style="justify-content: space-between;">
+        <button class="mr-btn mr-btn-success" id="btn-goto-module" style="display:none;">
+          <i class="bi bi-box-arrow-up-right"></i> Open Live Report Screen
+        </button>
+        <div style="display:flex; gap:8px;">
+          <button class="mr-btn" onclick="closeModal('modal-edit-settings')">Cancel</button>
+          <button class="mr-btn mr-btn-primary" onclick="saveReportEdit()">Update Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Generation Progress Overlay Modal ─────────────────────────────────── -->
+  <div class="mr-modal" id="modal-progress">
+    <div class="mr-modal-content" style="max-width: 480px; text-align: center;">
+      <div class="mr-modal-body" style="padding: 32px 20px;">
+        <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem; margin-bottom: 16px;"></div>
+        <h3 id="progress-title" style="margin-bottom: 8px; color:#0f172a;">Assembling Multi Report Pack...</h3>
+        <p id="progress-desc" style="color:#64748b; font-size: 13px; margin-bottom: 20px;">Fetching and compiling reports from accounting engine...</p>
+        <div class="progress-bar-container">
+          <div class="progress-bar-fill" id="progress-bar" style="width: 10%;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="multi-report.js"></script>
+</body>
+</html>

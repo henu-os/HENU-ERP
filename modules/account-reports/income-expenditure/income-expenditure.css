@@ -1,0 +1,723 @@
+/* ==========================================================================
+   JEEVIKA ERP v2 — Statutory Income & Expenditure (Form N T-Format)
+   ========================================================================== */
+
+:root {
+  --navy-primary: #0a3880;
+  --navy-dark: #072554;
+  --navy-light: #e8f0fe;
+  --border-color: #cbd5e1;
+  --border-dark: #64748b;
+  --text-primary: #0f172a;
+  --text-muted: #64748b;
+  --bg-page: #f8fafc;
+  --bg-panel: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --accent-green: #15803d;
+  --accent-red: #b91c1c;
+}
+
+html {
+  height: 100%;
+}
+
+body.erp-module {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-page);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: var(--text-primary);
+  font-size: 12px;
+  overflow: hidden;
+}
+
+/* ── Top Action & Filter Toolbar (Pinned) ─────────────────────────────────── */
+.ie-toolbar {
+  background: #ffffff;
+  border-bottom: 1px solid var(--border-color);
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  flex-shrink: 0;
+  z-index: 100;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.ie-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ie-filter-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.ie-filter-item label {
+  cursor: pointer;
+  user-select: none;
+}
+
+.ie-input,
+.ie-select {
+  height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-size: 11px;
+  background: #ffffff;
+  color: #0f172a;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.ie-input:focus,
+.ie-select:focus {
+  border-color: #1565C0;
+  box-shadow: 0 0 0 2px rgba(21, 101, 192, 0.15);
+}
+
+.ie-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  border: 1px solid var(--border-color);
+  background: #ffffff;
+  color: #334155;
+  transition: all 0.15s ease;
+}
+
+.ie-btn:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.ie-btn-primary {
+  background: var(--navy-primary);
+  border-color: var(--navy-dark);
+  color: #ffffff;
+}
+
+.ie-btn-primary:hover {
+  background: #0d47a1;
+  color: #ffffff;
+}
+
+.ie-btn-success {
+  background: #166534;
+  border-color: #14532d;
+  color: #ffffff;
+}
+
+.ie-btn-success:hover {
+  background: #15803d;
+  color: #ffffff;
+}
+
+/* ── Full Height Scrollable Body Area ────────────────────────────────────── */
+.ie-scroll-wrapper {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 16px;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Sleek ERP Scrollbars */
+.ie-scroll-wrapper::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.ie-scroll-wrapper::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+.ie-scroll-wrapper::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 5px;
+  border: 2px solid #f1f5f9;
+}
+.ie-scroll-wrapper::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+/* ── Printable Report Container ──────────────────────────────────────────── */
+.ie-report-container {
+  max-width: 1400px;
+  margin: 0 auto;
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+/* ── Header Section (Module title visible on screen; society details hidden on screen, visible in Print & Excel) ── */
+.ie-header {
+  text-align: center;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+}
+
+.ie-soc-name,
+.ie-soc-sub {
+  display: none !important;
+}
+
+.erp-currency-sym {
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-block;
+}
+
+/* Modern ERP Toggle Switch */
+.erp-toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 30px;
+  height: 16px;
+  cursor: pointer;
+  vertical-align: middle;
+  user-select: none;
+}
+.erp-toggle-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.erp-toggle-slider {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-color: #cbd5e1;
+  border-radius: 20px;
+  transition: all 0.2s ease;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.erp-toggle-slider:before {
+  position: absolute;
+  content: "";
+  height: 12px;
+  width: 12px;
+  left: 2px;
+  bottom: 2px;
+  background-color: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: all 0.2s ease;
+}
+.erp-toggle-switch input:checked + .erp-toggle-slider {
+  background-color: #0D47A1;
+}
+.erp-toggle-switch input:checked + .erp-toggle-slider:before {
+  transform: translateX(14px);
+}
+
+.ie-soc-name {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--navy-primary);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.ie-soc-sub {
+  font-size: 11px;
+  color: #475569;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.ie-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0a3880;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  display: inline-block;
+  background: #e8f0fe;
+  padding: 4px 20px;
+  border-radius: 4px;
+  border: 1px solid #bfdbfe;
+}
+
+.ie-print-masthead-row {
+  display: none;
+}
+
+/* ── T-Format Side-by-Side Wrapper ───────────────────────────────────────── */
+.ie-t-table-wrapper {
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-collapse: collapse;
+}
+
+.ie-t-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+/* Proportional Column Widths (50% Expenditure, 50% Income = 100%) */
+.col-prev {
+  width: 10%;
+  text-align: right;
+}
+
+.col-particulars {
+  width: 21%;
+  text-align: left;
+}
+
+.col-subtotal {
+  width: 8.5%;
+  text-align: right;
+}
+
+.col-cur {
+  width: 10.5%;
+  text-align: right;
+}
+
+/* Top Dual Column Header (EXPENDITURE vs INCOME) */
+.ie-super-header {
+  background: var(--navy-primary);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 8px 12px;
+  letter-spacing: 0.5px;
+  border: 1px solid var(--navy-dark);
+}
+
+.ie-col-header {
+  background: #f1f5f9;
+  color: #1e293b;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  vertical-align: middle;
+  line-height: 1.25;
+}
+
+.ie-col-amount,
+.col-amount {
+  white-space: nowrap;
+  text-align: center;
+}
+
+.ie-side-divider {
+  border-right: 3.5px solid #0f172a !important;
+}
+
+/* ── Row & Cell Styling ─────────────────────────────────────────────────── */
+.ie-print-masthead-row,
+.ie-print-sign-row {
+  display: none;
+}
+
+.ie-table-cell {
+  padding: 4px 8px;
+  font-size: 11px;
+  vertical-align: top;
+  border: 1px solid var(--border-color);
+  line-height: 1.35;
+}
+
+.ie-table-cell.ie-acc-row {
+  border-right: 1px solid var(--border-color);
+}
+
+.ie-table-cell.ie-inner-amt {
+  border-left: 1px solid var(--border-color);
+}
+
+.ie-group-header-row {
+  background: #f8fafc;
+}
+
+.ie-group-title {
+  font-weight: 800;
+  color: var(--navy-primary);
+  font-size: 11.5px;
+  text-transform: uppercase;
+  display: inline-block;
+}
+
+.ie-acc-row:hover {
+  background: #f8fafc;
+}
+
+.ie-acc-code {
+  font-family: monospace;
+  font-size: 10px;
+  color: #475569;
+  margin-right: 4px;
+}
+
+.ie-acc-name {
+  color: #1e293b;
+}
+
+.ie-num {
+  text-align: right;
+  font-family: "Courier New", Courier, monospace, sans-serif;
+  font-weight: 600;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ie-cell-subtotal-outer {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ie-cell-subtotal-inner {
+  border-top: 1px solid #94a3b8 !important;
+}
+
+.ie-group-total {
+  font-weight: 700;
+  color: var(--navy-primary);
+}
+
+/* Surplus / Deficit Row Highlight */
+.ie-surplus-row {
+  font-weight: 800;
+  color: #0d9488;
+  background: #f0fdfa;
+}
+
+/* Grand Total Footer */
+.ie-grand-total-row {
+  background: #f1f5f9;
+}
+
+.ie-grand-total-cell {
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--navy-primary);
+  border: 1px solid var(--border-color);
+  border-top: 2px solid #334155 !important;
+  border-bottom: 4px double var(--navy-primary) !important;
+}
+
+/* ── Print Layout (Matches Executive Statement / Balance Sheet Standard) ───── */
+@media print {
+  @page {
+    size: auto;
+    margin: 6mm 8mm;
+  }
+
+  *,
+  *::before,
+  *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    box-sizing: border-box !important;
+  }
+
+  html,
+  body.erp-module {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+    font-size: 8pt !important;
+    min-width: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .ie-toolbar,
+  #fileProtocolBanner,
+  .ie-header,
+  .no-print {
+    display: none !important;
+  }
+
+  .ie-scroll-wrapper {
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    height: auto !important;
+  }
+
+  .ie-report-container {
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    display: block !important;
+  }
+
+  .ie-t-table-wrapper {
+    width: 100% !important;
+    border: 1px solid #cbd5e1 !important;
+    border-top: 2px solid #0a3880 !important;
+    border-radius: 4px !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+    box-sizing: border-box !important;
+  }
+
+  .ie-t-table {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-collapse: collapse !important;
+    table-layout: fixed !important;
+    box-sizing: border-box !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  tbody {
+    display: table-row-group !important;
+  }
+
+  /* Print Masthead in thead (repeats on every printed page) */
+  .ie-print-masthead-row {
+    display: table-row !important;
+  }
+
+  .ie-print-masthead-cell {
+    border: none !important;
+    padding: 2px 0 10px 0 !important;
+    text-align: center !important;
+    background: #ffffff !important;
+  }
+
+  .ie-print-soc-name {
+    font-size: 13pt !important;
+    font-weight: 800 !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.4px !important;
+    margin-bottom: 2px !important;
+    color: #0f172a !important;
+  }
+
+  .ie-print-soc-sub {
+    font-size: 8.5pt !important;
+    color: #64748b !important;
+    font-weight: 600 !important;
+    margin-bottom: 6px !important;
+  }
+
+  /* Centered Pill Badge matching Balance Sheet */
+  .ie-title,
+  .ie-print-title {
+    font-size: 10.5pt !important;
+    font-weight: 800 !important;
+    color: #0a3880 !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.3px !important;
+    display: inline-block !important;
+    background: #e8f0fe !important;
+    padding: 4px 20px !important;
+    border-radius: 4px !important;
+    border: 1px solid #bfdbfe !important;
+    margin: 4px auto 8px auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Single-Tier Column Header Row */
+  .ie-col-header-row th {
+    background: #f1f5f9 !important;
+    color: #1e293b !important;
+    font-size: 8pt !important;
+    font-weight: 800 !important;
+    text-transform: uppercase !important;
+    border: 1px solid #cbd5e1 !important;
+    border-top: 2px solid #0a3880 !important;
+    border-bottom: 1.5px solid #94a3b8 !important;
+    padding: 4px 5px !important;
+    line-height: 1.25 !important;
+    vertical-align: middle !important;
+    text-align: center !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ie-side-divider,
+  .ie-col-header-row th.ie-side-divider,
+  .ie-table-cell.ie-side-divider,
+  .ie-grand-total-cell.ie-side-divider {
+    border-right: 3.5px solid #000000 !important;
+  }
+
+  /* Ruled Cells - Clean Corporate Borders */
+  .ie-table-cell {
+    border: 1px solid #e2e8f0 !important;
+    padding: 3px 5px !important;
+    font-size: 8pt !important;
+    line-height: 1.3 !important;
+    background: #ffffff !important;
+    color: #1e293b !important;
+    vertical-align: top !important;
+  }
+
+  .ie-table-cell.ie-acc-row {
+    border-right: 1px solid #e2e8f0 !important;
+  }
+
+  .ie-table-cell.ie-inner-amt {
+    border-left: 1px solid #e2e8f0 !important;
+  }
+
+  .ie-num {
+    font-size: 8pt !important;
+    font-family: inherit !important;
+    font-variant-numeric: tabular-nums !important;
+    font-weight: 600 !important;
+    text-align: right !important;
+    white-space: nowrap !important;
+  }
+
+  .ie-acc-code {
+    font-family: monospace !important;
+    font-size: 7.5pt !important;
+    color: #64748b !important;
+    margin-right: 4px !important;
+  }
+
+  .ie-acc-name {
+    color: #1e293b !important;
+  }
+
+  .ie-group-header-row,
+  td[colspan="2"] {
+    background: #f8fafc !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ie-group-title {
+    font-weight: 800 !important;
+    color: #0a3880 !important;
+    font-size: 8.5pt !important;
+    text-transform: uppercase !important;
+    display: inline-block !important;
+  }
+
+  .ie-cell-subtotal-outer {
+    font-weight: 700 !important;
+    color: #0f172a !important;
+  }
+
+  .ie-cell-subtotal-inner {
+    border-top: 1px solid #94a3b8 !important;
+  }
+
+  /* Surplus / Deficit Row Highlight */
+  .ie-surplus-row {
+    font-weight: 800 !important;
+    color: #0d9488 !important;
+    background: #f0fdfa !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Grand Total */
+  .ie-grand-total-row {
+    background: #f1f5f9 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .ie-grand-total-cell {
+    background: #f1f5f9 !important;
+    border: 1px solid #cbd5e1 !important;
+    border-top: 2px solid #334155 !important;
+    border-bottom: 4px double #0a3880 !important;
+    font-size: 9.5pt !important;
+    font-weight: 900 !important;
+    color: #0a3880 !important;
+    padding: 5px 6px !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Signatory Attestation (Prints on Last Page) */
+  tfoot {
+    display: table-row-group !important;
+  }
+
+  .ie-print-sign-row {
+    display: table-row !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .ie-sign-cell {
+    border: none !important;
+    padding-top: 24px !important;
+    padding-bottom: 8px !important;
+    background: transparent !important;
+  }
+
+  .ie-sign-society {
+    font-size: 8.5pt !important;
+    font-weight: 800 !important;
+    text-align: right !important;
+    padding-right: 20px !important;
+    margin-bottom: 24px !important;
+    color: #0f172a !important;
+    text-transform: uppercase !important;
+  }
+
+  .ie-sign-boxes {
+    display: flex !important;
+    justify-content: space-around !important;
+    align-items: flex-end !important;
+    padding: 0 40px !important;
+    width: 100% !important;
+  }
+
+  .ie-sign-box {
+    width: 160px !important;
+    text-align: center !important;
+    border-top: 1.5px solid #0a3880 !important;
+    padding-top: 5px !important;
+    font-size: 8pt !important;
+    font-weight: 800 !important;
+    color: #0a3880 !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.5px !important;
+  }
+
+  tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+}
+

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Role &amp; Access Permissions — HENU ERP</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5f9; color: #1e293b; display: flex; flex-direction: column; }
+    .adm-header { background: #fff; border-bottom: 1px solid #cbd5e1; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; flex-shrink: 0; }
+    .adm-title { font-size: 16px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+    .adm-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .adm-btn { padding: 7px 13px; border-radius: 6px; border: 1px solid transparent; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+    .adm-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .adm-btn-primary { background: #1565C0; color: #fff; }
+    .adm-btn-primary:hover:not(:disabled) { background: #0d47a1; }
+    .adm-btn-secondary { background: #f1f5f9; color: #1e293b; border-color: #cbd5e1; }
+    .adm-btn-secondary:hover { background: #e2e8f0; }
+    .adm-btn-danger { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+    .adm-btn-sm { padding: 3px 7px; font-size: 11px; }
+    .rp-layout { flex: 1; display: flex; gap: 14px; padding: 14px 16px; min-height: 0; overflow: hidden; }
+    .rp-roles-pane { width: 255px; flex-shrink: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+    .rp-roles-hdr { padding: 11px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px; color: #0f172a; }
+    .rp-roles-list { flex: 1; overflow-y: auto; padding: 8px; }
+    .rp-role-item { padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 6px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff; transition: background 0.12s; }
+    .rp-role-item:hover { background: #f8fafc; }
+    .rp-role-item.active { background: #e0f2fe; border-color: #1565C0; }
+    .rp-matrix-pane { flex: 1; min-width: 0; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
+    .rp-matrix-hdr { padding: 11px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
+    .rp-matrix-body { flex: 1; overflow: auto; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+    thead th { position: sticky; top: 0; z-index: 2; background: #1565C0; color: #fff; padding: 9px 12px; text-align: left; font-weight: 600; font-size: 12px; white-space: nowrap; }
+    tbody td { padding: 9px 12px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    tbody tr:hover { background: #eef6fb; }
+    .td-center { text-align: center; }
+    .rp-check { width: 17px; height: 17px; cursor: pointer; accent-color: #1565C0; }
+    .adm-input { padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; width: 100%; }
+    .adm-toast { position: fixed; bottom: 18px; right: 18px; padding: 10px 16px; border-radius: 6px; color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.2); z-index: 2000; display: none; }
+    .adm-toast.show { display: block; }
+    .adm-toast.success { background: #16a34a; }
+    .adm-toast.error { background: #dc2626; }
+    .adm-toast.info { background: #1565C0; }
+    .rp-modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.45); display: none; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
+    .rp-modal-backdrop.open { display: flex; }
+    .rp-modal { background: #fff; border-radius: 8px; width: 100%; max-width: 400px; padding: 18px 20px; box-shadow: 0 12px 32px rgba(0,0,0,0.22); }
+    .rp-field { margin-bottom: 12px; }
+    .rp-field label { display: block; font-size: 12px; font-weight: 600; color: #334155; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <header class="adm-header">
+    <div>
+      <div class="adm-title"><i class="bi bi-shield-lock-fill" style="color:#1565C0;"></i> Role &amp; Access Permissions</div>
+      <div class="adm-sub">Control View, Create, Edit, Delete &amp; Export permissions per role across all 11 ERP module categories</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button class="adm-btn adm-btn-secondary" onclick="RolePerms.refresh()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+      <button class="adm-btn adm-btn-primary" onclick="RolePerms.openAddRoleModal()"><i class="bi bi-plus-circle"></i> New Role</button>
+    </div>
+  </header>
+
+  <main class="rp-layout">
+    <aside class="rp-roles-pane">
+      <div class="rp-roles-hdr">
+        <span><i class="bi bi-person-badge"></i> Roles</span>
+        <span id="roleCount" style="font-size:11px;color:#475569;background:#e2e8f0;padding:2px 8px;border-radius:10px;">0</span>
+      </div>
+      <div class="rp-roles-list" id="rolesList">
+        <div style="padding:14px;color:#64748b;font-size:12.5px;">Loading roles...</div>
+      </div>
+    </aside>
+
+    <section class="rp-matrix-pane">
+      <div class="rp-matrix-hdr">
+        <div>
+          <strong id="selectedRoleTitle" style="font-size:14.5px;color:#0f172a;">Select a Role</strong>
+          <div id="selectedRoleMeta" style="font-size:11.5px;color:#64748b;">Choose a role on the left to edit its permissions</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="adm-btn adm-btn-secondary" onclick="RolePerms.setAll(true)"><i class="bi bi-check2-all"></i> Grant All</button>
+          <button class="adm-btn adm-btn-secondary" onclick="RolePerms.setAll(false)"><i class="bi bi-x-lg"></i> Clear All</button>
+          <button class="adm-btn adm-btn-primary" id="btnSavePerms" disabled onclick="RolePerms.savePermissions()"><i class="bi bi-floppy"></i> Save Permissions</button>
+        </div>
+      </div>
+      <div class="rp-matrix-body">
+        <table>
+          <thead>
+            <tr>
+              <th>ERP Module Category</th>
+              <th style="width:90px;" class="td-center">View</th>
+              <th style="width:90px;" class="td-center">Create</th>
+              <th style="width:90px;" class="td-center">Edit</th>
+              <th style="width:90px;" class="td-center">Delete</th>
+              <th style="width:90px;" class="td-center">Export</th>
+            </tr>
+          </thead>
+          <tbody id="permMatrixBody">
+            <tr><td colspan="6" class="td-center" style="padding:28px;color:#64748b;">Select a role on the left to manage module permissions.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div class="rp-modal-backdrop" id="roleModal">
+    <div class="rp-modal">
+      <h3 style="margin:0 0 12px;font-size:15px;display:flex;align-items:center;gap:7px;"><i class="bi bi-plus-circle" style="color:#1565C0;"></i> Create Custom Role</h3>
+      <div class="rp-field">
+        <label for="rmCode">Role Code</label>
+        <input type="text" id="rmCode" class="adm-input" placeholder="e.g. AUDITOR">
+      </div>
+      <div class="rp-field">
+        <label for="rmName">Display Name</label>
+        <input type="text" id="rmName" class="adm-input" placeholder="e.g. Internal Auditor">
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button class="adm-btn adm-btn-secondary" onclick="RolePerms.closeModal()">Cancel</button>
+        <button class="adm-btn adm-btn-primary" onclick="RolePerms.createRole()">Create Role</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="adm-toast" id="admToast"></div>
+  <script src="role-permissions.js?v=20261213"></script>
+</body>
+</html>
