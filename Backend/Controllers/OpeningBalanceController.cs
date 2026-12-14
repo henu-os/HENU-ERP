@@ -1,10 +1,13 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — OpeningBalanceController
+// JEEVIKA ERP v2 — OpeningBalanceController (SQLite FY + Society Core)
 // Manages Opening Balances for accounts and members per FY & Bill Type
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -13,72 +16,59 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class OpeningBalanceController : ControllerBase
     {
-        private static bool _tableChecked = false;
-
-        private static void EnsureTable()
-        {
-            if (_tableChecked) return;
-            try
-            {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS jeevika_erp.SocMemberOpBalance (
-                        SocietyId INT NOT NULL,
-                        MemberId INT NOT NULL,
-                        BillType VARCHAR(100) NOT NULL,
-                        OpPrincipal NUMERIC(15, 2) DEFAULT 0,
-                        OpInterest NUMERIC(15, 2) DEFAULT 0,
-                        PRIMARY KEY (SocietyId, MemberId, BillType)
-                    );";
-                cmd.ExecuteNonQuery();
-                _tableChecked = true;
-            }
-            catch { }
-        }
-
         [HttpGet]
-        public IActionResult GetAll([FromQuery] int societyId, [FromQuery] int fyId)
+        public IActionResult GetAll([FromQuery] int societyId, [FromQuery] int fyId = 0, [FromQuery] string? fyCode = null)
         {
-            if (societyId <= 0 || fyId <= 0)
-                return BadRequest(new { success = false, message = "societyId and fyId are required." });
+            if (societyId <= 0)
+                return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_LIST");
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT a.AccountId, a.AccCode, a.AccName, g.GrpName,
-                           COALESCE(ob.OpenBalId, 0) AS OpenBalId,
-                           COALESCE(ob.OpenBal, a.OpBal) AS OpenBal,
-                           COALESCE(ob.DrCr, a.OpDrCr) AS DrCr,
-                           ob.EntryDate
-                    FROM jeevika_erp.SocAccount a
-                    LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
-                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                    WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
-                    ORDER BY g.GrpName, a.AccName";
-                cmd.Parameters.AddWithValue("@sid",  societyId);
-                cmd.Parameters.AddWithValue("@fyid", fyId);
+                    SELECT a.AccountId, a.AccountCode, a.AccountName, COALESCE(g.GroupName, '') AS GroupName,
+                           COALESCE(ob.OpeningId, 0) AS OpeningId,
+                           COALESCE(ob.DrAmount, 0) AS DrAmount,
+                           COALESCE(ob.CrAmount, 0) AS CrAmount,
+                           COALESCE(ob.DrCrNature, a.DrCrNature, 'DR') AS DrCrNature,
+                           COALESCE(a.OpeningBalance, 0) AS AccountOpBal
+                    FROM SocAccount a
+                    LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                    LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.MemberUid IS NULL
+                    WHERE a.IsDeleted = 0
+                    ORDER BY g.GroupName, a.AccountName;";
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
+                    var dr = Convert.ToDecimal(r["DrAmount"]);
+                    var cr = Convert.ToDecimal(r["CrAmount"]);
+                    var accBal = Convert.ToDecimal(r["AccountOpBal"]);
+                    var drcr = r["DrCrNature"]?.ToString() ?? "DR";
+                    var openBal = dr > 0 ? dr : (cr > 0 ? cr : accBal);
+                    if (cr > 0 && dr == 0) drcr = "Cr";
+                    else if (dr > 0) drcr = "Dr";
+
                     list.Add(new
                     {
-                        openBalId = Convert.ToInt32(r["OpenBalId"]),
+                        openBalId = Convert.ToInt32(r["OpeningId"]),
                         accountId = Convert.ToInt32(r["AccountId"]),
-                        accCode   = r["AccCode"].ToString() ?? "",
-                        accName   = r["AccName"].ToString() ?? "",
-                        groupName = r["GrpName"]?.ToString() ?? "",
-                        openBal   = Convert.ToDecimal(r["OpenBal"]),
-                        drCr      = r["DrCr"].ToString() ?? "Dr",
-                        entryDate = r["EntryDate"] == DBNull.Value ? null : ((DateTime)r["EntryDate"]).ToString("yyyy-MM-dd")
+                        accCode = r["AccountCode"]?.ToString() ?? "",
+                        accName = r["AccountName"]?.ToString() ?? "",
+                        groupName = r["GroupName"]?.ToString() ?? "",
+                        openBal,
+                        drCr = drcr,
+                        drAmount = dr,
+                        crAmount = cr,
+                        entryDate = (string?)null
                     });
                 }
 
-                return Ok(new { success = true, data = list, count = list.Count });
+                return Ok(new { success = true, data = list, count = list.Count, fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -87,55 +77,37 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpGet("member-summary")]
-        public IActionResult GetMemberOpeningSummary([FromQuery] int societyId)
+        public IActionResult GetMemberOpeningSummary([FromQuery] int societyId, [FromQuery] string? fyCode = null)
         {
-            EnsureTable();
             if (societyId <= 0)
                 return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_MEM_SUM");
+                using var cmd = fyConn.CreateCommand();
                 cmd.CommandText = @"
-                    WITH AllOpBals AS (
-                        SELECT MemberId, (COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0)) AS Amount
-                        FROM jeevika_erp.SocMemberOpBalance
-                        WHERE SocietyId = @sid
-                        UNION ALL
-                        SELECT m.MemberId, (COALESCE(m.OpPrincipal, 0) + COALESCE(m.OpInterest, 0)) AS Amount
-                        FROM jeevika_erp.SocMember m
-                        WHERE m.SocietyId = @sid AND m.IsDeleted = FALSE
-                          AND NOT EXISTS (
-                              SELECT 1 FROM jeevika_erp.SocMemberOpBalance ob 
-                              WHERE ob.SocietyId = @sid AND ob.MemberId = m.MemberId
-                          )
-                    ),
-                    MemberTotals AS (
-                        SELECT MemberId, SUM(Amount) AS NetBalance
-                        FROM AllOpBals
-                        GROUP BY MemberId
+                    WITH MemberTotals AS (
+                        SELECT MemberUid, SUM(COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0)) AS NetBalance
+                        FROM SocMemberOpBalance
+                        GROUP BY MemberUid
                     )
-                    SELECT 
+                    SELECT
                         COALESCE(SUM(CASE WHEN NetBalance > 0 THEN NetBalance ELSE 0 END), 0) AS TotalDues,
                         COALESCE(SUM(CASE WHEN NetBalance < 0 THEN ABS(NetBalance) ELSE 0 END), 0) AS TotalAdvance
                     FROM MemberTotals;";
 
-                cmd.Parameters.AddWithValue("@sid", societyId);
-
-                decimal totalDues = 0;
-                decimal totalAdvance = 0;
-                using (var r = cmd.ExecuteReader())
+                decimal totalDues = 0m, totalAdvance = 0m;
+                using var r = cmd.ExecuteReader();
+                if (r.Read())
                 {
-                    if (r.Read())
-                    {
-                        totalDues = Convert.ToDecimal(r["TotalDues"]);
-                        totalAdvance = Convert.ToDecimal(r["TotalAdvance"]);
-                    }
+                    totalDues = Convert.ToDecimal(r["TotalDues"]);
+                    totalAdvance = Convert.ToDecimal(r["TotalAdvance"]);
                 }
 
-                return Ok(new { success = true, totalDues, totalAdvance });
+                return Ok(new { success = true, totalDues, totalAdvance, fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -144,52 +116,70 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpGet("member")]
-        public IActionResult GetMemberOpeningBalances([FromQuery] int societyId, [FromQuery] string? billType)
+        public IActionResult GetMemberOpeningBalances([FromQuery] int societyId, [FromQuery] string? billType, [FromQuery] string? fyCode = null)
         {
-            EnsureTable();
             if (societyId <= 0)
                 return BadRequest(new { success = false, message = "societyId is required." });
 
-            if (string.IsNullOrWhiteSpace(billType))
-                billType = "Maintenance";
+            var bt = string.IsNullOrWhiteSpace(billType) ? "Maintenance" : billType.Trim();
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT m.MemberId, m.FlatNo, m.MemCode, m.MemName,
-                           COALESCE(ob.OpPrincipal, CASE WHEN LOWER(@btype) = 'maintenance' THEN m.OpPrincipal ELSE 0 END) AS OpPrincipal,
-                           COALESCE(ob.OpInterest, CASE WHEN LOWER(@btype) = 'maintenance' THEN m.OpInterest ELSE 0 END) AS OpInterest
-                    FROM jeevika_erp.SocMember m
-                    LEFT JOIN jeevika_erp.SocMemberOpBalance ob 
-                           ON m.MemberId = ob.MemberId AND ob.SocietyId = @sid AND LOWER(ob.BillType) = LOWER(@btype)
-                    WHERE m.SocietyId = @sid AND m.IsDeleted = FALSE
-                    ORDER BY m.FlatNo, m.MemName";
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
 
-                cmd.Parameters.AddWithValue("@sid",   societyId);
-                cmd.Parameters.AddWithValue("@btype", billType);
-
-                var list = new List<object>();
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
+                // Read existing FY opening balances keyed by MemberUid
+                var opMap = new Dictionary<string, (decimal Prin, decimal Int)>(StringComparer.OrdinalIgnoreCase);
+                using (var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_MEM_READ"))
+                using (var fyCmd = fyConn.CreateCommand())
                 {
-                    var prin = Convert.ToDecimal(r["OpPrincipal"]);
-                    var obInt = Convert.ToDecimal(r["OpInterest"]);
-                    var code = (r["FlatNo"]?.ToString() ?? r["MemCode"]?.ToString() ?? "").Trim();
-                    list.Add(new
+                    fyCmd.CommandText = @"
+                        SELECT MemberUid, COALESCE(OpPrincipal, 0), COALESCE(OpInterest, 0)
+                        FROM SocMemberOpBalance
+                        WHERE LOWER(COALESCE(BillType, '')) = LOWER(@bt);";
+                    fyCmd.Parameters.AddWithValue("@bt", bt);
+                    using var r = fyCmd.ExecuteReader();
+                    while (r.Read())
                     {
-                        type = "row",
-                        id = Convert.ToInt32(r["MemberId"]),
-                        code = string.IsNullOrEmpty(code) ? ("M-" + r["MemberId"]) : code,
-                        name = r["MemName"]?.ToString() ?? "",
-                        prin = prin,
-                        @int = obInt,
-                        total = prin + obInt
-                    });
+                        var uid = r.IsDBNull(0) ? "" : r.GetString(0);
+                        if (!string.IsNullOrEmpty(uid))
+                            opMap[uid] = (Convert.ToDecimal(r.GetValue(1)), Convert.ToDecimal(r.GetValue(2)));
+                    }
                 }
 
-                return Ok(new { success = true, data = list });
+                // Read society members from Society Core
+                var list = new List<object>();
+                using (var socConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "OPBAL_MEM_LIST"))
+                using (var socCmd = socConn.CreateCommand())
+                {
+                    socCmd.CommandText = @"
+                        SELECT MemberId, MemberUid, MemberCode, MemberName
+                        FROM SocMember
+                        WHERE IsDeleted = 0
+                        ORDER BY MemberCode, MemberName;";
+                    using var r = socCmd.ExecuteReader();
+                    while (r.Read())
+                    {
+                        var memId = r.GetInt32(0);
+                        var memUid = r.IsDBNull(1) ? "" : r.GetString(1);
+                        var code = r.IsDBNull(2) ? "" : r.GetString(2);
+                        var name = r.IsDBNull(3) ? "" : r.GetString(3);
+                        var (prin, obInt) = opMap.TryGetValue(memUid, out var b) ? b : (0m, 0m);
+                        list.Add(new
+                        {
+                            type = "row",
+                            id = memId,
+                            memberUid = memUid,
+                            code = string.IsNullOrWhiteSpace(code) ? $"M-{memId}" : code,
+                            name,
+                            prin,
+                            @int = obInt,
+                            total = prin + obInt
+                        });
+                    }
+                }
+
+                return Ok(new { success = true, data = list, fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -198,129 +188,61 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpPost("member")]
-        public IActionResult SaveMemberOpeningBalances([FromQuery] int societyId, [FromQuery] string? billType, [FromBody] List<MemberOpBalDto> list)
+        public IActionResult SaveMemberOpeningBalances([FromQuery] int societyId, [FromQuery] string? billType, [FromBody] List<MemberOpBalDto> list, [FromQuery] string? fyCode = null)
         {
-            EnsureTable();
-            if (societyId <= 0)
-                return BadRequest(new { success = false, message = "societyId is required." });
+            if (societyId <= 0 || list == null)
+                return BadRequest(new { success = false, message = "societyId and payload are required." });
 
-            if (string.IsNullOrWhiteSpace(billType))
-                billType = "Maintenance";
-
-            if (list == null || list.Count == 0)
-                return Ok(new { success = true, message = "No records to update." });
+            var bt = string.IsNullOrWhiteSpace(billType) ? "Maintenance" : billType.Trim();
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx = conn.BeginTransaction();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
 
-                foreach (var item in list)
+                // Resolve MemberId -> MemberUid from Society Core
+                var idToUid = new Dictionary<int, string>();
+                using (var socConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "OPBAL_MEM_UIDS"))
+                using (var socCmd = socConn.CreateCommand())
                 {
-                    if (item == null) continue;
-
-                    if (item.Id <= 0 && !string.IsNullOrWhiteSpace(item.Code))
-                    {
-                        using var findCmd = conn.CreateCommand();
-                        findCmd.Transaction = tx;
-                        findCmd.CommandText = "SELECT MemberId FROM jeevika_erp.SocMember WHERE SocietyId = @sid AND (FlatNo = @code OR MemCode = @code) LIMIT 1";
-                        findCmd.Parameters.AddWithValue("@sid", societyId);
-                        findCmd.Parameters.AddWithValue("@code", item.Code.Trim());
-                        var foundId = findCmd.ExecuteScalar();
-                        if (foundId != null && foundId != DBNull.Value) item.Id = Convert.ToInt32(foundId);
-                    }
-
-                    if (item.Id <= 0) continue;
-
-                    if (billType.Equals("Maintenance", StringComparison.OrdinalIgnoreCase))
-                    {
-                        using var updateMem = conn.CreateCommand();
-                        updateMem.Transaction = tx;
-                        updateMem.CommandText = @"
-                            UPDATE jeevika_erp.SocMember
-                            SET OpPrincipal = @prin, OpInterest = @int
-                            WHERE MemberId = @mid AND SocietyId = @sid";
-                        updateMem.Parameters.AddWithValue("@prin", item.Prin);
-                        updateMem.Parameters.AddWithValue("@int",  item.Int);
-                        updateMem.Parameters.AddWithValue("@mid",  item.Id);
-                        updateMem.Parameters.AddWithValue("@sid",  societyId);
-                        updateMem.ExecuteNonQuery();
-                    }
-
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = @"
-                        INSERT INTO jeevika_erp.SocMemberOpBalance
-                            (SocietyId, MemberId, BillType, OpPrincipal, OpInterest)
-                        VALUES
-                            (@sid, @mid, @btype, @prin, @int)
-                        ON CONFLICT (SocietyId, MemberId, BillType) DO UPDATE SET
-                            OpPrincipal = EXCLUDED.OpPrincipal,
-                            OpInterest  = EXCLUDED.OpInterest";
-
-                    cmd.Parameters.AddWithValue("@sid",   societyId);
-                    cmd.Parameters.AddWithValue("@mid",   item.Id);
-                    cmd.Parameters.AddWithValue("@btype", billType);
-                    cmd.Parameters.AddWithValue("@prin",  item.Prin);
-                    cmd.Parameters.AddWithValue("@int",   item.Int);
-                    cmd.ExecuteNonQuery();
+                    socCmd.CommandText = "SELECT MemberId, MemberUid FROM SocMember WHERE IsDeleted = 0;";
+                    using var r = socCmd.ExecuteReader();
+                    while (r.Read()) idToUid[r.GetInt32(0)] = r.GetString(1);
                 }
 
-                // Auto-sync Control Accounts ASS-1025 (Dues From Members) and LIA-1025 (Advances From Members)
-                using (var syncCmd = conn.CreateCommand())
+                int saved = 0;
+                using (var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_MEM_SAVE"))
+                using (var tx = fyConn.BeginTransaction())
                 {
-                    syncCmd.Transaction = tx;
-                    syncCmd.CommandText = @"
-                        WITH AllOpBals AS (
-                            SELECT MemberId, (COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0)) AS Amount
-                            FROM jeevika_erp.SocMemberOpBalance
-                            WHERE SocietyId = @sid
-                            UNION ALL
-                            SELECT m.MemberId, (COALESCE(m.OpPrincipal, 0) + COALESCE(m.OpInterest, 0)) AS Amount
-                            FROM jeevika_erp.SocMember m
-                            WHERE m.SocietyId = @sid AND m.IsDeleted = FALSE
-                              AND NOT EXISTS (
-                                  SELECT 1 FROM jeevika_erp.SocMemberOpBalance ob 
-                                  WHERE ob.SocietyId = @sid AND ob.MemberId = m.MemberId
-                              )
-                        ),
-                        MemberTotals AS (
-                            SELECT MemberId, SUM(Amount) AS NetBalance
-                            FROM AllOpBals
-                            GROUP BY MemberId
-                        )
-                        SELECT 
-                            COALESCE(SUM(CASE WHEN NetBalance > 0 THEN NetBalance ELSE 0 END), 0) AS TotalDues,
-                            COALESCE(SUM(CASE WHEN NetBalance < 0 THEN ABS(NetBalance) ELSE 0 END), 0) AS TotalAdvance
-                        FROM MemberTotals;";
-                    syncCmd.Parameters.AddWithValue("@sid", societyId);
-                    decimal totDues = 0, totAdv = 0;
-                    using (var rS = syncCmd.ExecuteReader())
+                    foreach (var item in list)
                     {
-                        if (rS.Read())
-                        {
-                            totDues = Convert.ToDecimal(rS["TotalDues"]);
-                            totAdv  = Convert.ToDecimal(rS["TotalAdvance"]);
-                        }
-                    }
+                        if (!idToUid.TryGetValue(item.Id, out var memUid)) continue;
 
-                    using var upDues = conn.CreateCommand();
-                    upDues.Transaction = tx;
-                    upDues.CommandText = @"
-                        UPDATE jeevika_erp.SocAccount
-                        SET OpBal = @dues, OpDrCr = 'Dr', PrBal = @dues, PrDrCr = 'Dr'
-                        WHERE SocietyId = @sid AND (AccCode = 'ASS-1025' OR LOWER(AccName) LIKE '%dues from member%');
-                        UPDATE jeevika_erp.SocAccount
-                        SET OpBal = @adv, OpDrCr = 'Cr', PrBal = @adv, PrDrCr = 'Cr'
-                        WHERE SocietyId = @sid AND (AccCode = 'LIA-1025' OR LOWER(AccName) LIKE '%advance from member%');";
-                    upDues.Parameters.AddWithValue("@sid",  societyId);
-                    upDues.Parameters.AddWithValue("@dues", totDues);
-                    upDues.Parameters.AddWithValue("@adv",  totAdv);
-                    upDues.ExecuteNonQuery();
+                        using var del = fyConn.CreateCommand();
+                        del.Transaction = tx;
+                        del.CommandText = "DELETE FROM SocMemberOpBalance WHERE MemberUid = @uid AND LOWER(COALESCE(BillType, '')) = LOWER(@bt);";
+                        del.Parameters.AddWithValue("@uid", memUid);
+                        del.Parameters.AddWithValue("@bt", bt);
+                        del.ExecuteNonQuery();
+
+                        using var ins = fyConn.CreateCommand();
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO SocMemberOpBalance (SourceSocietyId, MemberUid, BillTypeId, BillType, OpPrincipal, OpInterest)
+                            VALUES (@sid, @uid, 0, @bt, @prin, @intr);";
+                        ins.Parameters.AddWithValue("@sid", societyId);
+                        ins.Parameters.AddWithValue("@uid", memUid);
+                        ins.Parameters.AddWithValue("@bt", bt);
+                        ins.Parameters.AddWithValue("@prin", item.Prin);
+                        ins.Parameters.AddWithValue("@intr", item.Int);
+                        ins.ExecuteNonQuery();
+                        saved++;
+                    }
+                    tx.Commit();
                 }
 
-                tx.Commit();
-                return Ok(new { success = true, message = "Member opening balances saved successfully." });
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "MASTERS", "SocMemberOpBalance", bt, "UPDATE");
+                return Ok(new { success = true, message = $"Saved {saved} member opening balances.", fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -329,127 +251,68 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpPost("ledger")]
-        public IActionResult SaveLedgerOpeningBalances([FromQuery] int societyId, [FromQuery] string? category, [FromQuery] int fyId = 0, [FromBody] List<LedgerOpBalDto> list = null!)
+        public IActionResult SaveLedgerOpeningBalances([FromQuery] int societyId, [FromQuery] string? category, [FromQuery] int fyId = 0, [FromBody] List<LedgerOpBalDto>? list = null, [FromQuery] string? fyCode = null)
         {
-            if (societyId <= 0)
-                return BadRequest(new { success = false, message = "societyId is required." });
-
-            if (list == null || list.Count == 0)
-                return Ok(new { success = true, message = "No records to update." });
-
-            if (fyId <= 0)
-            {
-                try
-                {
-                    using var connF = DbHelper.GetConn();
-                    using var cmdF = connF.CreateCommand();
-                    cmdF.CommandText = "SELECT FYId FROM jeevika_erp.financialyear WHERE (SocietyId = @sid OR SocietyId = 0) ORDER BY IsActive DESC, FYId DESC LIMIT 1";
-                    cmdF.Parameters.AddWithValue("@sid", societyId);
-                    var fRes = cmdF.ExecuteScalar();
-                    if (fRes != null && fRes != DBNull.Value) fyId = Convert.ToInt32(fRes);
-                }
-                catch { }
-            }
+            if (societyId <= 0 || list == null)
+                return BadRequest(new { success = false, message = "societyId and payload are required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx = conn.BeginTransaction();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                int saved = 0;
 
-                foreach (var item in list)
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_LEDGER_SAVE"))
+                using (var tx = conn.BeginTransaction())
                 {
-                    if (item == null) continue;
-
-                    if (item.Id <= 0 && !string.IsNullOrWhiteSpace(item.Code))
+                    foreach (var item in list)
                     {
-                        using var findCmd = conn.CreateCommand();
-                        findCmd.Transaction = tx;
-                        findCmd.CommandText = "SELECT AccountId FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND AccCode = @code LIMIT 1";
-                        findCmd.Parameters.AddWithValue("@sid", societyId);
-                        findCmd.Parameters.AddWithValue("@code", item.Code.Trim());
-                        var foundId = findCmd.ExecuteScalar();
-                        if (foundId != null && foundId != DBNull.Value) item.Id = Convert.ToInt32(foundId);
-                    }
+                        if (item.Id <= 0) continue;
+                        var isCr = item.Cr > item.Dr;
+                        var amt = isCr ? item.Cr : item.Dr;
+                        var drcr = isCr ? "CR" : "DR";
 
-                    if (item.Id <= 0) continue;
+                        using var del = conn.CreateCommand();
+                        del.Transaction = tx;
+                        del.CommandText = "DELETE FROM SocOpeningBalance WHERE AccountId = @accId AND MemberUid IS NULL;";
+                        del.Parameters.AddWithValue("@accId", item.Id);
+                        del.ExecuteNonQuery();
 
-                    bool isBS = string.Equals(category, "BS", StringComparison.OrdinalIgnoreCase);
-                    decimal bal = 0;
-                    string drcr = "Dr";
+                        using var ins = conn.CreateCommand();
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO SocOpeningBalance (AccountId, MemberUid, DrAmount, CrAmount, DrCrNature, SourceFYCode, VerificationStatus)
+                            VALUES (@accId, NULL, @dr, @cr, @drcr, @sfy, 'VERIFIED');";
+                        ins.Parameters.AddWithValue("@accId", item.Id);
+                        ins.Parameters.AddWithValue("@dr", item.Dr);
+                        ins.Parameters.AddWithValue("@cr", item.Cr);
+                        ins.Parameters.AddWithValue("@drcr", drcr);
+                        ins.Parameters.AddWithValue("@sfy", resolvedFy);
+                        ins.ExecuteNonQuery();
 
-                    if (isBS)
-                    {
-                        if (item.Dr > 0) { bal = item.Dr; drcr = "Dr"; }
-                        else if (item.Cr > 0) { bal = item.Cr; drcr = "Cr"; }
+                        using var upd = conn.CreateCommand();
+                        upd.Transaction = tx;
+                        upd.CommandText = @"
+                            UPDATE SocAccount SET
+                                OpeningBalance = @amt,
+                                DrCrNature = @drcr,
+                                PrevYearBalance = @prevAmt,
+                                PrevYearDrCr = @prevDrcr,
+                                UpdatedAtUtc = datetime('now')
+                            WHERE AccountId = @accId;";
+                        upd.Parameters.AddWithValue("@amt", amt);
+                        upd.Parameters.AddWithValue("@drcr", drcr);
+                        upd.Parameters.AddWithValue("@prevAmt", item.PCr > item.PDr ? item.PCr : item.PDr);
+                        upd.Parameters.AddWithValue("@prevDrcr", item.PCr > item.PDr ? "CR" : "DR");
+                        upd.Parameters.AddWithValue("@accId", item.Id);
+                        upd.ExecuteNonQuery();
+                        saved++;
                     }
-                    else
-                    {
-                        if (item.PDr > 0) { bal = item.PDr; drcr = "Dr"; }
-                        else if (item.PCr > 0) { bal = item.PCr; drcr = "Cr"; }
-                    }
-
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    if (isBS)
-                    {
-                        cmd.CommandText = @"
-                            UPDATE jeevika_erp.SocAccount
-                            SET OpBal = @bal, OpDrCr = @drcr, PrBal = @bal, PrDrCr = @drcr
-                            WHERE AccountId = @accId AND SocietyId = @sid";
-                    }
-                    else
-                    {
-                        // Income & Expenditure: OpBal must be 0 (nominal accounts start at 0).
-                        // Bal is saved to PrBal (Previous Year Balance) for statutory comparative presentation.
-                        cmd.CommandText = @"
-                            UPDATE jeevika_erp.SocAccount
-                            SET OpBal = 0, OpDrCr = 'Dr', PrBal = @bal, PrDrCr = @drcr
-                            WHERE AccountId = @accId AND SocietyId = @sid";
-                    }
-
-                    cmd.Parameters.AddWithValue("@bal",   bal);
-                    cmd.Parameters.AddWithValue("@drcr",  drcr);
-                    cmd.Parameters.AddWithValue("@accId", item.Id);
-                    cmd.Parameters.AddWithValue("@sid",   societyId);
-                    cmd.ExecuteNonQuery();
-
-                    // Only upsert into SocOpeningBalance for Balance Sheet (Asset & Liability) accounts
-                    if (isBS && fyId > 0)
-                    {
-                        using var obCmd = conn.CreateCommand();
-                        obCmd.Transaction = tx;
-                        obCmd.CommandText = @"
-                            INSERT INTO jeevika_erp.SocOpeningBalance
-                                (SocietyId, FYId, AccountId, OpenBal, DrCr, EntryDate)
-                            VALUES
-                                (@sid, @fyid, @accId, @bal, @drcr, CURRENT_DATE)
-                            ON CONFLICT (SocietyId, FYId, AccountId) DO UPDATE SET
-                                OpenBal   = EXCLUDED.OpenBal,
-                                DrCr      = EXCLUDED.DrCr,
-                                EntryDate = EXCLUDED.EntryDate";
-                        obCmd.Parameters.AddWithValue("@sid",   societyId);
-                        obCmd.Parameters.AddWithValue("@fyid",  fyId);
-                        obCmd.Parameters.AddWithValue("@accId", item.Id);
-                        obCmd.Parameters.AddWithValue("@bal",   bal);
-                        obCmd.Parameters.AddWithValue("@drcr",  drcr);
-                        obCmd.ExecuteNonQuery();
-                    }
-                    else if (!isBS && fyId > 0)
-                    {
-                        using var obCmd = conn.CreateCommand();
-                        obCmd.Transaction = tx;
-                        obCmd.CommandText = @"
-                            DELETE FROM jeevika_erp.SocOpeningBalance 
-                            WHERE SocietyId = @sid AND FYId = @fyid AND AccountId = @accId";
-                        obCmd.Parameters.AddWithValue("@sid",   societyId);
-                        obCmd.Parameters.AddWithValue("@fyid",  fyId);
-                        obCmd.Parameters.AddWithValue("@accId", item.Id);
-                        obCmd.ExecuteNonQuery();
-                    }
+                    tx.Commit();
                 }
 
-                tx.Commit();
-                return Ok(new { success = true, message = "Ledger opening balances saved successfully." });
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "MASTERS", "SocOpeningBalance", category ?? "LEDGER", "UPDATE");
+                return Ok(new { success = true, message = $"Saved opening balances for {saved} ledger accounts.", fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -458,53 +321,60 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpPost("bulk-save")]
-        public IActionResult BulkSave([FromBody] List<OpeningBalModel> list)
+        public IActionResult BulkSave([FromBody] List<OpeningBalModel> list, [FromQuery] string? fyCode = null)
         {
             if (list == null || list.Count == 0)
-                return BadRequest(new { success = false, message = "No records provided." });
+                return BadRequest(new { success = false, message = "No opening balances provided." });
+
+            var sid = list[0].SocietyId;
+            if (sid <= 0)
+                return BadRequest(new { success = false, message = "SocietyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx = conn.BeginTransaction();
-
-                foreach (var item in list)
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode);
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "OPBAL_BULK_SAVE"))
+                using (var tx = conn.BeginTransaction())
                 {
-                    using var cmd = conn.CreateCommand();
-                    cmd.Transaction = tx;
-                    cmd.CommandText = @"
-                        INSERT INTO jeevika_erp.SocOpeningBalance
-                            (SocietyId, FYId, AccountId, OpenBal, DrCr, EntryDate)
-                        VALUES
-                            (@sid, @fyid, @accId, @bal, @drcr, @edate)
-                        ON CONFLICT (SocietyId, FYId, AccountId) DO UPDATE SET
-                            OpenBal   = EXCLUDED.OpenBal,
-                            DrCr      = EXCLUDED.DrCr,
-                            EntryDate = EXCLUDED.EntryDate";
+                    foreach (var item in list)
+                    {
+                        var isCr = string.Equals(item.DrCr, "Cr", StringComparison.OrdinalIgnoreCase);
+                        var dr = isCr ? 0m : item.OpenBal;
+                        var cr = isCr ? item.OpenBal : 0m;
+                        var drcr = isCr ? "CR" : "DR";
 
-                    cmd.Parameters.AddWithValue("@sid",   item.SocietyId);
-                    cmd.Parameters.AddWithValue("@fyid",  item.FYId);
-                    cmd.Parameters.AddWithValue("@accId", item.AccountId);
-                    cmd.Parameters.AddWithValue("@bal",   item.OpenBal);
-                    cmd.Parameters.AddWithValue("@drcr",  string.IsNullOrWhiteSpace(item.DrCr) ? "Dr" : item.DrCr);
-                    cmd.Parameters.AddWithValue("@edate", item.EntryDate.HasValue ? item.EntryDate.Value : DBNull.Value);
-                    cmd.ExecuteNonQuery();
+                        using var del = conn.CreateCommand();
+                        del.Transaction = tx;
+                        del.CommandText = "DELETE FROM SocOpeningBalance WHERE AccountId = @accId AND MemberUid IS NULL;";
+                        del.Parameters.AddWithValue("@accId", item.AccountId);
+                        del.ExecuteNonQuery();
 
-                    using var updateAcc = conn.CreateCommand();
-                    updateAcc.Transaction = tx;
-                    updateAcc.CommandText = @"
-                        UPDATE jeevika_erp.SocAccount
-                        SET OpBal = @bal, OpDrCr = @drcr
-                        WHERE AccountId = @accId AND SocietyId = @sid";
-                    updateAcc.Parameters.AddWithValue("@bal",   item.OpenBal);
-                    updateAcc.Parameters.AddWithValue("@drcr",  string.IsNullOrWhiteSpace(item.DrCr) ? "Dr" : item.DrCr);
-                    updateAcc.Parameters.AddWithValue("@accId", item.AccountId);
-                    updateAcc.Parameters.AddWithValue("@sid",   item.SocietyId);
-                    updateAcc.ExecuteNonQuery();
+                        using var ins = conn.CreateCommand();
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO SocOpeningBalance (AccountId, MemberUid, DrAmount, CrAmount, DrCrNature, SourceFYCode, VerificationStatus)
+                            VALUES (@accId, NULL, @dr, @cr, @drcr, @sfy, 'VERIFIED');";
+                        ins.Parameters.AddWithValue("@accId", item.AccountId);
+                        ins.Parameters.AddWithValue("@dr", dr);
+                        ins.Parameters.AddWithValue("@cr", cr);
+                        ins.Parameters.AddWithValue("@drcr", drcr);
+                        ins.Parameters.AddWithValue("@sfy", resolvedFy);
+                        ins.ExecuteNonQuery();
+
+                        using var upd = conn.CreateCommand();
+                        upd.Transaction = tx;
+                        upd.CommandText = "UPDATE SocAccount SET OpeningBalance = @amt, DrCrNature = @drcr, UpdatedAtUtc = datetime('now') WHERE AccountId = @accId;";
+                        upd.Parameters.AddWithValue("@amt", item.OpenBal);
+                        upd.Parameters.AddWithValue("@drcr", drcr);
+                        upd.Parameters.AddWithValue("@accId", item.AccountId);
+                        upd.ExecuteNonQuery();
+                    }
+                    tx.Commit();
                 }
 
-                tx.Commit();
-                return Ok(new { success = true, message = $"Saved opening balances for {list.Count} accounts." });
+                SqliteScopeHelper.NotifyCommitted(mgr, sid, resolvedFy, "MASTERS", "SocOpeningBalance", "BULK", "UPDATE");
+                return Ok(new { success = true, message = $"Saved opening balances for {list.Count} accounts.", fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -515,31 +385,31 @@ namespace JeevikaERP.Controllers
 
     public class MemberOpBalDto
     {
-        public int     Id   { get; set; }
+        public int Id { get; set; }
         public string? Code { get; set; }
         public string? Name { get; set; }
         public decimal Prin { get; set; } = 0;
-        public decimal Int  { get; set; } = 0;
+        public decimal Int { get; set; } = 0;
     }
 
     public class LedgerOpBalDto
     {
-        public int     Id   { get; set; }
+        public int Id { get; set; }
         public string? Code { get; set; }
         public string? Name { get; set; }
-        public decimal Dr   { get; set; } = 0;
-        public decimal Cr   { get; set; } = 0;
-        public decimal PDr  { get; set; } = 0;
-        public decimal PCr  { get; set; } = 0;
+        public decimal Dr { get; set; } = 0;
+        public decimal Cr { get; set; } = 0;
+        public decimal PDr { get; set; } = 0;
+        public decimal PCr { get; set; } = 0;
     }
 
     public class OpeningBalModel
     {
-        public int       SocietyId { get; set; }
-        public int       FYId      { get; set; }
-        public int       AccountId { get; set; }
-        public decimal   OpenBal   { get; set; } = 0;
-        public string    DrCr      { get; set; } = "Dr";
+        public int SocietyId { get; set; }
+        public int FYId { get; set; }
+        public int AccountId { get; set; }
+        public decimal OpenBal { get; set; } = 0;
+        public string DrCr { get; set; } = "Dr";
         public DateTime? EntryDate { get; set; }
     }
 }

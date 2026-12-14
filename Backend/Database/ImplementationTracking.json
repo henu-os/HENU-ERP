@@ -472,6 +472,54 @@
       ],
       "rollbackInstructions": "Checkout main branch or revert this commit on feat/sqlite-migration-completion.",
       "productionApprovalPending": true
+    },
+    {
+      "phase": "Master Controllers Migration — 10 Controllers to 3-Tier SQLite",
+      "title": "Migrated Member, Account, Group, OpeningBalance, OpeningBankReco, BillingMaster, BillType, BillPrintSetup, FixedAsset & GstMaster",
+      "timestamp": "2026-12-14T11:48:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/SqliteScopeHelper.cs",
+        "Backend/Controllers/MemberController.cs",
+        "Backend/Controllers/AccountController.cs",
+        "Backend/Controllers/GroupController.cs",
+        "Backend/Controllers/OpeningBalanceController.cs",
+        "Backend/Controllers/OpeningBankRecoController.cs",
+        "Backend/Controllers/BillingMasterController.cs",
+        "Backend/Controllers/BillTypeController.cs",
+        "Backend/Controllers/BillPrintSetupController.cs",
+        "Backend/Controllers/FixedAssetController.cs",
+        "Backend/Controllers/GstMasterController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "SqliteScopeHelper (new internal 3-tier SQLite scoping, FY resolution & post-commit notify helper)",
+        "MemberController (Society Core: SocMember, SocMemberTransfer + FY: SocMemberOpBalance, LegacyBillingMatrix, SocMemberBill; 0 PG refs)",
+        "AccountController (FY: SocAccount, SocGroup; 0 runtime PG refs; 1 [Obsolete] static shim for SocietyController)",
+        "GroupController (FY: SocGroup; 0 runtime PG refs; 1 [Obsolete] static shim for SocietyController)",
+        "OpeningBalanceController (FY: SocOpeningBalance, SocMemberOpBalance, SocAccount + Society Core: SocMember; 0 PG refs)",
+        "OpeningBankRecoController (FY: SocOpeningBankReco, SocAccount, SocGroup; 0 PG refs)",
+        "BillingMasterController (FY: SocBillType, SocBillTypeHead, LegacyBillingMatrix, SocBillingSetting, SocMemberOpBalance + Society Core: SocMember; 0 PG refs)",
+        "BillTypeController (FY: SocBillType, SocBillTypeHead, SocBillTypeNote, SocBillingSetting; 0 PG refs)",
+        "BillPrintSetupController (FY: SocBillPrintSetup; 0 PG refs)",
+        "FixedAssetController (FY: SocAsset, SocAssetDepreciationLog, SocAccount; 0 PG refs)",
+        "GstMasterController (Society Core: SocConfig, SocietyInfo; 0 PG refs)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-masters",
+        "dotnet JeevikaERP.dll --verify-society-core",
+        "dotnet JeevikaERP.dll --verify-fy-lifecycle",
+        "dotnet JeevikaERP.dll --verify-folder-hierarchy",
+        "PG vs SQLite reference scan across all 10 migrated controllers"
+      ],
+      "testResults": "PASS — Release build succeeded (0 Errors, 2 expected CS0618 warnings from SocietyController calling [Obsolete] shims). --verify-masters 2/2 PASS, --verify-society-core 6/6 PASS, --verify-fy-lifecycle 4/4 PASS, --verify-folder-hierarchy 10/10 PASS. PG runtime refs: 0/10.",
+      "knownIssues": [
+        "AccountController & GroupController retain 1 [Obsolete] static NpgsqlConnection overload each strictly so unmigrated SocietyController.cs compiles.",
+        "21 PG-only controllers + 2 PG-primary hybrid controllers (SocietyController, FinancialYearController) + 3 PG services remain to be migrated."
+      ],
+      "rollbackInstructions": "Revert this commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
     }
   ]
 }
