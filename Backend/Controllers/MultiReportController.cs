@@ -6,6 +6,7 @@
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using System.Data.Common;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -121,11 +122,12 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                EnsureSettingsTableCreated();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MULTI_REPORT_SETTINGS_READ");
+                EnsureSettingsTableCreated(conn);
 
-                using var conn = (DbConnection)DbHelper.GetConn();
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT SettingsJson, UpdatedAt FROM jeevika_erp.SocMultiReportSetting WHERE SocietyId = @socId LIMIT 1";
+                cmd.CommandText = "SELECT SettingsJson, UpdatedAt FROM SocMultiReportSetting WHERE SocietyId = @socId LIMIT 1";
                 AddParam(cmd, "@socId", societyId);
 
                 using var reader = cmd.ExecuteReader();
@@ -207,18 +209,19 @@ namespace JeevikaERP.Controllers
                     Console.WriteLine($"[MultiReport] File save warning: {fEx.Message}");
                 }
 
-                EnsureSettingsTableCreated();
-                using var conn = (DbConnection)DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, model.SocietyId, "MULTI_REPORT_SETTINGS_SAVE");
+                EnsureSettingsTableCreated(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    INSERT INTO jeevika_erp.SocMultiReportSetting (SocietyId, SettingsJson, UpdatedAt)
+                    INSERT INTO SocMultiReportSetting (SocietyId, SettingsJson, UpdatedAt)
                     VALUES (@socId, @json, @updatedAt)
                     ON CONFLICT (SocietyId) DO UPDATE
-                    SET SettingsJson = EXCLUDED.SettingsJson, UpdatedAt = EXCLUDED.UpdatedAt;
+                    SET SettingsJson = excluded.SettingsJson, UpdatedAt = excluded.UpdatedAt;
                 ";
                 AddParam(cmd, "@socId", model.SocietyId);
                 AddParam(cmd, "@json", json);
-                AddParam(cmd, "@updatedAt", model.UpdatedAt);
+                AddParam(cmd, "@updatedAt", model.UpdatedAt.ToString("O"));
                 cmd.ExecuteNonQuery();
 
                 return Ok(new
@@ -294,7 +297,8 @@ namespace JeevikaERP.Controllers
                 if (enabledReports.Count == 0)
                     return BadRequest(new { success = false, message = "No reports are enabled in the Multi Report configuration." });
 
-                using var conn = (DbConnection)DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, request.SocietyId > 0 ? request.SocietyId : 1, "MULTI_REPORT_SOCIETY_READ");
 
                 var soc = FetchSocietyDetails(conn, request.SocietyId);
 
@@ -361,17 +365,16 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        private static void EnsureSettingsTableCreated()
+        private static void EnsureSettingsTableCreated(SqliteConnection conn)
         {
             try
             {
-                using var conn = (DbConnection)DbHelper.GetConn();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS jeevika_erp.SocMultiReportSetting (
-                        SocietyId INT PRIMARY KEY,
+                    CREATE TABLE IF NOT EXISTS SocMultiReportSetting (
+                        SocietyId INTEGER PRIMARY KEY,
                         SettingsJson TEXT NOT NULL,
-                        UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                        UpdatedAt TEXT DEFAULT CURRENT_TIMESTAMP
                     );
                 ";
                 cmd.ExecuteNonQuery();
@@ -434,8 +437,8 @@ namespace JeevikaERP.Controllers
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT SocietyName, Address, PANNumber, TAN, GSTNumber, City, Pincode
-                    FROM jeevika_erp.SocietyInfo
-                    WHERE SocietyId = @sid OR (@sid <= 0 AND IsActive = TRUE)
+                    FROM SocietyInfo
+                    WHERE SocietyId = @sid OR (@sid <= 0 AND COALESCE(IsActive, 1) = 1)
                     LIMIT 1";
                 AddParam(cmd, "@sid", societyId > 0 ? societyId : 1);
                 using var r = cmd.ExecuteReader();
