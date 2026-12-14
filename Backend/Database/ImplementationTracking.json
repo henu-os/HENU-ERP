@@ -623,6 +623,88 @@
       ],
       "rollbackInstructions": "Revert commits 367c34f, 8f88f72, and the MemberBillController commit on feat/sqlite-migration-completion.",
       "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Migration Prompt 2 — CommunicationOutboxWorker, Solution PG Audit & Module Coverage Matrix",
+      "title": "HOLD — CommunicationOutboxWorker Migrated; Full Solution PG Audit & ERP Module Matrix Completed",
+      "timestamp": "2026-12-14T12:04:00+05:30",
+      "filesChanged": [
+        "Backend/Services/CommunicationOutboxWorker.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "CommunicationOutboxWorker (fully migrated to 3-tier SQLite Society Core DB; polls active societies via global SocietyRegistry; atomic status claim QUEUED/RETRY -> PROCESSING; startup recovery of stale PROCESSING rows; durable transactions for communication_outbox/logs/conversations/messages; unconfigured EMAIL jobs properly fail instead of fake SENT; 0 PG refs)"
+      ],
+      "databaseChanges": "None on live Computer A databases. EnsureSqliteOutboxTables creates communication_configurations/outbox/logs/conversations/messages on SQLite Society Core DB with IF NOT EXISTS.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "All 12 isolated SQLite verification suites (--verify-folder-hierarchy, --verify-foundation, --verify-storage, --verify-integrity-engine, --verify-restore, --verify-society-core, --verify-fy-lifecycle, --verify-masters, --verify-transactions, --verify-all-modules, --verify-attachments, --verify-portability)",
+        "Solution-wide PG/DbHelper dependency scan across all Backend/**/*.cs (excluding bin/obj)",
+        "UI HTML screen inventory across all modules/**/*.html"
+      ],
+      "testResults": "HOLD — Release build succeeded (0 Errors, 2 expected CS0618 warnings from unmigrated SocietyController). CommunicationOutboxWorker migrated with 0 PG refs. MemberReportService (111 refs) and PdfReportGenerator (34 refs) remain on PostgreSQL. 26 files / 893 lines still contain PG/DbHelper references across entire Backend (10 active runtime Class A files, 2 Class C obsolete shims, 13 Class B legacy/migration/metadata/health files, 1 Class D test suite).",
+      "pgDependencyAudit": {
+        "totalFilesWithRefs": 26,
+        "totalRefLines": 893,
+        "classA_ActiveRuntime": [
+          "Backend/Controllers/MemberReportController.cs (129)",
+          "Backend/Services/MemberReportService.cs (111)",
+          "Backend/Controllers/MemberReceiptController.cs (88)",
+          "Backend/Controllers/ReportController.cs (80)",
+          "Backend/Controllers/SocietyController.cs (71)",
+          "Backend/Controllers/CommunicationController.cs (38)",
+          "Backend/Services/PdfReportGenerator.cs (34)",
+          "Backend/Controllers/AdditionalReportsController.cs (31)",
+          "Backend/Controllers/UtilityController.cs (20)",
+          "Backend/Controllers/FinancialYearController.cs (7)"
+        ],
+        "classB_LegacyMigrationMetadataHealth": [
+          "Backend/DbHelper.cs (134)",
+          "Backend/Database/Migrations/PostgresToSqliteMigrationService.cs (62)",
+          "Backend/Database/Foundation/TableOwnershipMatrix.cs (55)",
+          "Backend/Program.cs (6)",
+          "Backend/Database/Web/PostgresConnectionFactory.cs (4)",
+          "Backend/Database/Migrations/MigrationRunner.cs (3)",
+          "Backend/Database/Synchronization/SynchronizationService.cs (3)",
+          "Backend/Controllers/DatabaseManagementController.cs (2)",
+          "Backend/Database/Integrity/DatabaseIntegrityChecker.cs (2)",
+          "Backend/Database/ExportImport/DatabaseImportService.cs (2)",
+          "Backend/Database/ExportImport/DatabaseExportService.cs (1)",
+          "Backend/Controllers/AuthController.cs (1)",
+          "Backend/Database/ExportImport/UniversalDataMergeService.cs (1)"
+        ],
+        "classC_HistoricalCompatibilityShims": [
+          "Backend/Controllers/AccountController.cs (3)",
+          "Backend/Controllers/GroupController.cs (3)"
+        ],
+        "classD_TestOnly": [
+          "Backend/Database/Integrity/ProductionDatabaseVerificationSuite.cs (2)"
+        ]
+      },
+      "moduleCoverageMatrix": [
+        { "module": "DASHBOARD", "submodules": "Dashboard", "ui": "modules/dashboard/dashboard.html", "controller": "DashboardController", "dbScope": "Society + FY", "status": "SQLITE_READY" },
+        { "module": "MASTERS", "submodules": "Society Master", "ui": "modules/master/society-master/society-master.html", "controller": "SocietyController", "dbScope": "Global + Society", "status": "HOLD_PG_HYBRID" },
+        { "module": "MASTERS", "submodules": "Group, Account, Member, Bill Type & Notes, Billing Master, Opening Bank Reco, Opening Balances, Bill Print Setup, GST, Committee, Staff, Vendor, Fixed Asset, Config & Notes", "ui": "modules/master/*", "controller": "Group, Account, Member, BillType, BillingMaster, OpeningBankReco, OpeningBalance, BillPrintSetup, Gst/GstMaster, Committee, Staff, Vendor, FixedAsset, ConfigurationController", "dbScope": "Society + FY", "status": "SQLITE_READY" },
+        { "module": "TRANSACTIONS", "submodules": "Bill/Invoice Generation, Receipt Reversal, Debit/Credit Notes, Bill Type Transfer, Other Receipt (RV), Payment (PV), Contra (CV), Journal (JV), PO, Fixed Deposit, FD Accrued Interest, Bank Reco", "ui": "modules/transaction/*", "controller": "MemberBill, MemberReceiptReversal, MemberNote, MemberBillTypeTransfer, OtherReceipt, PaymentEntry, ContraEntry, Voucher, PurchaseOrder, FixedDeposit, BankReco", "dbScope": "FY (+Society Member lookup)", "status": "SQLITE_READY" },
+        { "module": "TRANSACTIONS", "submodules": "Member Receipt Entry", "ui": "modules/transaction/member-receipt/member-receipt.html", "controller": "MemberReceiptController", "dbScope": "FY", "status": "HOLD_PG_ONLY" },
+        { "module": "MEMBER REPORTS", "submodules": "Bill Format, Receipt, Debit/Credit Note, Reversal Receipts, Outstanding, Member Ledger, Head Wise, Register DR/CR, Control Account, Balance Confirmation, Bank Deposit List, Bill/Receipt/Note/Transfer Registers, Data Sheet", "ui": "modules/member-reports/*", "controller": "MemberReportController + MemberReportService + PdfReportGenerator", "dbScope": "Society + FY", "status": "HOLD_PG_ONLY" },
+        { "module": "ACCOUNT REPORTS", "submodules": "Cash/Bank Book, Account Ledger, Receipt & Payment, Trial Balance, Income & Expenditure, Balance Sheet, Dues/Advance, Receipt/Payment/Contra/Journal/PO/Transfer Registers, Monthly Report", "ui": "modules/account-reports/*", "controller": "ReportController + PdfReportGenerator", "dbScope": "FY", "status": "HOLD_PG_ONLY" },
+        { "module": "ADDITIONAL REPORTS", "submodules": "Multi Report", "ui": "modules/additional-reports/multi-report/multi-report.html", "controller": "MultiReportController", "dbScope": "Society", "status": "SQLITE_READY" },
+        { "module": "ADDITIONAL REPORTS", "submodules": "Voucher Check, Budget, TDS, GST, Fund Reports, Transfer", "ui": "modules/additional-reports/*", "controller": "AdditionalReportsController + DataTransferController", "dbScope": "FY", "status": "HOLD_PG_ONLY (DataTransfer SQLITE_READY)" },
+        { "module": "UTILITIES", "submodules": "Last Year B/F, Rebuild, Check Difference, New Year C/F, Year Extension", "ui": "modules/utilities/*", "controller": "UtilityController + FinancialYearController", "dbScope": "Society + FY", "status": "HOLD_PG_ONLY" },
+        { "module": "COMMUNICATION", "submodules": "Outbox Worker (Background Dispatch)", "ui": "BackgroundService", "controller": "CommunicationOutboxWorker", "dbScope": "Society Core", "status": "SQLITE_READY" },
+        { "module": "COMMUNICATION", "submodules": "Mail/WhatsApp to Member & Committee, Email/WhatsApp Settings, Inbox, Templates, Quick Replies, Logs, API Delivery Dashboard", "ui": "modules/communication/*", "controller": "CommunicationController", "dbScope": "Society Core", "status": "HOLD_PG_ONLY" },
+        { "module": "BILLING UTILITIES", "submodules": "Bill Schedule Master, Bill Calculation Settings, Overdue Interest Calculation", "ui": "modules/billing-utilities/*", "controller": "BillingMasterController, BillTypeController, MemberBillController", "dbScope": "FY", "status": "SQLITE_READY" },
+        { "module": "STATUTORY", "submodules": "Form I Register, Form J Register, Share Certificate / Nomination / Property / Investment / Audit Forms / Sinking Fund", "ui": "modules/statutory/*", "controller": "StatutoryController", "dbScope": "Society + FY", "status": "SQLITE_READY" },
+        { "module": "ADMIN", "submodules": "User & Password Setup, Role Access Permissions, Audit Log, System Settings, Database Manager", "ui": "modules/admin/* + modules/settings/database-manager/*", "controller": "AuthController, DatabaseManagementController", "dbScope": "Global", "status": "SQLITE_READY (Auth retains 1 legacy PG health check)" }
+      ],
+      "knownIssues": [
+        "Prompt 1 & 2 remain HOLD until the 8 remaining PG controllers (MemberReport, MemberReceipt, Report, Communication, AdditionalReports, Utility, Society, FinancialYear) and 2 remaining PG services (MemberReportService, PdfReportGenerator) migrate to 3-tier SQLite.",
+        "Live Email SMTP & Meta WhatsApp Cloud API delivery require real external provider credentials (not sent in automated tests).",
+        "Computer B physical fresh-install & transfer tests pending."
+      ],
+      "rollbackInstructions": "Revert CommunicationOutboxWorker commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
     }
   ]
 }

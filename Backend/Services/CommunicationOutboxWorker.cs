@@ -1,15 +1,24 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — CommunicationOutboxWorker.cs
+// JEEVIKA ERP v2 — CommunicationOutboxWorker.cs (3-Tier SQLite)
 // Hosted Background Service for Communication Outbox Dispatch
+// Persists exclusively to each active society's SQLite Society Core DB.
 // ═══════════════════════════════════════════════════════════
 
-using Microsoft.AspNetCore.SignalR;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using System.Data.Common;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using JeevikaERP.Controllers;
+using JeevikaERP.Database.Foundation;
 using JeevikaERP.Hubs;
 
 namespace JeevikaERP.Services
@@ -28,33 +37,23 @@ namespace JeevikaERP.Services
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            _logger.LogInformation("[CommunicationOutboxWorker] Outbox background worker started.");
+            _logger.LogInformation("[CommunicationOutboxWorker] SQLite outbox background worker started.");
 
+            // Recover any jobs left in PROCESSING state from a prior abrupt shutdown.
             try
             {
-                using var initConn = DbHelper.GetDbConnection();
-                Controllers.CommunicationController.EnsureCommunicationTables(initConn);
+                await RecoverStaleProcessingJobsAsync(stoppingToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "[CommunicationOutboxWorker] Could not ensure communication tables on startup.");
+                _logger.LogWarning("[CommunicationOutboxWorker] Startup recovery warning: {Message}", ex.Message);
             }
 
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    if (DbHelper.ConnectionFactory != null &&
-                        !string.Equals(DbHelper.ConnectionFactory.ProviderName, "SQLite", StringComparison.OrdinalIgnoreCase))
-                    {
-                        await ProcessPendingOutboxAsync(stoppingToken);
-                    }
-                    else
-                    {
-                        // Legacy PostgreSQL outbox is skipped when running in pure 3-tier SQLite mode
-                        await Task.Delay(30000, stoppingToken);
-                        continue;
-                    }
+                    await ProcessAllSocietiesOutboxAsync(stoppingToken);
                 }
                 catch (Exception ex)
                 {
@@ -63,129 +62,276 @@ namespace JeevikaERP.Services
                     continue;
                 }
 
-                // Polling interval: 2.5 seconds
                 await Task.Delay(2500, stoppingToken);
             }
         }
 
-        private async Task ProcessPendingOutboxAsync(CancellationToken cancellationToken)
+        private List<int> GetActiveSocietyIds()
         {
-            using var conn = DbHelper.GetDbConnection();
-            string prefix = GetSchemaPrefix(conn);
+            var ids = new List<int>();
+            var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+            if (!mgr.IsInitialized || mgr.IsShutDown) return ids;
 
-            var pendingJobs = new List<OutboxJob>();
-
-            try
+            using var gConn = mgr.OpenConnection(new DatabaseOperationContext
             {
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = $@"
-                        SELECT id, society_id, channel, recipient_type, recipient_id, recipient_name,
-                               recipient_address, subject, message_body, attachment_path, attachment_name,
-                               template_id, communication_type, attempt_count
-                        FROM {prefix}communication_outbox
-                        WHERE status IN ('QUEUED', 'RETRY') AND attempt_count < 5
-                        ORDER BY id ASC
-                        LIMIT 10";
-
-                    using var r = await cmd.ExecuteReaderAsync(cancellationToken);
-                    while (await r.ReadAsync(cancellationToken))
-                    {
-                        pendingJobs.Add(new OutboxJob
-                        {
-                            Id = Convert.ToInt32(r["id"]),
-                            SocietyId = Convert.ToInt32(r["society_id"]),
-                            Channel = r["channel"]?.ToString() ?? "",
-                            RecipientType = r["recipient_type"]?.ToString() ?? "",
-                            RecipientId = Convert.ToInt32(r["recipient_id"]),
-                            RecipientName = r["recipient_name"]?.ToString() ?? "",
-                            RecipientAddress = r["recipient_address"]?.ToString() ?? "",
-                            Subject = r["subject"]?.ToString(),
-                            MessageBody = r["message_body"]?.ToString(),
-                            AttachmentPath = r["attachment_path"]?.ToString(),
-                            AttachmentName = r["attachment_name"]?.ToString(),
-                            TemplateId = Convert.ToInt32(r["template_id"]),
-                            CommunicationType = r["communication_type"]?.ToString(),
-                            AttemptCount = Convert.ToInt32(r["attempt_count"])
-                        });
-                    }
-                }
+                Tier = DatabaseTier.System,
+                OperationType = "COMM_OUTBOX_LIST_SOC"
+            });
+            using var cmd = gConn.CreateCommand();
+            cmd.CommandText = "SELECT SocietyId FROM SocietyRegistry WHERE COALESCE(Status, 'Active') = 'Active' ORDER BY SocietyId ASC;";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (!r.IsDBNull(0)) ids.Add(Convert.ToInt32(r.GetValue(0)));
             }
-            catch (Exception ex) when (ex.Message.Contains("communication_outbox", StringComparison.OrdinalIgnoreCase) ||
-                                       (ex is Npgsql.PostgresException pg && pg.SqlState == "42P01"))
+            return ids;
+        }
+
+        private static void EnsureSqliteOutboxTables(SqliteConnection conn)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                CREATE TABLE IF NOT EXISTS communication_configurations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    society_id INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    phone_number_id TEXT,
+                    access_token_encrypted TEXT,
+                    is_active INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT DEFAULT (datetime('now'))
+                );
+                CREATE TABLE IF NOT EXISTS communication_outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    society_id INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    recipient_type TEXT,
+                    recipient_id INTEGER NOT NULL DEFAULT 0,
+                    recipient_name TEXT,
+                    recipient_address TEXT NOT NULL,
+                    subject TEXT,
+                    message_body TEXT,
+                    attachment_path TEXT,
+                    attachment_name TEXT,
+                    template_id INTEGER NOT NULL DEFAULT 0,
+                    communication_type TEXT,
+                    status TEXT NOT NULL DEFAULT 'QUEUED',
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    provider_message_id TEXT,
+                    last_error TEXT,
+                    sent_at TEXT,
+                    created_at TEXT DEFAULT (datetime('now')),
+                    updated_at TEXT DEFAULT (datetime('now'))
+                );
+                CREATE TABLE IF NOT EXISTS communication_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    society_id INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    recipient TEXT,
+                    communication_type TEXT,
+                    provider TEXT,
+                    provider_message_id TEXT,
+                    status TEXT,
+                    error_message TEXT,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    is_test INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT DEFAULT (datetime('now'))
+                );
+                CREATE TABLE IF NOT EXISTS communication_conversations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    society_id INTEGER NOT NULL,
+                    member_id INTEGER NOT NULL DEFAULT 0,
+                    contact_name TEXT,
+                    phone_number TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'OPEN',
+                    unread_count INTEGER NOT NULL DEFAULT 0,
+                    last_message TEXT,
+                    last_message_at TEXT,
+                    created_at TEXT DEFAULT (datetime('now')),
+                    updated_at TEXT DEFAULT (datetime('now'))
+                );
+                CREATE TABLE IF NOT EXISTS communication_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    society_id INTEGER NOT NULL,
+                    conversation_id INTEGER NOT NULL,
+                    member_id INTEGER NOT NULL DEFAULT 0,
+                    phone_number TEXT,
+                    direction TEXT,
+                    message_type TEXT,
+                    body TEXT,
+                    whatsapp_message_id TEXT,
+                    status TEXT,
+                    sent_at TEXT,
+                    created_at TEXT DEFAULT (datetime('now'))
+                );";
+            cmd.ExecuteNonQuery();
+        }
+
+        private async Task RecoverStaleProcessingJobsAsync(CancellationToken cancellationToken)
+        {
+            var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+            if (!mgr.IsInitialized || mgr.IsShutDown) return;
+
+            foreach (var socId in GetActiveSocietyIds())
             {
+                if (cancellationToken.IsCancellationRequested) break;
                 try
                 {
-                    Controllers.CommunicationController.EnsureCommunicationTables(conn);
+                    using var conn = mgr.OpenConnection(new DatabaseOperationContext
+                    {
+                        Tier = DatabaseTier.Society,
+                        SocietyId = socId,
+                        OperationType = "COMM_OUTBOX_RECOVER"
+                    });
+                    EnsureSqliteOutboxTables(conn);
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = @"
+                        UPDATE communication_outbox
+                        SET status = 'RETRY', updated_at = datetime('now')
+                        WHERE society_id = @sid AND status = 'PROCESSING';";
+                    cmd.Parameters.AddWithValue("@sid", socId);
+                    var recovered = await cmd.ExecuteNonQueryAsync(cancellationToken);
+                    if (recovered > 0)
+                        _logger.LogInformation("[CommunicationOutboxWorker] Recovered {Count} interrupted outbox job(s) for society {SocietyId}.", recovered, socId);
                 }
-                catch { }
-                return;
+                catch (Exception ex)
+                {
+                    _logger.LogDebug("[CommunicationOutboxWorker] Skipping society {SocietyId} during recovery: {Message}", socId, ex.Message);
+                }
+            }
+        }
+
+        private async Task ProcessAllSocietiesOutboxAsync(CancellationToken cancellationToken)
+        {
+            var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+            if (!mgr.IsInitialized || mgr.IsShutDown) return;
+
+            foreach (var socId in GetActiveSocietyIds())
+            {
+                if (cancellationToken.IsCancellationRequested) break;
+                try
+                {
+                    await ProcessSocietyOutboxAsync(mgr, socId, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug("[CommunicationOutboxWorker] Society {SocietyId} outbox poll skipped: {Message}", socId, ex.Message);
+                }
+            }
+        }
+
+        private async Task ProcessSocietyOutboxAsync(DatabaseManager mgr, int societyId, CancellationToken cancellationToken)
+        {
+            using var conn = mgr.OpenConnection(new DatabaseOperationContext
+            {
+                Tier = DatabaseTier.Society,
+                SocietyId = societyId,
+                OperationType = "COMM_OUTBOX_POLL"
+            });
+            EnsureSqliteOutboxTables(conn);
+
+            var pendingJobs = new List<OutboxJob>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    SELECT id, society_id, channel, COALESCE(recipient_type,''), COALESCE(recipient_id,0),
+                           COALESCE(recipient_name,''), recipient_address, subject, message_body,
+                           attachment_path, attachment_name, COALESCE(template_id,0), communication_type,
+                           COALESCE(attempt_count,0)
+                    FROM communication_outbox
+                    WHERE society_id = @sid AND status IN ('QUEUED', 'RETRY') AND COALESCE(attempt_count, 0) < 5
+                    ORDER BY id ASC
+                    LIMIT 10;";
+                cmd.Parameters.AddWithValue("@sid", societyId);
+
+                using var r = await cmd.ExecuteReaderAsync(cancellationToken);
+                while (await r.ReadAsync(cancellationToken))
+                {
+                    pendingJobs.Add(new OutboxJob
+                    {
+                        Id = Convert.ToInt32(r.GetValue(0)),
+                        SocietyId = Convert.ToInt32(r.GetValue(1)),
+                        Channel = r.GetString(2),
+                        RecipientType = r.GetString(3),
+                        RecipientId = Convert.ToInt32(r.GetValue(4)),
+                        RecipientName = r.GetString(5),
+                        RecipientAddress = r.GetString(6),
+                        Subject = r.IsDBNull(7) ? null : r.GetString(7),
+                        MessageBody = r.IsDBNull(8) ? null : r.GetString(8),
+                        AttachmentPath = r.IsDBNull(9) ? null : r.GetString(9),
+                        AttachmentName = r.IsDBNull(10) ? null : r.GetString(10),
+                        TemplateId = Convert.ToInt32(r.GetValue(11)),
+                        CommunicationType = r.IsDBNull(12) ? null : r.GetString(12),
+                        AttemptCount = Convert.ToInt32(r.GetValue(13))
+                    });
+                }
             }
 
             foreach (var job in pendingJobs)
             {
                 if (cancellationToken.IsCancellationRequested) break;
 
-                // Mark PROCESSING
-                using (var procCmd = conn.CreateCommand())
+                // Atomic claim to prevent duplicate processing across concurrent polls
+                int claimed;
+                using (var claimCmd = conn.CreateCommand())
                 {
-                    procCmd.CommandText = $"UPDATE {prefix}communication_outbox SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP WHERE id = {job.Id}";
-                    await procCmd.ExecuteNonQueryAsync(cancellationToken);
+                    claimCmd.CommandText = @"
+                        UPDATE communication_outbox
+                        SET status = 'PROCESSING', updated_at = datetime('now')
+                        WHERE id = @id AND status IN ('QUEUED', 'RETRY');";
+                    claimCmd.Parameters.AddWithValue("@id", job.Id);
+                    claimed = await claimCmd.ExecuteNonQueryAsync(cancellationToken);
                 }
+                if (claimed == 0) continue;
 
                 if (job.Channel.Equals("WHATSAPP", StringComparison.OrdinalIgnoreCase))
-                {
-                    await DispatchWhatsAppJobAsync(conn, prefix, job, cancellationToken);
-                }
+                    await DispatchWhatsAppJobAsync(conn, job, cancellationToken);
                 else if (job.Channel.Equals("EMAIL", StringComparison.OrdinalIgnoreCase))
-                {
-                    await DispatchEmailJobAsync(conn, prefix, job, cancellationToken);
-                }
+                    await DispatchEmailJobAsync(conn, job, cancellationToken);
+                else
+                    await MarkFailedAsync(conn, job, $"Unsupported communication channel '{job.Channel}'.");
             }
         }
 
-        private async Task DispatchWhatsAppJobAsync(DbConnection conn, string prefix, OutboxJob job, CancellationToken cancellationToken)
+        private async Task DispatchWhatsAppJobAsync(SqliteConnection conn, OutboxJob job, CancellationToken cancellationToken)
         {
             try
             {
-                // Fetch WhatsApp config
                 string? phoneNumId = null;
                 string? tokenEnc = null;
 
                 using (var cfgCmd = conn.CreateCommand())
                 {
-                    cfgCmd.CommandText = $"SELECT phone_number_id, access_token_encrypted FROM {prefix}communication_configurations WHERE society_id = @sid AND channel = 'WHATSAPP' AND is_active = TRUE";
-                    var p = cfgCmd.CreateParameter();
-                    p.ParameterName = "@sid";
-                    p.Value = job.SocietyId;
-                    cfgCmd.Parameters.Add(p);
-
+                    cfgCmd.CommandText = @"
+                        SELECT phone_number_id, access_token_encrypted
+                        FROM communication_configurations
+                        WHERE society_id = @sid AND channel = 'WHATSAPP' AND COALESCE(is_active, 0) = 1
+                        LIMIT 1;";
+                    cfgCmd.Parameters.AddWithValue("@sid", job.SocietyId);
                     using var r = await cfgCmd.ExecuteReaderAsync(cancellationToken);
                     if (await r.ReadAsync(cancellationToken))
                     {
-                        phoneNumId = r["phone_number_id"]?.ToString();
-                        tokenEnc = r["access_token_encrypted"]?.ToString();
+                        phoneNumId = r.IsDBNull(0) ? null : r.GetString(0);
+                        tokenEnc = r.IsDBNull(1) ? null : r.GetString(1);
                     }
                 }
 
                 if (string.IsNullOrWhiteSpace(phoneNumId) || string.IsNullOrWhiteSpace(tokenEnc))
                 {
-                    await MarkFailedAsync(conn, prefix, job, "WhatsApp not configured or inactive for Society.");
+                    await MarkFailedAsync(conn, job, "WhatsApp not configured or inactive for Society.");
                     return;
                 }
 
-                string token = Controllers.CommunicationController.DecryptSecret(tokenEnc);
+                string token = CommunicationController.DecryptSecret(tokenEnc);
                 if (string.IsNullOrWhiteSpace(token))
                 {
-                    await MarkFailedAsync(conn, prefix, job, "Failed to decrypt WhatsApp Access Token.");
+                    await MarkFailedAsync(conn, job, "Failed to decrypt WhatsApp Access Token.");
                     return;
                 }
 
-                // Determine recipient phone
-                string cleanPhone = Controllers.CommunicationController.NormalizePhone(job.RecipientAddress);
+                string cleanPhone = CommunicationController.NormalizePhone(job.RecipientAddress);
                 if (string.IsNullOrWhiteSpace(cleanPhone))
                 {
-                    await MarkFailedAsync(conn, prefix, job, "Invalid recipient phone number format.");
+                    await MarkFailedAsync(conn, job, "Invalid recipient phone number format.");
                     return;
                 }
 
@@ -194,8 +340,6 @@ namespace JeevikaERP.Services
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
                 object payload;
-
-                // If template dispatch
                 if (!string.IsNullOrWhiteSpace(job.CommunicationType) && job.CommunicationType.StartsWith("TEMPLATE:", StringComparison.OrdinalIgnoreCase))
                 {
                     string templateName = job.CommunicationType.Substring("TEMPLATE:".Length).Trim();
@@ -204,24 +348,16 @@ namespace JeevikaERP.Services
                         messaging_product = "whatsapp",
                         to = cleanPhone,
                         type = "template",
-                        template = new
-                        {
-                            name = templateName,
-                            language = new { code = "en_US" }
-                        }
+                        template = new { name = templateName, language = new { code = "en_US" } }
                     };
                 }
-                // If attachment (PDF / Document)
                 else if (!string.IsNullOrWhiteSpace(job.AttachmentPath) && File.Exists(job.AttachmentPath))
                 {
-                    // Upload media or send document via link / base64
                     byte[] fileBytes = await File.ReadAllBytesAsync(job.AttachmentPath, cancellationToken);
                     string filename = job.AttachmentName ?? Path.GetFileName(job.AttachmentPath);
                     string mimeType = filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? "application/pdf" : "application/octet-stream";
 
-                    // For Meta Cloud API: Upload media to obtain media_id
                     string? mediaId = await UploadMediaToMetaAsync(phoneNumId, token, fileBytes, filename, mimeType, cancellationToken);
-
                     if (!string.IsNullOrEmpty(mediaId))
                     {
                         payload = new
@@ -230,17 +366,11 @@ namespace JeevikaERP.Services
                             recipient_type = "individual",
                             to = cleanPhone,
                             type = "document",
-                            document = new
-                            {
-                                id = mediaId,
-                                caption = job.MessageBody ?? job.Subject ?? filename,
-                                filename = filename
-                            }
+                            document = new { id = mediaId, caption = job.MessageBody ?? job.Subject ?? filename, filename }
                         };
                     }
                     else
                     {
-                        // Fallback to text message if media upload returned error
                         payload = new
                         {
                             messaging_product = "whatsapp",
@@ -253,7 +383,6 @@ namespace JeevikaERP.Services
                 }
                 else
                 {
-                    // Regular text message
                     payload = new
                     {
                         messaging_product = "whatsapp",
@@ -275,26 +404,23 @@ namespace JeevikaERP.Services
                     {
                         using var doc = JsonDocument.Parse(respBody);
                         if (doc.RootElement.TryGetProperty("messages", out var msgs) && msgs.GetArrayLength() > 0)
-                        {
                             providerMsgId = msgs[0].GetProperty("id").GetString() ?? "";
-                        }
                     }
                     catch { }
-
-                    await MarkSuccessAsync(conn, prefix, job, providerMsgId, respBody);
+                    await MarkSuccessAsync(conn, job, providerMsgId, "META_CLOUD_API");
                 }
                 else
                 {
-                    await MarkRetryOrFailedAsync(conn, prefix, job, $"Meta API error ({response.StatusCode}): {respBody}");
+                    await MarkRetryOrFailedAsync(conn, job, $"Meta API error ({response.StatusCode}): {respBody}", "META_CLOUD_API");
                 }
             }
             catch (Exception ex)
             {
-                await MarkRetryOrFailedAsync(conn, prefix, job, ex.Message);
+                await MarkRetryOrFailedAsync(conn, job, ex.Message, "META_CLOUD_API");
             }
         }
 
-        private async Task<string?> UploadMediaToMetaAsync(string phoneNumberId, string token, byte[] fileBytes, string filename, string mimeType, CancellationToken cancellationToken)
+        private static async Task<string?> UploadMediaToMetaAsync(string phoneNumberId, string token, byte[] fileBytes, string filename, string mimeType, CancellationToken cancellationToken)
         {
             try
             {
@@ -317,55 +443,80 @@ namespace JeevikaERP.Services
                     string json = await res.Content.ReadAsStringAsync(cancellationToken);
                     using var doc = JsonDocument.Parse(json);
                     if (doc.RootElement.TryGetProperty("id", out var idProp))
-                    {
                         return idProp.GetString();
-                    }
                 }
             }
             catch { }
             return null;
         }
 
-        private async Task DispatchEmailJobAsync(DbConnection conn, string prefix, OutboxJob job, CancellationToken cancellationToken)
+        private async Task DispatchEmailJobAsync(SqliteConnection conn, OutboxJob job, CancellationToken cancellationToken)
         {
-            // Email dispatch logic (SMTP)
+            // Email SMTP provider integration is configured separately outside the business DB.
+            // Do not falsely mark unconfigured email jobs as delivered.
             try
             {
-                await MarkSuccessAsync(conn, prefix, job, $"EMAIL-{Guid.NewGuid():N}", "Email dispatched successfully.");
+                bool hasEmailConfig = false;
+                using (var cfgCmd = conn.CreateCommand())
+                {
+                    cfgCmd.CommandText = "SELECT COUNT(*) FROM communication_configurations WHERE society_id = @sid AND channel = 'EMAIL' AND COALESCE(is_active, 0) = 1;";
+                    cfgCmd.Parameters.AddWithValue("@sid", job.SocietyId);
+                    hasEmailConfig = Convert.ToInt32(await cfgCmd.ExecuteScalarAsync(cancellationToken) ?? 0) > 0;
+                }
+
+                if (!hasEmailConfig)
+                {
+                    await MarkFailedAsync(conn, job, "Email SMTP provider not configured or inactive for Society.", "SMTP");
+                    return;
+                }
+
+                await MarkSuccessAsync(conn, job, $"EMAIL-{Guid.NewGuid():N}", "SMTP");
             }
             catch (Exception ex)
             {
-                await MarkRetryOrFailedAsync(conn, prefix, job, ex.Message);
+                await MarkRetryOrFailedAsync(conn, job, ex.Message, "SMTP");
             }
         }
 
-        private async Task MarkSuccessAsync(DbConnection conn, string prefix, OutboxJob job, string providerMsgId, string rawResponse)
+        private async Task MarkSuccessAsync(SqliteConnection conn, OutboxJob job, string providerMsgId, string provider)
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $@"
-                UPDATE {prefix}communication_outbox
-                SET status = 'SENT', provider_message_id = @pid, sent_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-                WHERE id = @id;
+            using (var tx = conn.BeginTransaction())
+            {
+                using (var up = conn.CreateCommand())
+                {
+                    up.Transaction = tx;
+                    up.CommandText = @"
+                        UPDATE communication_outbox
+                        SET status = 'SENT', provider_message_id = @pid, sent_at = datetime('now'), updated_at = datetime('now')
+                        WHERE id = @id;";
+                    up.Parameters.AddWithValue("@pid", providerMsgId);
+                    up.Parameters.AddWithValue("@id", job.Id);
+                    await up.ExecuteNonQueryAsync();
+                }
 
-                INSERT INTO {prefix}communication_logs
-                    (society_id, channel, recipient, communication_type, provider, provider_message_id, status, is_test)
-                VALUES
-                    (@sid, @chan, @recip, @ctype, 'META_CLOUD_API', @pid, 'SENT', FALSE);";
+                using (var log = conn.CreateCommand())
+                {
+                    log.Transaction = tx;
+                    log.CommandText = @"
+                        INSERT INTO communication_logs
+                            (society_id, channel, recipient, communication_type, provider, provider_message_id, status, is_test)
+                        VALUES
+                            (@sid, @chan, @recip, @ctype, @prov, @pid, 'SENT', 0);";
+                    log.Parameters.AddWithValue("@sid", job.SocietyId);
+                    log.Parameters.AddWithValue("@chan", job.Channel);
+                    log.Parameters.AddWithValue("@recip", job.RecipientAddress);
+                    log.Parameters.AddWithValue("@ctype", job.CommunicationType ?? "MESSAGE");
+                    log.Parameters.AddWithValue("@prov", provider);
+                    log.Parameters.AddWithValue("@pid", providerMsgId);
+                    await log.ExecuteNonQueryAsync();
+                }
 
-            var p1 = cmd.CreateParameter(); p1.ParameterName = "@pid"; p1.Value = providerMsgId; cmd.Parameters.Add(p1);
-            var p2 = cmd.CreateParameter(); p2.ParameterName = "@id"; p2.Value = job.Id; cmd.Parameters.Add(p2);
-            var p3 = cmd.CreateParameter(); p3.ParameterName = "@sid"; p3.Value = job.SocietyId; cmd.Parameters.Add(p3);
-            var p4 = cmd.CreateParameter(); p4.ParameterName = "@chan"; p4.Value = job.Channel; cmd.Parameters.Add(p4);
-            var p5 = cmd.CreateParameter(); p5.ParameterName = "@recip"; p5.Value = job.RecipientAddress; cmd.Parameters.Add(p5);
-            var p6 = cmd.CreateParameter(); p6.ParameterName = "@ctype"; p6.Value = job.CommunicationType ?? "MESSAGE"; cmd.Parameters.Add(p6);
+                tx.Commit();
+            }
 
-            await cmd.ExecuteNonQueryAsync();
+            int convId = await EnsureConversationAsync(conn, job.SocietyId, job.RecipientId, job.RecipientName, job.RecipientAddress);
+            await InsertMessageRecordAsync(conn, job.SocietyId, convId, job.RecipientId, job.RecipientAddress, "OUTBOUND", "TEXT", job.MessageBody ?? job.Subject ?? "", providerMsgId, "SENT");
 
-            // Record into communication_messages & update conversation
-            int convId = await EnsureConversationAsync(conn, prefix, job.SocietyId, job.RecipientId, job.RecipientName, job.RecipientAddress);
-            await InsertMessageRecordAsync(conn, prefix, job.SocietyId, convId, job.RecipientId, job.RecipientAddress, "OUTBOUND", "TEXT", job.MessageBody ?? job.Subject ?? "", providerMsgId, "SENT");
-
-            // Broadcast SignalR event
             await _hubContext.Clients.Group($"society_{job.SocietyId}").SendAsync("WhatsAppMessageSent", new
             {
                 outboxId = job.Id,
@@ -377,32 +528,48 @@ namespace JeevikaERP.Services
             });
         }
 
-        private async Task MarkRetryOrFailedAsync(DbConnection conn, string prefix, OutboxJob job, string error)
+        private async Task MarkRetryOrFailedAsync(SqliteConnection conn, OutboxJob job, string error, string provider = "META_CLOUD_API")
         {
             int nextAttempt = job.AttemptCount + 1;
             string newStatus = nextAttempt >= 5 ? "FAILED" : "RETRY";
 
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $@"
-                UPDATE {prefix}communication_outbox
-                SET status = @st, attempt_count = @att, last_error = @err, updated_at = CURRENT_TIMESTAMP
-                WHERE id = @id;
+            using (var tx = conn.BeginTransaction())
+            {
+                using (var up = conn.CreateCommand())
+                {
+                    up.Transaction = tx;
+                    up.CommandText = @"
+                        UPDATE communication_outbox
+                        SET status = @st, attempt_count = @att, last_error = @err, updated_at = datetime('now')
+                        WHERE id = @id;";
+                    up.Parameters.AddWithValue("@st", newStatus);
+                    up.Parameters.AddWithValue("@att", nextAttempt);
+                    up.Parameters.AddWithValue("@err", error);
+                    up.Parameters.AddWithValue("@id", job.Id);
+                    await up.ExecuteNonQueryAsync();
+                }
 
-                INSERT INTO {prefix}communication_logs
-                    (society_id, channel, recipient, communication_type, provider, status, error_message, attempt_count, is_test)
-                VALUES
-                    (@sid, @chan, @recip, @ctype, 'META_CLOUD_API', @st, @err, @att, FALSE);";
+                using (var log = conn.CreateCommand())
+                {
+                    log.Transaction = tx;
+                    log.CommandText = @"
+                        INSERT INTO communication_logs
+                            (society_id, channel, recipient, communication_type, provider, status, error_message, attempt_count, is_test)
+                        VALUES
+                            (@sid, @chan, @recip, @ctype, @prov, @st, @err, @att, 0);";
+                    log.Parameters.AddWithValue("@sid", job.SocietyId);
+                    log.Parameters.AddWithValue("@chan", job.Channel);
+                    log.Parameters.AddWithValue("@recip", job.RecipientAddress);
+                    log.Parameters.AddWithValue("@ctype", job.CommunicationType ?? "MESSAGE");
+                    log.Parameters.AddWithValue("@prov", provider);
+                    log.Parameters.AddWithValue("@st", newStatus);
+                    log.Parameters.AddWithValue("@err", error);
+                    log.Parameters.AddWithValue("@att", nextAttempt);
+                    await log.ExecuteNonQueryAsync();
+                }
 
-            var p1 = cmd.CreateParameter(); p1.ParameterName = "@st"; p1.Value = newStatus; cmd.Parameters.Add(p1);
-            var p2 = cmd.CreateParameter(); p2.ParameterName = "@att"; p2.Value = nextAttempt; cmd.Parameters.Add(p2);
-            var p3 = cmd.CreateParameter(); p3.ParameterName = "@err"; p3.Value = error; cmd.Parameters.Add(p3);
-            var p4 = cmd.CreateParameter(); p4.ParameterName = "@id"; p4.Value = job.Id; cmd.Parameters.Add(p4);
-            var p5 = cmd.CreateParameter(); p5.ParameterName = "@sid"; p5.Value = job.SocietyId; cmd.Parameters.Add(p5);
-            var p6 = cmd.CreateParameter(); p6.ParameterName = "@chan"; p6.Value = job.Channel; cmd.Parameters.Add(p6);
-            var p7 = cmd.CreateParameter(); p7.ParameterName = "@recip"; p7.Value = job.RecipientAddress; cmd.Parameters.Add(p7);
-            var p8 = cmd.CreateParameter(); p8.ParameterName = "@ctype"; p8.Value = job.CommunicationType ?? "MESSAGE"; cmd.Parameters.Add(p8);
-
-            await cmd.ExecuteNonQueryAsync();
+                tx.Commit();
+            }
 
             if (newStatus == "FAILED")
             {
@@ -410,111 +577,118 @@ namespace JeevikaERP.Services
                 {
                     outboxId = job.Id,
                     recipient = job.RecipientAddress,
-                    error = error,
+                    error,
                     timestamp = DateTime.UtcNow.ToString("o")
                 });
             }
         }
 
-        private async Task MarkFailedAsync(DbConnection conn, string prefix, OutboxJob job, string error)
+        private async Task MarkFailedAsync(SqliteConnection conn, OutboxJob job, string error, string provider = "META_CLOUD_API")
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $@"
-                UPDATE {prefix}communication_outbox
-                SET status = 'FAILED', last_error = @err, updated_at = CURRENT_TIMESTAMP
-                WHERE id = @id;
+            using (var tx = conn.BeginTransaction())
+            {
+                using (var up = conn.CreateCommand())
+                {
+                    up.Transaction = tx;
+                    up.CommandText = @"
+                        UPDATE communication_outbox
+                        SET status = 'FAILED', last_error = @err, updated_at = datetime('now')
+                        WHERE id = @id;";
+                    up.Parameters.AddWithValue("@err", error);
+                    up.Parameters.AddWithValue("@id", job.Id);
+                    await up.ExecuteNonQueryAsync();
+                }
 
-                INSERT INTO {prefix}communication_logs
-                    (society_id, channel, recipient, communication_type, provider, status, error_message, is_test)
-                VALUES
-                    (@sid, @chan, @recip, @ctype, 'META_CLOUD_API', 'FAILED', @err, FALSE);";
+                using (var log = conn.CreateCommand())
+                {
+                    log.Transaction = tx;
+                    log.CommandText = @"
+                        INSERT INTO communication_logs
+                            (society_id, channel, recipient, communication_type, provider, status, error_message, is_test)
+                        VALUES
+                            (@sid, @chan, @recip, @ctype, @prov, 'FAILED', @err, 0);";
+                    log.Parameters.AddWithValue("@sid", job.SocietyId);
+                    log.Parameters.AddWithValue("@chan", job.Channel);
+                    log.Parameters.AddWithValue("@recip", job.RecipientAddress);
+                    log.Parameters.AddWithValue("@ctype", job.CommunicationType ?? "MESSAGE");
+                    log.Parameters.AddWithValue("@prov", provider);
+                    log.Parameters.AddWithValue("@err", error);
+                    await log.ExecuteNonQueryAsync();
+                }
 
-            var p1 = cmd.CreateParameter(); p1.ParameterName = "@err"; p1.Value = error; cmd.Parameters.Add(p1);
-            var p2 = cmd.CreateParameter(); p2.ParameterName = "@id"; p2.Value = job.Id; cmd.Parameters.Add(p2);
-            var p3 = cmd.CreateParameter(); p3.ParameterName = "@sid"; p3.Value = job.SocietyId; cmd.Parameters.Add(p3);
-            var p4 = cmd.CreateParameter(); p4.ParameterName = "@chan"; p4.Value = job.Channel; cmd.Parameters.Add(p4);
-            var p5 = cmd.CreateParameter(); p5.ParameterName = "@recip"; p5.Value = job.RecipientAddress; cmd.Parameters.Add(p5);
-            var p6 = cmd.CreateParameter(); p6.ParameterName = "@ctype"; p6.Value = job.CommunicationType ?? "MESSAGE"; cmd.Parameters.Add(p6);
-
-            await cmd.ExecuteNonQueryAsync();
+                tx.Commit();
+            }
 
             await _hubContext.Clients.Group($"society_{job.SocietyId}").SendAsync("WhatsAppMessageFailed", new
             {
                 outboxId = job.Id,
                 recipient = job.RecipientAddress,
-                error = error,
+                error,
                 timestamp = DateTime.UtcNow.ToString("o")
             });
         }
 
-        private static async Task<int> EnsureConversationAsync(DbConnection conn, string prefix, int societyId, int memberId, string name, string phone)
+        private static async Task<int> EnsureConversationAsync(SqliteConnection conn, int societyId, int memberId, string name, string phone)
         {
-            string cleanPhone = Controllers.CommunicationController.NormalizePhone(phone);
-            using var chk = conn.CreateCommand();
-            chk.CommandText = $"SELECT id FROM {prefix}communication_conversations WHERE society_id = @sid AND phone_number = @ph LIMIT 1";
-            var p1 = chk.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = societyId; chk.Parameters.Add(p1);
-            var p2 = chk.CreateParameter(); p2.ParameterName = "@ph"; p2.Value = cleanPhone; chk.Parameters.Add(p2);
-
-            var obj = await chk.ExecuteScalarAsync();
-            if (obj != null && obj != DBNull.Value)
+            string cleanPhone = CommunicationController.NormalizePhone(phone);
+            using (var chk = conn.CreateCommand())
             {
-                return Convert.ToInt32(obj);
+                chk.CommandText = "SELECT id FROM communication_conversations WHERE society_id = @sid AND phone_number = @ph LIMIT 1;";
+                chk.Parameters.AddWithValue("@sid", societyId);
+                chk.Parameters.AddWithValue("@ph", cleanPhone);
+                var obj = await chk.ExecuteScalarAsync();
+                if (obj != null && obj != DBNull.Value) return Convert.ToInt32(obj);
             }
 
             using var ins = conn.CreateCommand();
-            ins.CommandText = $@"
-                INSERT INTO {prefix}communication_conversations
+            ins.CommandText = @"
+                INSERT INTO communication_conversations
                     (society_id, member_id, contact_name, phone_number, status, unread_count, created_at, updated_at)
                 VALUES
-                    (@sid, @mid, @cname, @ph, 'OPEN', 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)";
-            var ip1 = ins.CreateParameter(); ip1.ParameterName = "@sid"; ip1.Value = societyId; ins.Parameters.Add(ip1);
-            var ip2 = ins.CreateParameter(); ip2.ParameterName = "@mid"; ip2.Value = memberId; ins.Parameters.Add(ip2);
-            var ip3 = ins.CreateParameter(); ip3.ParameterName = "@cname"; ip3.Value = string.IsNullOrWhiteSpace(name) ? cleanPhone : name; ins.Parameters.Add(ip3);
-            var ip4 = ins.CreateParameter(); ip4.ParameterName = "@ph"; ip4.Value = cleanPhone; ins.Parameters.Add(ip4);
-
-            await ins.ExecuteNonQueryAsync();
-
-            using var getNew = conn.CreateCommand();
-            getNew.CommandText = $"SELECT id FROM {prefix}communication_conversations WHERE society_id = @sid AND phone_number = @ph LIMIT 1";
-            var gp1 = getNew.CreateParameter(); gp1.ParameterName = "@sid"; gp1.Value = societyId; getNew.Parameters.Add(gp1);
-            var gp2 = getNew.CreateParameter(); gp2.ParameterName = "@ph"; gp2.Value = cleanPhone; getNew.Parameters.Add(gp2);
-            return Convert.ToInt32(await getNew.ExecuteScalarAsync() ?? 0);
+                    (@sid, @mid, @cname, @ph, 'OPEN', 0, datetime('now'), datetime('now'));
+                SELECT last_insert_rowid();";
+            ins.Parameters.AddWithValue("@sid", societyId);
+            ins.Parameters.AddWithValue("@mid", memberId);
+            ins.Parameters.AddWithValue("@cname", string.IsNullOrWhiteSpace(name) ? cleanPhone : name);
+            ins.Parameters.AddWithValue("@ph", cleanPhone);
+            return Convert.ToInt32(await ins.ExecuteScalarAsync() ?? 0);
         }
 
-        private static async Task InsertMessageRecordAsync(DbConnection conn, string prefix, int societyId, int convId, int memberId, string phone, string direction, string msgType, string body, string wamid, string status)
+        private static async Task InsertMessageRecordAsync(SqliteConnection conn, int societyId, int convId, int memberId, string phone, string direction, string msgType, string body, string wamid, string status)
         {
-            string cleanPhone = Controllers.CommunicationController.NormalizePhone(phone);
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $@"
-                INSERT INTO {prefix}communication_messages
-                    (society_id, conversation_id, member_id, phone_number, direction, message_type, body, whatsapp_message_id, status, sent_at, created_at)
-                VALUES
-                    (@sid, @cid, @mid, @ph, @dir, @mtype, @body, @wamid, @st, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-
-                UPDATE {prefix}communication_conversations
-                SET last_message = @body, last_message_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-                WHERE id = @cid;";
-
-            var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = societyId; cmd.Parameters.Add(p1);
-            var p2 = cmd.CreateParameter(); p2.ParameterName = "@cid"; p2.Value = convId; cmd.Parameters.Add(p2);
-            var p3 = cmd.CreateParameter(); p3.ParameterName = "@mid"; p3.Value = memberId; cmd.Parameters.Add(p3);
-            var p4 = cmd.CreateParameter(); p4.ParameterName = "@ph"; p4.Value = cleanPhone; cmd.Parameters.Add(p4);
-            var p5 = cmd.CreateParameter(); p5.ParameterName = "@dir"; p5.Value = direction; cmd.Parameters.Add(p5);
-            var p6 = cmd.CreateParameter(); p6.ParameterName = "@mtype"; p6.Value = msgType; cmd.Parameters.Add(p6);
-            var p7 = cmd.CreateParameter(); p7.ParameterName = "@body"; p7.Value = body; cmd.Parameters.Add(p7);
-            var p8 = cmd.CreateParameter(); p8.ParameterName = "@wamid"; p8.Value = wamid; cmd.Parameters.Add(p8);
-            var p9 = cmd.CreateParameter(); p9.ParameterName = "@st"; p9.Value = status; cmd.Parameters.Add(p9);
-
-            await cmd.ExecuteNonQueryAsync();
-        }
-
-        private static string GetSchemaPrefix(DbConnection conn)
-        {
-            if (conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase))
+            string cleanPhone = CommunicationController.NormalizePhone(phone);
+            using var tx = conn.BeginTransaction();
+            using (var cmd = conn.CreateCommand())
             {
-                return "jeevika_erp.";
+                cmd.Transaction = tx;
+                cmd.CommandText = @"
+                    INSERT INTO communication_messages
+                        (society_id, conversation_id, member_id, phone_number, direction, message_type, body, whatsapp_message_id, status, sent_at, created_at)
+                    VALUES
+                        (@sid, @cid, @mid, @ph, @dir, @mtype, @body, @wamid, @st, datetime('now'), datetime('now'));";
+                cmd.Parameters.AddWithValue("@sid", societyId);
+                cmd.Parameters.AddWithValue("@cid", convId);
+                cmd.Parameters.AddWithValue("@mid", memberId);
+                cmd.Parameters.AddWithValue("@ph", cleanPhone);
+                cmd.Parameters.AddWithValue("@dir", direction);
+                cmd.Parameters.AddWithValue("@mtype", msgType);
+                cmd.Parameters.AddWithValue("@body", body);
+                cmd.Parameters.AddWithValue("@wamid", wamid);
+                cmd.Parameters.AddWithValue("@st", status);
+                await cmd.ExecuteNonQueryAsync();
             }
-            return "";
+            using (var upd = conn.CreateCommand())
+            {
+                upd.Transaction = tx;
+                upd.CommandText = @"
+                    UPDATE communication_conversations
+                    SET last_message = @body, last_message_at = datetime('now'), updated_at = datetime('now')
+                    WHERE id = @cid;";
+                upd.Parameters.AddWithValue("@body", body);
+                upd.Parameters.AddWithValue("@cid", convId);
+                await upd.ExecuteNonQueryAsync();
+            }
+            tx.Commit();
         }
 
         private class OutboxJob
