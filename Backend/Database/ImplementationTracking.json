@@ -554,6 +554,30 @@
       ],
       "rollbackInstructions": "Revert this commit on feat/sqlite-migration-completion.",
       "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Pre-Cutover Audit & Developer Handoff",
+      "title": "HOLD — 28/45 Controllers SQLite-Backed; 15 PG-Only + 2 Hybrid + 3 PG Services Remaining",
+      "timestamp": "2026-12-14T11:51:30+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "Complete PG vs SQLite dependency audit across all 46 controller files (incl. SqliteScopeHelper) and 4 service/worker files",
+        "git log -n 4 --oneline && git status --short"
+      ],
+      "testResults": "HOLD — 24 SQLITE-ONLY controllers + 2 SQLITE-SHIM controllers (Account, Group) + 2 HYBRID-SQLITE controllers (Auth, DatabaseManagement) = 28 SQLite-backed controllers. Remaining: 15 PG-ONLY controllers, 2 HYBRID-PG controllers (SocietyController, FinancialYearController — intentionally held until remaining 15 PG-only controllers migrate), and 3 PG-ONLY services (CommunicationOutboxWorker, MemberReportService, PdfReportGenerator). Working tree clean prior to this tracking update. Electron installer NOT built.",
+      "knownIssues": [
+        "Remaining 15 PG-only controllers: AdditionalReports, Communication, DataTransfer, MemberBill, MemberBillTypeTransfer, MemberNote, MemberReceipt, MemberReceiptReversal, MemberReport, MultiReport, Report, Statutory, Synchronization, Utility, Voucher.",
+        "Remaining 2 PG-primary hybrid controllers: SocietyController, FinancialYearController.",
+        "Remaining 3 PG-only services: CommunicationOutboxWorker, MemberReportService, PdfReportGenerator (1 ref).",
+        "Computer B physical Scenario A & B tests pending.",
+        "Local git push requires trusted TLS certificate environment."
+      ],
+      "rollbackInstructions": "No code changes in this audit checkpoint; revert commit history on feat/sqlite-migration-completion if needed.",
+      "productionApprovalPending": true
     }
   ]
 }
