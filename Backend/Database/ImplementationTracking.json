@@ -520,6 +520,40 @@
       ],
       "rollbackInstructions": "Revert this commit on feat/sqlite-migration-completion.",
       "productionApprovalPending": true
+    },
+    {
+      "phase": "Transactions & Reporting Batch A — 6 Controllers to 3-Tier SQLite",
+      "title": "Migrated ContraEntry, OtherReceipt, PurchaseOrder, Dashboard, BankReco (+FixedDeposit) & PaymentEntry",
+      "timestamp": "2026-12-14T11:51:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/ContraEntryController.cs",
+        "Backend/Controllers/OtherReceiptController.cs",
+        "Backend/Controllers/PurchaseOrderController.cs",
+        "Backend/Controllers/DashboardController.cs",
+        "Backend/Controllers/BankRecoController.cs",
+        "Backend/Controllers/PaymentEntryController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "ContraEntryController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount, TxNumberConfig; 0 PG refs; double-entry balanced transaction)",
+        "OtherReceiptController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount; 0 PG refs)",
+        "PurchaseOrderController (FY: SocPurchaseOrder, SocVendor; 0 PG refs)",
+        "DashboardController (Society Core: SocietyInfo, SocMember + FY: SocMemberBill, SocVoucherHeader, SocVoucherDetail, SocAccount; 0 PG refs; zero fabricated KPIs)",
+        "BankRecoController & FixedDepositController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount, SocFixedDeposit; 0 PG refs)",
+        "PaymentEntryController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount; 0 PG refs; batch-delete in transaction)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-transactions",
+        "dotnet JeevikaERP.dll --verify-all-modules"
+      ],
+      "testResults": "PASS — Release build succeeded (0 Errors, 2 expected CS0618 warnings from unmigrated SocietyController). --verify-transactions 4/4 PASS, --verify-all-modules 4/4 PASS.",
+      "knownIssues": [
+        "Remaining 11 of 17 transaction/reporting controllers still on PostgreSQL: VoucherController, MemberNoteController, MemberBillController, MemberBillTypeTransferController, MemberReceiptController, MemberReceiptReversalController, MultiReportController, StatutoryController, ReportController, AdditionalReportsController, MemberReportController."
+      ],
+      "rollbackInstructions": "Revert this commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
     }
   ]
 }

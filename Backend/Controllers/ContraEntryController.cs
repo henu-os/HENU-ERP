@@ -1,10 +1,12 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — ContraEntryController
-// Handles Contra Voucher Entries & PostgreSQL Persistence
-// ═══════════════════════════════════════════════════════
+// JEEVIKA ERP v2 — ContraEntryController (SQLite Financial Year)
+// ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -13,28 +15,22 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class ContraEntryController : ControllerBase
     {
-        // ── GET /api/contra-entries?societyId=X&fyId=Y ──
         [HttpGet]
-        public IActionResult GetContras([FromQuery] int societyId, [FromQuery] int fyId)
+        public IActionResult GetContras([FromQuery] int societyId, [FromQuery] int fyId = 0, [FromQuery] string? fyCode = null)
         {
-            if (societyId <= 0 || fyId <= 0)
-                return BadRequest(new { success = false, message = "SocietyId and FYId are required." });
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd  = conn.CreateCommand();
-
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "CONTRA_LIST");
+                using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT VoucherId, SocietyId, FYId, VoucherNo, VoucherDate, Amount,
-                           PersonName, PersonType, RefNo, Narration, Particular1, Particular2,
-                           ChqNo, ChqDate, Status, CreatedAt
-                    FROM jeevika_erp.SocVoucherHeader
-                    WHERE SocietyId = @sid AND FYId = @fyid AND VoucherType = 'Contra' AND IsDeleted = FALSE
-                    ORDER BY VoucherDate DESC, VoucherId DESC";
-
-                cmd.Parameters.AddWithValue("@sid",  societyId);
-                cmd.Parameters.AddWithValue("@fyid", fyId);
+                    SELECT VoucherId, VoucherNo, VoucherDate, TotalAmount, Narration, ReferenceNo, Status
+                    FROM SocVoucherHeader
+                    WHERE UPPER(VoucherType) IN ('CONTRA', 'CNT') AND UPPER(Status) != 'DELETED'
+                    ORDER BY VoucherDate DESC, VoucherId DESC;";
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
@@ -42,22 +38,17 @@ namespace JeevikaERP.Controllers
                 {
                     list.Add(new
                     {
-                        contraId   = Convert.ToInt32(r["VoucherId"]),
-                        voucherNo  = r["VoucherNo"].ToString() ?? "",
-                        voucherDate= ((DateTime)r["VoucherDate"]).ToString("yyyy-MM-dd"),
-                        personName = r["PersonName"].ToString() ?? "Bank Transfer",
-                        amount     = Convert.ToDecimal(r["Amount"]),
-                        narration  = r["Narration"].ToString() ?? "",
-                        particular1= r["Particular1"]?.ToString() ?? "",
-                        particular2= r["Particular2"]?.ToString() ?? "",
-                        refNo      = r["RefNo"]?.ToString() ?? "",
-                        chqNo      = r["ChqNo"]?.ToString() ?? "",
-                        chqDate    = r["ChqDate"] == DBNull.Value ? null : ((DateTime)r["ChqDate"]).ToString("yyyy-MM-dd"),
-                        status     = r["Status"].ToString() ?? "Posted"
+                        voucherId = r.GetInt32(0),
+                        voucherNo = r.IsDBNull(1) ? "" : r.GetString(1),
+                        contraDate = r.IsDBNull(2) ? "" : r.GetString(2),
+                        amount = r.IsDBNull(3) ? 0m : Convert.ToDecimal(r.GetValue(3)),
+                        narration = r.IsDBNull(4) ? "" : r.GetString(4),
+                        referenceNo = r.IsDBNull(5) ? "" : r.GetString(5),
+                        status = r.IsDBNull(6) ? "POSTED" : r.GetString(6)
                     });
                 }
 
-                return Ok(list);
+                return Ok(new { success = true, data = list, count = list.Count, fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -65,150 +56,64 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── POST /api/contra-entries ──
         [HttpPost]
-        public IActionResult CreateContra([FromBody] ContraEntryModel model)
+        public IActionResult CreateContra([FromBody] ContraEntryModel model, [FromQuery] string? fyCode = null)
         {
-            if (model.SocietyId <= 0 || model.FYId <= 0 || model.Amount <= 0)
-                return BadRequest(new { success = false, message = "SocietyId, FYId and Amount are required." });
+            if (model == null || model.SocietyId <= 0 || model.Amount <= 0)
+                return BadRequest(new { success = false, message = "SocietyId and positive Amount are required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx   = conn.BeginTransaction();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode ?? model.FyCode);
+                int voucherId;
+                string vchNo;
 
-                // 1. Generate Voucher No
-                using var countCmd = conn.CreateCommand();
-                countCmd.Transaction = tx;
-                countCmd.CommandText = "SELECT COUNT(*) FROM jeevika_erp.SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherType = 'Contra'";
-                countCmd.Parameters.AddWithValue("@sid",  model.SocietyId);
-                countCmd.Parameters.AddWithValue("@fyid", model.FYId);
-
-                int count = Convert.ToInt32(countCmd.ExecuteScalar() ?? 0);
-                string vNo = $"CE-{(count + 1):D4}";
-
-                // 2. Create Header
-                var p1 = !string.IsNullOrWhiteSpace(model.Particular1) ? model.Particular1 : (!string.IsNullOrWhiteSpace(model.Particulars) ? model.Particulars : (!string.IsNullOrWhiteSpace(model.Narration) ? model.Narration : "Contra Voucher"));
-                var p2 = model.Particular2 ?? "";
-                var narration = !string.IsNullOrWhiteSpace(p1) ? p1 : "Contra Voucher Entry";
-
-                using var vCmd = conn.CreateCommand();
-                vCmd.Transaction = tx;
-                vCmd.CommandText = @"
-                    INSERT INTO jeevika_erp.SocVoucherHeader
-                        (SocietyId, FYId, VoucherNo, VoucherType, VoucherDate, Amount,
-                         PersonName, PersonType, RefNo, Narration, Particular1, Particular2,
-                         ChqNo, ChqDate, Status, IsDeleted, CreatedBy, CreatedAt, UpdatedAt)
-                    VALUES
-                        (@sid, @fyid, @vno, 'Contra', @vdate, @amt,
-                         @person, 'Bank/Cash', @ref, @narr, @p1, @p2,
-                         @chqNo, @chqDate, 'Posted', FALSE, @user, NOW(), NOW())
-                    RETURNING VoucherId";
-
-                vCmd.Parameters.AddWithValue("@sid",     model.SocietyId);
-                vCmd.Parameters.AddWithValue("@fyid",    model.FYId);
-                vCmd.Parameters.AddWithValue("@vno",     vNo);
-                vCmd.Parameters.AddWithValue("@vdate",   model.ContraDate);
-                vCmd.Parameters.AddWithValue("@amt",     model.Amount);
-                vCmd.Parameters.AddWithValue("@person",  (object?)model.PersonName ?? "Bank/Cash Transfer");
-                vCmd.Parameters.AddWithValue("@ref",     (object?)model.ReferenceNo ?? "");
-                vCmd.Parameters.AddWithValue("@narr",    narration);
-                vCmd.Parameters.AddWithValue("@p1",      (object?)p1 ?? DBNull.Value);
-                vCmd.Parameters.AddWithValue("@p2",      (object?)p2 ?? DBNull.Value);
-                vCmd.Parameters.AddWithValue("@chqNo",   (object?)model.ChqNo ?? "");
-                vCmd.Parameters.AddWithValue("@chqDate", (object?)model.ChqDate ?? DBNull.Value);
-                vCmd.Parameters.AddWithValue("@user",    User.Identity?.Name ?? "ADMIN");
-
-                var voucherId = Convert.ToInt32(vCmd.ExecuteScalar());
-
-                // 3. Resolve From Account (Credit) and To Account (Debit)
-                int fromAccId = model.FromAccountId ?? 0;
-                string fromName = model.FromAccount ?? model.WithdrawFrom ?? "Cash in Hand";
-                string fromCode = "";
-
-                if (fromAccId <= 0 && !string.IsNullOrWhiteSpace(fromName))
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "CONTRA_CREATE"))
+                using (var tx = conn.BeginTransaction())
                 {
-                    using var findFrom = conn.CreateCommand();
-                    findFrom.Transaction = tx;
-                    findFrom.CommandText = "SELECT AccountId, AccCode, AccName FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND (AccName ILIKE @name OR AccCode = @name) AND IsDeleted = FALSE LIMIT 1";
-                    findFrom.Parameters.AddWithValue("@sid", model.SocietyId);
-                    findFrom.Parameters.AddWithValue("@name", fromName.Trim());
-                    using var rF = findFrom.ExecuteReader();
-                    if (rF.Read())
+                    int fromId = model.FromAccountId ?? FindAccountId(conn, tx, model.FromAccount ?? model.WithdrawFrom);
+                    int toId = model.ToAccountId ?? FindAccountId(conn, tx, model.ToAccount ?? model.DepositTo);
+                    if (fromId <= 0 || toId <= 0)
+                        return BadRequest(new { success = false, message = "Valid FromAccount and ToAccount are required." });
+                    if (fromId == toId)
+                        return BadRequest(new { success = false, message = "From and To accounts cannot be the same." });
+
+                    vchNo = string.IsNullOrWhiteSpace(model.VoucherNo)
+                        ? NextNumber(conn, tx, "CONTRA", "CNT/")
+                        : model.VoucherNo.Trim();
+
+                    using (var insH = conn.CreateCommand())
                     {
-                        fromAccId = Convert.ToInt32(rF["AccountId"]);
-                        fromCode = rF["AccCode"]?.ToString() ?? "";
-                        fromName = rF["AccName"]?.ToString() ?? fromName;
+                        insH.Transaction = tx;
+                        insH.CommandText = @"
+                            INSERT INTO SocVoucherHeader
+                                (VoucherUid, VoucherType, VoucherNo, VoucherDate, Narration, ReferenceNo, TotalAmount, Status, CreatedBy)
+                            VALUES
+                                (@uid, 'CONTRA', @vno, @vdt, @narr, @ref, @amt, 'POSTED', 'ADMIN');
+                            SELECT last_insert_rowid();";
+                        insH.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+                        insH.Parameters.AddWithValue("@vno", vchNo);
+                        insH.Parameters.AddWithValue("@vdt", model.ContraDate.ToString("yyyy-MM-dd"));
+                        insH.Parameters.AddWithValue("@narr", (object?)(model.Narration ?? model.Particulars) ?? DBNull.Value);
+                        insH.Parameters.AddWithValue("@ref", (object?)(model.ReferenceNo ?? model.ChqNo) ?? DBNull.Value);
+                        insH.Parameters.AddWithValue("@amt", model.Amount);
+                        voucherId = Convert.ToInt32(insH.ExecuteScalar());
                     }
+
+                    // Dr ToAccount, Cr FromAccount (balanced double-entry)
+                    InsertDetail(conn, tx, voucherId, toId, model.Amount, 0m, 1, model.ChqNo, model.ChqDate, model.Particular1 ?? model.Narration);
+                    InsertDetail(conn, tx, voucherId, fromId, 0m, model.Amount, 2, model.ChqNo, model.ChqDate, model.Particular2 ?? model.Narration);
+
+                    tx.Commit();
                 }
 
-                int toAccId = model.ToAccountId ?? 0;
-                string toName = model.ToAccount ?? model.DepositTo ?? "Bank A/c";
-                string toCode = "";
-
-                if (toAccId <= 0 && !string.IsNullOrWhiteSpace(toName))
-                {
-                    using var findTo = conn.CreateCommand();
-                    findTo.Transaction = tx;
-                    findTo.CommandText = "SELECT AccountId, AccCode, AccName FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND (AccName ILIKE @name OR AccCode = @name) AND IsDeleted = FALSE LIMIT 1";
-                    findTo.Parameters.AddWithValue("@sid", model.SocietyId);
-                    findTo.Parameters.AddWithValue("@name", toName.Trim());
-                    using var rT = findTo.ExecuteReader();
-                    if (rT.Read())
-                    {
-                        toAccId = Convert.ToInt32(rT["AccountId"]);
-                        toCode = rT["AccCode"]?.ToString() ?? "";
-                        toName = rT["AccName"]?.ToString() ?? toName;
-                    }
-                }
-
-                // Insert Credit row (From Account)
-                if (fromAccId > 0)
-                {
-                    using var dFrom = conn.CreateCommand();
-                    dFrom.Transaction = tx;
-                    dFrom.CommandText = @"
-                        INSERT INTO jeevika_erp.SocVoucherDetail
-                            (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                        VALUES
-                            (@vid, 1, @aid, @code, @name, 0, @amt, @narr)";
-                    dFrom.Parameters.AddWithValue("@vid",  voucherId);
-                    dFrom.Parameters.AddWithValue("@aid",  fromAccId);
-                    dFrom.Parameters.AddWithValue("@code", fromCode);
-                    dFrom.Parameters.AddWithValue("@name", fromName);
-                    dFrom.Parameters.AddWithValue("@amt",  model.Amount);
-                    dFrom.Parameters.AddWithValue("@narr", (object?)model.Particulars ?? "Contra Outflow");
-                    dFrom.ExecuteNonQuery();
-                }
-
-                // Insert Debit row (To Account)
-                if (toAccId > 0)
-                {
-                    using var dTo = conn.CreateCommand();
-                    dTo.Transaction = tx;
-                    dTo.CommandText = @"
-                        INSERT INTO jeevika_erp.SocVoucherDetail
-                            (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                        VALUES
-                            (@vid, 2, @aid, @code, @name, @amt, 0, @narr)";
-                    dTo.Parameters.AddWithValue("@vid",  voucherId);
-                    dTo.Parameters.AddWithValue("@aid",  toAccId);
-                    dTo.Parameters.AddWithValue("@code", toCode);
-                    dTo.Parameters.AddWithValue("@name", toName);
-                    dTo.Parameters.AddWithValue("@amt",  model.Amount);
-                    dTo.Parameters.AddWithValue("@narr", (object?)model.Particulars ?? "Contra Inflow");
-                    dTo.ExecuteNonQuery();
-                }
-
-                tx.Commit();
-
-                return Ok(new
-                {
-                    success = true,
-                    message = "Contra Voucher recorded successfully.",
-                    voucherNo = vNo,
-                    voucherId
-                });
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", voucherId.ToString(), "CREATE");
+                return Ok(new { success = true, message = "Contra entry recorded successfully.", voucherNo = vchNo, voucherId });
+            }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                return Conflict(new { success = false, message = "Duplicate contra voucher number." });
             }
             catch (Exception ex)
             {
@@ -216,18 +121,25 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── DELETE /api/contra-entries/{id} or /api/contra/{id} ──
         [HttpDelete("{id:int}")]
-        public IActionResult DeleteContra(int id)
+        public IActionResult DeleteContra(int id, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0) societyId = 1;
+
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd  = conn.CreateCommand();
-                cmd.CommandText = "UPDATE jeevika_erp.SocVoucherHeader SET IsDeleted = TRUE, UpdatedAt = NOW() WHERE VoucherId = @id AND VoucherType = 'Contra'";
-                cmd.Parameters.AddWithValue("@id", id);
-                var rows = cmd.ExecuteNonQuery();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                int rows;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "CONTRA_DELETE"))
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "UPDATE SocVoucherHeader SET Status = 'DELETED', UpdatedAtUtc = datetime('now') WHERE VoucherId = @id AND UPPER(VoucherType) IN ('CONTRA', 'CNT');";
+                    cmd.Parameters.AddWithValue("@id", id);
+                    rows = cmd.ExecuteNonQuery();
+                }
 
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", id.ToString(), "DELETE");
                 return Ok(new { success = true, message = "Contra Voucher deleted successfully.", rowsAffected = rows });
             }
             catch (Exception ex)
@@ -235,30 +147,90 @@ namespace JeevikaERP.Controllers
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }
+
+        private static int FindAccountId(SqliteConnection conn, SqliteTransaction tx, string? nameOrCode)
+        {
+            if (string.IsNullOrWhiteSpace(nameOrCode)) return 0;
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT AccountId FROM SocAccount WHERE IsDeleted = 0 AND (LOWER(AccountCode) = LOWER(@q) OR LOWER(AccountName) = LOWER(@q)) LIMIT 1;";
+            cmd.Parameters.AddWithValue("@q", nameOrCode.Trim());
+            var obj = cmd.ExecuteScalar();
+            return obj == null ? 0 : Convert.ToInt32(obj);
+        }
+
+        private static string NextNumber(SqliteConnection conn, SqliteTransaction tx, string vtype, string defaultPrefix)
+        {
+            string prefix = defaultPrefix;
+            int next = 1, pad = 4;
+            using (var c = conn.CreateCommand())
+            {
+                c.Transaction = tx;
+                c.CommandText = "SELECT Prefix, NextNumber, Padding FROM TxNumberConfig WHERE VoucherType = @vt LIMIT 1;";
+                c.Parameters.AddWithValue("@vt", vtype);
+                using var r = c.ExecuteReader();
+                if (r.Read())
+                {
+                    prefix = r.IsDBNull(0) ? defaultPrefix : r.GetString(0);
+                    next = r.IsDBNull(1) ? 1 : r.GetInt32(1);
+                    pad = r.IsDBNull(2) ? 4 : r.GetInt32(2);
+                }
+            }
+            using (var u = conn.CreateCommand())
+            {
+                u.Transaction = tx;
+                u.CommandText = "INSERT INTO TxNumberConfig (VoucherType, Prefix, NextNumber, Padding) VALUES (@vt, @p, @n, @pad) ON CONFLICT(VoucherType) DO UPDATE SET NextNumber = @n;";
+                u.Parameters.AddWithValue("@vt", vtype);
+                u.Parameters.AddWithValue("@p", prefix);
+                u.Parameters.AddWithValue("@n", next + 1);
+                u.Parameters.AddWithValue("@pad", pad);
+                u.ExecuteNonQuery();
+            }
+            return $"{prefix}{next.ToString().PadLeft(pad, '0')}";
+        }
+
+        private static void InsertDetail(SqliteConnection conn, SqliteTransaction tx, int voucherId, int accountId, decimal dr, decimal cr, int lineNo, string? instNo, DateTime? instDate, string? narr)
+        {
+            using var d = conn.CreateCommand();
+            d.Transaction = tx;
+            d.CommandText = @"
+                INSERT INTO SocVoucherDetail (VoucherId, AccountId, DrAmount, CrAmount, LineNo, InstrumentNo, InstrumentDate, Narration)
+                VALUES (@vid, @aid, @dr, @cr, @ln, @ino, @idt, @narr);";
+            d.Parameters.AddWithValue("@vid", voucherId);
+            d.Parameters.AddWithValue("@aid", accountId);
+            d.Parameters.AddWithValue("@dr", dr);
+            d.Parameters.AddWithValue("@cr", cr);
+            d.Parameters.AddWithValue("@ln", lineNo);
+            d.Parameters.AddWithValue("@ino", (object?)instNo ?? DBNull.Value);
+            d.Parameters.AddWithValue("@idt", instDate.HasValue ? instDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
+            d.Parameters.AddWithValue("@narr", (object?)narr ?? DBNull.Value);
+            d.ExecuteNonQuery();
+        }
     }
 
     public class ContraEntryModel
     {
-        public int       SocietyId     { get; set; }
-        public int       FYId          { get; set; }
-        public string?   VoucherNo     { get; set; }
-        public DateTime  ContraDate    { get; set; } = DateTime.Today;
-        public decimal   Amount        { get; set; } = 0;
-        public string?   VoucherType   { get; set; }
-        public int?      FromAccountId { get; set; }
-        public string?   FromAccount   { get; set; }
-        public string?   WithdrawFrom  { get; set; }
-        public int?      ToAccountId   { get; set; }
-        public string?   ToAccount     { get; set; }
-        public string?   DepositTo     { get; set; }
-        public string?   PersonName    { get; set; }
-        public string?   TransType     { get; set; }
-        public string?   ReferenceNo   { get; set; }
-        public string?   ChqNo         { get; set; }
-        public DateTime? ChqDate       { get; set; }
-        public string?   Particulars   { get; set; }
-        public string?   Particular1   { get; set; }
-        public string?   Particular2   { get; set; }
-        public string?   Narration     { get; set; }
+        public int SocietyId { get; set; }
+        public string? FyCode { get; set; }
+        public int FYId { get; set; }
+        public string? VoucherNo { get; set; }
+        public DateTime ContraDate { get; set; } = DateTime.Today;
+        public decimal Amount { get; set; } = 0;
+        public string? VoucherType { get; set; }
+        public int? FromAccountId { get; set; }
+        public string? FromAccount { get; set; }
+        public string? WithdrawFrom { get; set; }
+        public int? ToAccountId { get; set; }
+        public string? ToAccount { get; set; }
+        public string? DepositTo { get; set; }
+        public string? PersonName { get; set; }
+        public string? TransType { get; set; }
+        public string? ReferenceNo { get; set; }
+        public string? ChqNo { get; set; }
+        public DateTime? ChqDate { get; set; }
+        public string? Particulars { get; set; }
+        public string? Particular1 { get; set; }
+        public string? Particular2 { get; set; }
+        public string? Narration { get; set; }
     }
 }
