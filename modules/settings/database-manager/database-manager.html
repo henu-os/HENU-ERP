@@ -130,12 +130,22 @@
 
     <!-- 2. Location -->
     <section id="sec-location" class="db-section">
+      <div id="locationStartupBanner" style="display:none;margin-bottom:12px;"></div>
+      <div class="card">
+        <div class="card-title">
+          <span>Database Storage Overview</span>
+          <button class="btn btn-secondary" onclick="DbManagerUI.loadOverview()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+        </div>
+        <div id="locationKpis" class="kpi-grid" style="margin-bottom:12px;"></div>
+        <div id="locationDefaultInfo" style="font-size:12px;color:#475569;margin-bottom:4px;"></div>
+      </div>
+
       <div class="card">
         <div class="card-title">
           <span>Configured Storage Architecture</span>
           <button class="btn btn-secondary" onclick="DbManagerUI.loadOverview()"><i class="bi bi-arrow-clockwise"></i> Refresh Paths</button>
         </div>
-        <p style="margin:0 0 10px;font-size:12.5px;color:#64748b;">All society databases, backups, imports, exports, and logs are dynamically resolved from the active root path. Click <strong>Open</strong> to open any folder directly in Windows Explorer.</p>
+        <p style="margin:0 0 10px;font-size:12.5px;color:#64748b;">All society databases, backups, imports, exports, and logs are dynamically resolved from the active root path. Click <strong>Open Database Folder</strong> to open any folder directly in Windows Explorer.</p>
         <div id="storagePathsList" style="display:flex;flex-direction:column;gap:8px;">
           <div style="color:#64748b;font-size:12.5px;">Loading configured paths...</div>
         </div>
@@ -144,11 +154,13 @@
       <div class="card">
         <div class="card-title"><span>Database Location &amp; Safe Move</span></div>
         <div class="form-row">
-          <div class="form-group"><label>Target Root Path</label><input type="text" id="locPathInput" placeholder="D:\HENU_ERP_DATA"></div>
-          <button class="btn btn-secondary" onclick="DbManagerUI.pickFolder('locPathInput')"><i class="bi bi-folder"></i> Browse</button>
-          <button class="btn btn-secondary" onclick="DbManagerUI.verifyLocation()">Verify Path</button>
-          <button class="btn btn-primary" onclick="DbManagerUI.moveLocation()">Move Data Directory</button>
+          <div class="form-group"><label>Target Root Path (Change Location)</label><input type="text" id="locPathInput" placeholder="e.g. C:\Users\You\Downloads\HENU_ERP_DB"></div>
+          <button class="btn btn-secondary" onclick="DbManagerUI.pickFolder('locPathInput')"><i class="bi bi-folder"></i> Browse Folder</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.verifyLocation()">Verify Database Location</button>
+          <button class="btn btn-primary" onclick="DbManagerUI.moveLocation()">Move Existing Database</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.restorePreviousLocation()">Restore Previous Location</button>
           <button class="btn btn-success" onclick="DbManagerUI.recoverLocation()">Recover Root</button>
+          <button class="btn btn-secondary" onclick="DbManagerUI.openActiveDbFolder()"><i class="bi bi-box-arrow-up-right"></i> Open Database Folder</button>
         </div>
         <pre id="locationOutput" class="output-box">Ready.</pre>
       </div>

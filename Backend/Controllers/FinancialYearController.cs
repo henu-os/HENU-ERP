@@ -69,16 +69,34 @@ namespace JeevikaERP.Controllers
                 }
 
                 var existingFy = mgr.Registry.GetDatabaseEntry(JeevikaERP.Database.Foundation.DatabaseTier.FinancialYear, sqliteSocId, fyCode);
+                string resolvedFyCode;
+                string resolvedDbPath;
                 if (existingFy != null)
                 {
                     mgr.EnsureExistingFinancialYearStructure(sqliteSocId, fyCode);
-                    return (true, fyCode, existingFy.RelativeDbPath, null);
+                    resolvedFyCode = fyCode;
+                    resolvedDbPath = existingFy.RelativeDbPath;
+                }
+                else
+                {
+                    var created = mgr.CreateFinancialYearDatabase(
+                        sqliteSocId, fyCode, fyLabel,
+                        startDt.ToString("yyyy-MM-dd"), endDt.ToString("yyyy-MM-dd"), setActive: true);
+                    resolvedFyCode = created.NormalizedFyCode;
+                    resolvedDbPath = created.RelativeDbPath;
                 }
 
-                var created = mgr.CreateFinancialYearDatabase(
-                    sqliteSocId, fyCode, fyLabel,
-                    startDt.ToString("yyyy-MM-dd"), endDt.ToString("yyyy-MM-dd"), setActive: true);
-                return (true, created.NormalizedFyCode, created.RelativeDbPath, null);
+                // Write read-only data.json snapshots into all module & sub-module folders
+                try
+                {
+                    new JeevikaERP.Database.ExportImport.ModuleSnapshotExporter(mgr).ExportAll(sqliteSocId, resolvedFyCode);
+                }
+                catch (Exception snapEx)
+                {
+                    Console.WriteLine($"[FinancialYearController] Snapshot export warning for '{resolvedFyCode}': {snapEx.Message}");
+                }
+
+                return (true, resolvedFyCode, resolvedDbPath, null);
             }
             catch (Exception ex)
             {

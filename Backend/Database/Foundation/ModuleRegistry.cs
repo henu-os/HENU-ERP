@@ -32,12 +32,29 @@ namespace JeevikaERP.Database.Foundation
     {
         public bool IsConsistent { get; set; }
         public int TotalEntries { get; set; }
+        public int RegisteredModulesCount { get; set; }
+        public int RegisteredSubmodulesCount { get; set; }
         public List<string> DuplicateIds { get; set; } = new();
         public List<string> MissingParents { get; set; } = new();
+        public List<string> ConflictingPaths { get; set; } = new();
         public List<string> ExpectedFolders { get; set; } = new();
         public List<string> ActualFolders { get; set; } = new();
         public List<string> MissingFolders { get; set; } = new();
         public List<string> UnexpectedFolders { get; set; } = new();
+    }
+
+    public sealed class ModuleInitializationResult
+    {
+        public bool Success { get; set; }
+        public string Scope { get; set; } = string.Empty;
+        public string SocietyFolderName { get; set; } = string.Empty;
+        public string? FYCode { get; set; }
+        public int ModulesProcessed { get; set; }
+        public int SubmodulesProcessed { get; set; }
+        public int DirectoriesEnsured { get; set; }
+        public int DirectoriesCreated { get; set; }
+        public List<string> ConflictingPaths { get; set; } = new();
+        public List<string> Errors { get; set; } = new();
     }
 
     /// <summary>
@@ -378,27 +395,68 @@ namespace JeevikaERP.Database.Foundation
         /// </summary>
         public static int EnsureStorageDirectoriesForRegisteredModules(DatabasePathResolver paths, string societyFolderName, string? fyCode)
         {
+            return EnsureStorageDirectoriesWithReport(paths, societyFolderName, fyCode).DirectoriesEnsured;
+        }
+
+        public static ModuleInitializationResult EnsureStorageDirectoriesWithReport(DatabasePathResolver paths, string societyFolderName, string? fyCode)
+        {
             EnsureDefaultModulesRegistered();
-            int ensured = 0;
             var filter = string.IsNullOrWhiteSpace(fyCode) ? "SOCIETY_CORE" : "FY";
+            var matching = _entries.Values.Where(e => string.Equals(e.DatabaseOwnership, filter, StringComparison.OrdinalIgnoreCase)).ToList();
 
-            foreach (var entry in _entries.Values.Where(e => string.Equals(e.DatabaseOwnership, filter, StringComparison.OrdinalIgnoreCase)))
+            var result = new ModuleInitializationResult
             {
-                if (!string.IsNullOrWhiteSpace(entry.FolderPath))
-                {
-                    var segments = entry.FolderPath.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
-                    paths.EnsureReadableCategoryDirectory(societyFolderName, fyCode, segments);
-                    ensured++;
-                }
+                Scope = filter,
+                SocietyFolderName = societyFolderName,
+                FYCode = fyCode,
+                ModulesProcessed = matching.Select(e => e.ModuleId).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                SubmodulesProcessed = matching.Count
+            };
 
-                foreach (var cat in entry.StorageCategories)
+            // Detect duplicate/conflicting folder paths within the same ownership tier
+            result.ConflictingPaths = matching
+                .Where(e => !string.IsNullOrWhiteSpace(e.FolderPath))
+                .GroupBy(e => e.FolderPath.Replace('\\', '/').Trim('/'), StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => $"{g.Key} <- [{string.Join(", ", g.Select(x => $"{x.ModuleId}:{x.SubmoduleId}"))}]")
+                .ToList();
+
+            var rootRel = string.IsNullOrWhiteSpace(fyCode)
+                ? $"Societies/{societyFolderName}/Society_Core"
+                : $"Societies/{societyFolderName}/Financial_Years/{DatabasePathResolver.NormalizeFyCode(fyCode)}";
+            var rootFull = paths.ResolveFullPath(rootRel);
+
+            foreach (var entry in matching)
+            {
+                try
                 {
-                    paths.EnsureReadableCategoryDirectory(societyFolderName, fyCode, cat);
-                    ensured++;
+                    if (!string.IsNullOrWhiteSpace(entry.FolderPath))
+                    {
+                        var segments = entry.FolderPath.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+                        var targetPath = Path.Combine(rootFull, Path.Combine(segments));
+                        var existed = Directory.Exists(targetPath);
+                        paths.EnsureReadableCategoryDirectory(societyFolderName, fyCode, segments);
+                        result.DirectoriesEnsured++;
+                        if (!existed) result.DirectoriesCreated++;
+                    }
+
+                    foreach (var cat in entry.StorageCategories)
+                    {
+                        var targetCat = Path.Combine(rootFull, cat);
+                        var existed = Directory.Exists(targetCat);
+                        paths.EnsureReadableCategoryDirectory(societyFolderName, fyCode, cat);
+                        result.DirectoriesEnsured++;
+                        if (!existed) result.DirectoriesCreated++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"{entry.ModuleId}:{entry.SubmoduleId} ({entry.FolderPath}): {ex.Message}");
                 }
             }
 
-            return ensured;
+            result.Success = result.Errors.Count == 0;
+            return result;
         }
 
         public static RegistryConsistencyReport ValidateConsistency(
@@ -407,12 +465,25 @@ namespace JeevikaERP.Database.Foundation
             string? fyCode = null)
         {
             EnsureDefaultModulesRegistered();
-            var report = new RegistryConsistencyReport { TotalEntries = _entries.Count };
+            var report = new RegistryConsistencyReport
+            {
+                TotalEntries = _entries.Count,
+                RegisteredModulesCount = _entries.Values.Select(e => e.ModuleId).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                RegisteredSubmodulesCount = _entries.Count
+            };
 
             var allKeys = _entries.Values.Select(e => $"{e.ModuleId}:{e.SubmoduleId}").ToList();
             report.DuplicateIds = allKeys.GroupBy(k => k, StringComparer.OrdinalIgnoreCase)
                 .Where(g => g.Count() > 1)
                 .Select(g => g.Key)
+                .ToList();
+
+            // Detect conflicting folder paths within the same ownership tier
+            report.ConflictingPaths = _entries.Values
+                .Where(e => !string.IsNullOrWhiteSpace(e.FolderPath))
+                .GroupBy(e => $"{e.DatabaseOwnership}:{e.FolderPath.Replace('\\', '/').Trim('/')}", StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => $"{g.Key} <- [{string.Join(", ", g.Select(x => $"{x.ModuleId}:{x.SubmoduleId}"))}]")
                 .ToList();
 
             var modIds = new HashSet<string>(_entries.Values.Select(e => e.ModuleId), StringComparer.OrdinalIgnoreCase);
@@ -470,6 +541,7 @@ namespace JeevikaERP.Database.Foundation
 
             report.IsConsistent = report.DuplicateIds.Count == 0 &&
                                   report.MissingParents.Count == 0 &&
+                                  report.ConflictingPaths.Count == 0 &&
                                   report.MissingFolders.Count == 0;
             return report;
         }

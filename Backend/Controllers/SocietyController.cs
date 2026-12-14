@@ -162,6 +162,9 @@ namespace JeevikaERP.Controllers
                 var newId = Convert.ToInt32(cmd.ExecuteScalar());
 
                 // Auto-create user's selected Starting Financial Year for this new society
+                string? createdFyLabel = null;
+                DateTime? createdFyStart = null;
+                DateTime? createdFyEnd = null;
                 if (!string.IsNullOrWhiteSpace(model.StartingYear))
                 {
                     var fyLabel = model.StartingYear.Trim();
@@ -187,6 +190,10 @@ namespace JeevikaERP.Controllers
                     fyCmd.Parameters.AddWithValue("@start", fyStart);
                     fyCmd.Parameters.AddWithValue("@end",   fyEnd);
                     fyCmd.ExecuteNonQuery();
+
+                    createdFyLabel = fyLabel;
+                    createdFyStart = fyStart;
+                    createdFyEnd   = fyEnd;
                 }
 
                 // Auto-seed independent default Groups & Accounts for this new society with 0 balances
@@ -197,44 +204,85 @@ namespace JeevikaERP.Controllers
                 }
                 catch { }
 
-                // Auto-initialize 3-tier SQLite Society Core storage, folder hierarchy & metadata
+                // Auto-initialize 3-tier SQLite Society Core storage, starting FY database, folder hierarchy & metadata
                 bool storageInitialized = false;
+                bool fyStorageInitialized = false;
                 string? storageFolder = null;
+                string? fyStorageCode = null;
                 string? storageError = null;
                 try
                 {
                     var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                     var existing = mgr.Registry.ListSocieties()
                         .FirstOrDefault(s => string.Equals(s.SocietyCode, codeTrim, StringComparison.OrdinalIgnoreCase));
+                    int sqliteSocId;
                     if (existing != null)
                     {
                         mgr.EnsureExistingSocietyStructure(existing.SocietyId);
+                        sqliteSocId = existing.SocietyId;
                         storageFolder = existing.RelativeFolderPath;
                         storageInitialized = true;
                     }
                     else
                     {
                         var init = mgr.RegisterAndInitializeSociety(codeTrim, model.SocietyName.Trim(), model.RegistrationNo);
+                        sqliteSocId = init.SocietyId;
                         storageFolder = init.RelativeFolderPath;
                         storageInitialized = true;
+                    }
+
+                    // Ensure Starting Financial Year DB and all module/sub-module folders are created immediately
+                    if (!string.IsNullOrWhiteSpace(createdFyLabel) && createdFyStart.HasValue && createdFyEnd.HasValue)
+                    {
+                        var normFy = JeevikaERP.Database.Foundation.DatabasePathResolver.NormalizeFyCode(
+                            $"{createdFyStart.Value:yyyy}_{createdFyEnd.Value:yy}");
+                        var existingFy = mgr.Registry.GetDatabaseEntry(
+                            JeevikaERP.Database.Foundation.DatabaseTier.FinancialYear, sqliteSocId, normFy);
+                        if (existingFy != null)
+                        {
+                            mgr.EnsureExistingFinancialYearStructure(sqliteSocId, normFy);
+                            fyStorageCode = normFy;
+                            fyStorageInitialized = true;
+                        }
+                        else
+                        {
+                            var fyInit = mgr.CreateFinancialYearDatabase(
+                                sqliteSocId, normFy, createdFyLabel,
+                                createdFyStart.Value.ToString("yyyy-MM-dd"),
+                                createdFyEnd.Value.ToString("yyyy-MM-dd"),
+                                setActive: true);
+                            fyStorageCode = fyInit.NormalizedFyCode;
+                            fyStorageInitialized = true;
+                        }
+                    }
+
+                    // Write read-only data.json snapshots into all module & sub-module folders
+                    try
+                    {
+                        new JeevikaERP.Database.ExportImport.ModuleSnapshotExporter(mgr).ExportAll(sqliteSocId, fyStorageCode);
+                    }
+                    catch (Exception snapEx)
+                    {
+                        Console.WriteLine($"[SocietyController] Snapshot export warning for '{codeTrim}': {snapEx.Message}");
                     }
                 }
                 catch (Exception storageEx)
                 {
-                    storageInitialized = false;
                     storageError = storageEx.Message;
-                    Console.WriteLine($"[SocietyController] Storage initialization failed for '{codeTrim}': {storageEx.Message}");
+                    Console.WriteLine($"[SocietyController] Storage initialization failed for '{codeTrim}': {storageEx}");
                 }
 
                 return Ok(new
                 {
                     success = true,
-                    message = storageInitialized
-                        ? "Society created and local storage initialized successfully."
-                        : $"Society created, but local storage initialization failed: {storageError}",
+                    message = storageInitialized && (string.IsNullOrWhiteSpace(createdFyLabel) || fyStorageInitialized)
+                        ? "Society created and local storage (including Financial Year module folders) initialized successfully."
+                        : $"Society created, but local storage initialization was incomplete: {storageError ?? "Financial Year folder was not initialized."}",
                     societyId = newId,
                     storageInitialized,
                     storageFolder,
+                    fyStorageInitialized,
+                    fyCode = fyStorageCode,
                     storageError
                 });
             }

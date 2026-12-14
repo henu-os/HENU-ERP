@@ -27,6 +27,7 @@ namespace JeevikaERP.Database.Foundation
     {
         private static IHubContext<CommunicationHub>? _hub;
         private static readonly ConcurrentDictionary<int, long> _societyVersions = new();
+        private static readonly ConcurrentDictionary<string, DateTime> _lastAppWriteUtc = new(StringComparer.OrdinalIgnoreCase);
 
         public static void Configure(IHubContext<CommunicationHub> hubContext)
         {
@@ -35,6 +36,14 @@ namespace JeevikaERP.Database.Foundation
 
         public static long GetCurrentVersion(int societyId) =>
             _societyVersions.TryGetValue(societyId, out var v) ? v : 0L;
+
+        public static bool WasRecentlyWrittenByApp(int societyId, string? fyCode, TimeSpan window)
+        {
+            var key = $"{societyId}:{fyCode ?? ""}";
+            if (_lastAppWriteUtc.TryGetValue(key, out var dt))
+                return (DateTime.UtcNow - dt) <= window;
+            return false;
+        }
 
         /// <summary>
         /// Must be invoked ONLY after the underlying SQLite transaction has committed.
@@ -48,6 +57,13 @@ namespace JeevikaERP.Database.Foundation
             string entityId,
             string operationType)
         {
+            if (!string.Equals(moduleId, "EXTERNAL_SQLITE", StringComparison.OrdinalIgnoreCase))
+            {
+                _lastAppWriteUtc[$"{societyId}:{fyCode ?? ""}"] = DateTime.UtcNow;
+                if (!string.IsNullOrWhiteSpace(fyCode))
+                    _lastAppWriteUtc[$"{societyId}:"] = DateTime.UtcNow;
+            }
+
             long version = _societyVersions.AddOrUpdate(societyId, 1L, (_, prev) => prev + 1L);
             var evt = new DataChangedEvent
             {
