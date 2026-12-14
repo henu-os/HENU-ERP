@@ -1,15 +1,19 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — AccountController
-// GET    /api/accounts?societyId=X  → list accounts for society (auto-seeds defaults if empty)
-// GET    /api/accounts/{id}        → get single account
-// POST   /api/accounts             → create account
-// PUT    /api/accounts/{id}        → update account
-// DELETE /api/accounts/{id}        → soft-delete account (protects default accounts)
+// JEEVIKA ERP v2 — AccountController (SQLite Financial Year)
+// GET    /api/accounts?societyId=X&groupId=Y&fyCode=FY_YYYY_YY
+// GET    /api/accounts/{id}?societyId=X&fyCode=FY_YYYY_YY
+// POST   /api/accounts
+// PUT    /api/accounts/{id}
+// DELETE /api/accounts/{id}?societyId=X&fyCode=FY_YYYY_YY
+// POST   /api/accounts/restore/{id}?societyId=X&fyCode=FY_YYYY_YY
+// POST   /api/accounts/restore-by-name
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Npgsql;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -18,10 +22,8 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class AccountController : ControllerBase
     {
-        // Default standard ledger accounts for society chart of accounts
         private static readonly (string code, string name, string groupName, int mainId)[] DefaultAccounts = new[]
         {
-            // Income
             ("INC-1001", "Property Tax", "Rent & Taxes", 3),
             ("INC-1002", "Water Charges", "Rent & Taxes", 3),
             ("INC-1003", "Electricity Charges", "Rent & Taxes", 3),
@@ -37,7 +39,6 @@ namespace JeevikaERP.Controllers
             ("INC-1013", "Sale of Scrap", "Other Sources", 3),
             ("INC-1999", "Excess of Expenditure over Income", "Other Sources", 3),
 
-            // Expenditure
             ("EXP-1001", "Property Tax Exp.", "Rent, Rates & Taxes", 4),
             ("EXP-1002", "Water Charges Exp.", "Rent, Rates & Taxes", 4),
             ("EXP-1003", "Electricity Charges Exp.", "Rent, Rates & Taxes", 4),
@@ -68,7 +69,6 @@ namespace JeevikaERP.Controllers
             ("EXP-1028", "Depreciation", "Others", 4),
             ("EXP-1999", "Excess of Income over Expenditure", "Others", 4),
 
-            // Assets
             ("ASS-1001", "Cash in Hand", "Cash & Bank Balance", 1),
             ("ASS-1002", "The M.D C.C. Bank A/C No.", "Cash & Bank Balance", 1),
             ("ASS-1003", "The Saraswat Bank A/C No.", "Cash & Bank Balance", 1),
@@ -100,7 +100,6 @@ namespace JeevikaERP.Controllers
             ("ASS-1029", "Input IGST", "INPUT GST", 1),
             ("ASS-1999", "INCOME & EXPENDITURE A/C", "Income & Expenditure", 1),
 
-            // Liabilities
             ("LIA-1001", "Paidup Share Capital", "Issued, Sub. & Paid Up Captial", 2),
             ("LIA-1002", "Reserve Fund", "Reserve Fund", 2),
             ("LIA-1003", "Common Amenity Fund", "Ammenity Fund", 2),
@@ -128,71 +127,62 @@ namespace JeevikaERP.Controllers
             ("LIA-1999", "INCOME & EXPENDITURE A/C", "Income & Expenditure", 2)
         };
 
-        // ── GET /api/accounts?societyId=X ───────────────────────
+        private static string MainIdToType(int mainId) => mainId switch
+        {
+            1 => "ASSET",
+            2 => "LIABILITY",
+            3 => "INCOME",
+            4 => "EXPENSE",
+            _ => "ASSET"
+        };
+
+        private static int NatureToMainId(string? nature, string? mainGroup)
+        {
+            if (int.TryParse(mainGroup, out var parsed) && parsed is >= 1 and <= 4) return parsed;
+            return (nature ?? "").Trim().ToUpperInvariant() switch
+            {
+                "LIABILITY" => 2,
+                "INCOME" => 3,
+                "EXPENSE" or "EXPENDITURE" => 4,
+                _ => 1
+            };
+        }
+
         [HttpGet]
         [AllowAnonymous]
-        public IActionResult GetAll([FromQuery] int societyId = 0, [FromQuery] int? groupId = null, [FromQuery] int fyId = 0)
+        public IActionResult GetAll([FromQuery] int societyId = 0, [FromQuery] int? groupId = null, [FromQuery] int fyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0)
+                return Ok(new { success = true, data = new List<object>(), count = 0 });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                if (societyId <= 0)
-                    return Ok(new { success = true, data = new List<object>(), count = 0 });
-
-                // Auto seed default accounts for society if missing
-                EnsureDefaultAccounts(conn, societyId);
-
-                if (fyId <= 0)
-                {
-                    using var fyCmd = conn.CreateCommand();
-                    fyCmd.CommandText = "SELECT FYId FROM jeevika_erp.financialyear WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY FYId DESC LIMIT 1";
-                    fyCmd.Parameters.AddWithValue("@sid", societyId);
-                    var fRes = fyCmd.ExecuteScalar();
-                    if (fRes != null && fRes != DBNull.Value) fyId = Convert.ToInt32(fRes);
-                }
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ACCOUNT_LIST");
+                EnsureDefaultAccounts(conn);
 
                 using var cmd = conn.CreateCommand();
-                var sql = @"
-                    SELECT a.AccountId, a.SocietyId, a.AccCode, a.AccName, a.AccMarName, a.AccBSName,
-                           a.GroupId, g.GrpName, a.GrpMainId,
-                           COALESCE(ob.OpenBal, a.OpBal, 0) AS OpBal,
-                           COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS OpDrCr,
-                           a.PrBal, a.PrDrCr,
-                           a.ClBal, a.DepAnnual, a.DepHalf, a.AccAddress, a.AccPAN, a.AccTAN,
-                           a.GSTIN, a.Mobile, a.Mobile2, a.Email, a.TdsRate, a.TdsSection,
-                           a.ParentAccountId, a.AssetId, a.AccountSubType,
-
-                            a.IsDefault, a.IsDeleted, a.CreatedAt
-                    FROM jeevika_erp.SocAccount a
-                    LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
-                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                    WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE";
-
+                var grpFilter = groupId.HasValue && groupId.Value > 0 ? "AND a.GroupId = @gid" : "";
+                cmd.CommandText = $@"
+                    SELECT a.AccountId, a.AccountUid, a.GroupId, a.AccountCode, a.AccountName, a.AccountType,
+                           a.IsBankOrCash, a.IsActive, a.IsDeleted, a.BalanceSheetName, a.OpeningBalance, a.DrCrNature,
+                           a.PrevYearBalance, a.PrevYearDrCr, a.DepAnnualRate, a.DepHalfYearRate,
+                           a.Address, a.Contact1, a.Contact2, a.Email, a.PanNo, a.TanNo, a.GstNo,
+                           a.TdsSection, a.TdsRate, a.IsDefaultAccount, a.UpdatedAtUtc,
+                           COALESCE(g.GroupName, '') AS GroupName, COALESCE(g.Nature, a.AccountType) AS GroupNature, COALESCE(g.MainGroup, '') AS MainGroup
+                    FROM SocAccount a
+                    LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                    WHERE a.IsDeleted = 0 {grpFilter}
+                    ORDER BY a.AccountCode, a.AccountName;";
                 if (groupId.HasValue && groupId.Value > 0)
-                {
-                    sql += " AND a.GroupId = @gid";
                     cmd.Parameters.AddWithValue("@gid", groupId.Value);
-                }
-
-                sql += @" ORDER BY 
-                            CASE a.GrpMainId 
-                                WHEN 3 THEN 1 -- Income
-                                WHEN 4 THEN 2 -- Expenditure
-                                WHEN 1 THEN 3 -- Asset
-                                WHEN 2 THEN 4 -- Liability
-                                ELSE 5 
-                            END, a.AccCode, a.AccName";
-
-                cmd.CommandText = sql;
-                cmd.Parameters.AddWithValue("@sid", societyId);
-                cmd.Parameters.AddWithValue("@fyid", fyId);
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
-                while (r.Read()) list.Add(MapAccount(r));
+                while (r.Read()) list.Add(MapAccount(r, societyId));
 
-                return Ok(new { success = true, data = list, count = list.Count });
+                return Ok(new { success = true, data = list, count = list.Count, fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -200,52 +190,33 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── GET /api/accounts/{id} ───────────────────────────────
         [HttpGet("{id:int}")]
-        public IActionResult GetById(int id, [FromQuery] int fyId = 0)
+        public IActionResult GetById(int id, [FromQuery] int societyId = 0, [FromQuery] int fyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-                if (fyId <= 0)
-                {
-                    using var sCmd = conn.CreateCommand();
-                    sCmd.CommandText = @"
-                        SELECT f.FYId 
-                        FROM jeevika_erp.SocAccount a
-                        JOIN jeevika_erp.financialyear f ON a.SocietyId = f.SocietyId AND f.IsActive = TRUE
-                        WHERE a.AccountId = @id
-                        ORDER BY f.FYId DESC LIMIT 1";
-                    sCmd.Parameters.AddWithValue("@id", id);
-                    var fRes = sCmd.ExecuteScalar();
-                    if (fRes != null && fRes != DBNull.Value) fyId = Convert.ToInt32(fRes);
-                }
-
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ACCOUNT_GET");
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT a.AccountId, a.SocietyId, a.AccCode, a.AccName, a.AccMarName, a.AccBSName,
-                           a.GroupId, g.GrpName, a.GrpMainId,
-                           COALESCE(ob.OpenBal, a.OpBal, 0) AS OpBal,
-                           COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS OpDrCr,
-                           a.PrBal, a.PrDrCr,
-                           a.ClBal, a.DepAnnual, a.DepHalf, a.AccAddress, a.AccPAN, a.AccTAN,
-                           a.GSTIN, a.Mobile, a.Mobile2, a.Email, a.TdsRate, a.TdsSection,
-                           a.ParentAccountId, a.AssetId, a.AccountSubType,
-
-                            a.IsDefault, a.IsDeleted, a.CreatedAt
-                    FROM jeevika_erp.SocAccount a
-                    LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
-                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                    WHERE a.AccountId = @id AND a.IsDeleted = FALSE
-                    LIMIT 1";
+                    SELECT a.AccountId, a.AccountUid, a.GroupId, a.AccountCode, a.AccountName, a.AccountType,
+                           a.IsBankOrCash, a.IsActive, a.IsDeleted, a.BalanceSheetName, a.OpeningBalance, a.DrCrNature,
+                           a.PrevYearBalance, a.PrevYearDrCr, a.DepAnnualRate, a.DepHalfYearRate,
+                           a.Address, a.Contact1, a.Contact2, a.Email, a.PanNo, a.TanNo, a.GstNo,
+                           a.TdsSection, a.TdsRate, a.IsDefaultAccount, a.UpdatedAtUtc,
+                           COALESCE(g.GroupName, '') AS GroupName, COALESCE(g.Nature, a.AccountType) AS GroupNature, COALESCE(g.MainGroup, '') AS MainGroup
+                    FROM SocAccount a
+                    LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                    WHERE a.AccountId = @id AND a.IsDeleted = 0 LIMIT 1;";
                 cmd.Parameters.AddWithValue("@id", id);
-                cmd.Parameters.AddWithValue("@fyid", fyId);
 
                 using var r = cmd.ExecuteReader();
-                if (!r.Read())
-                    return NotFound(new { success = false, message = "Account not found." });
+                if (!r.Read()) return NotFound(new { success = false, message = "Account not found." });
 
-                return Ok(new { success = true, data = MapAccount(r) });
+                return Ok(new { success = true, data = MapAccount(r, societyId) });
             }
             catch (Exception ex)
             {
@@ -253,85 +224,43 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── POST /api/accounts ───────────────────────────────────
         [HttpPost]
         public IActionResult Create([FromBody] AccountModel model)
         {
-            if (string.IsNullOrWhiteSpace(model.AccName))
-                return BadRequest(new { success = false, message = "AccName is required." });
+            if (model.SocietyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+            if (string.IsNullOrWhiteSpace(model.AccCode) || string.IsNullOrWhiteSpace(model.AccName))
+                return BadRequest(new { success = false, message = "AccCode and AccName are required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                if (model.SocietyId <= 0)
-                    return BadRequest(new { success = false, message = "societyId is required." });
-                int sid = model.SocietyId;
-
-                if (string.IsNullOrWhiteSpace(model.AccCode))
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, model.FyCode);
+                int newId;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "ACCOUNT_CREATE"))
+                using (var cmd = conn.CreateCommand())
                 {
-                    model.AccCode = AutoGenerateAccountCode(conn, sid, model.GrpMainId);
-                }
-
-                if (string.IsNullOrWhiteSpace(model.AccBSName))
-                {
-                    model.AccBSName = model.AccName;
-                }
-
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    INSERT INTO jeevika_erp.SocAccount
-                        (SocietyId, AccCode, AccName, AccMarName, AccBSName, GroupId, GrpMainId,
-                         OpBal, OpDrCr, PrBal, PrDrCr, ClBal, DepAnnual, DepHalf, AccAddress,
-                         AccPAN, AccTAN, GSTIN, Mobile, Mobile2, Email, TdsRate, TdsSection,
-                         IsDefault, IsDeleted, CreatedAt)
-                    VALUES
-                        (@sid, @code, @name, @marname, @bsname, @groupId, @mainId,
-                         @opbal, @drcr, @prbal, @prdrcr, @clbal, @depAnn, @depHalf, @addr,
-                         @pan, @tan, @gst, @mobile, @mobile2, @email, @tdsRate, @tdsSec,
-                         FALSE, FALSE, NOW())
-                    RETURNING AccountId";
-
-                AddAccountParams(cmd, model);
-
-                var newId = Convert.ToInt32(cmd.ExecuteScalar());
-
-                // Auto-sync into SocOpeningBalance for active Financial Year
-                int fyId = model.FYId.GetValueOrDefault(0);
-                if (fyId <= 0 && sid > 0)
-                {
-                    using var fyCmd = conn.CreateCommand();
-                    fyCmd.CommandText = "SELECT FYId FROM jeevika_erp.financialyear WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY FYId DESC LIMIT 1";
-                    fyCmd.Parameters.AddWithValue("@sid", sid);
-                    var fRes = fyCmd.ExecuteScalar();
-                    if (fRes != null && fRes != DBNull.Value) fyId = Convert.ToInt32(fRes);
-                }
-
-                if (fyId > 0 && newId > 0)
-                {
-                    using var obCmd = conn.CreateCommand();
-                    obCmd.CommandText = @"
-                        INSERT INTO jeevika_erp.SocOpeningBalance
-                            (SocietyId, FYId, AccountId, OpenBal, DrCr, EntryDate)
+                    cmd.CommandText = @"
+                        INSERT INTO SocAccount
+                            (AccountUid, GroupId, AccountCode, AccountName, AccountType, IsBankOrCash, IsActive, IsDeleted,
+                             BalanceSheetName, OpeningBalance, DrCrNature, PrevYearBalance, PrevYearDrCr,
+                             DepAnnualRate, DepHalfYearRate, Address, Contact1, Contact2, Email, PanNo, TanNo, GstNo,
+                             TdsSection, TdsRate, IsDefaultAccount, UpdatedAtUtc)
                         VALUES
-                            (@sid, @fyid, @accId, @opbal, @drcr, CURRENT_DATE)
-                        ON CONFLICT (SocietyId, FYId, AccountId) DO UPDATE SET
-                            OpenBal   = EXCLUDED.OpenBal,
-                            DrCr      = EXCLUDED.DrCr,
-                            EntryDate = EXCLUDED.EntryDate";
-                    obCmd.Parameters.AddWithValue("@sid", sid);
-                    obCmd.Parameters.AddWithValue("@fyid", fyId);
-                    obCmd.Parameters.AddWithValue("@accId", newId);
-                    obCmd.Parameters.AddWithValue("@opbal", model.OpBal);
-                    obCmd.Parameters.AddWithValue("@drcr", string.IsNullOrWhiteSpace(model.OpDrCr) ? "Dr" : model.OpDrCr);
-                    obCmd.ExecuteNonQuery();
+                            (@uid, @gid, @code, @name, @atype, @bank, 1, 0,
+                             @bsname, @opbal, @drcr, @prbal, @prdrcr,
+                             @depAnn, @depHalf, @addr, @m1, @m2, @email, @pan, @tan, @gst,
+                             @tdsSec, @tdsRate, 0, datetime('now'));
+                        SELECT last_insert_rowid();";
+                    AddAccountParams(cmd, model);
+                    newId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
-                return Ok(new { success = true, message = "Account created successfully.", accountId = newId, accCode = model.AccCode });
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "MASTERS", "SocAccount", newId.ToString(), "CREATE");
+                return Ok(new { success = true, message = "Account created successfully.", accountId = newId });
             }
-            catch (PostgresException ex) when (ex.SqlState == "23505")
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
             {
-                return Conflict(new { success = false, message = "Account code already exists in this society." });
+                return Conflict(new { success = false, message = "Account code already exists in this financial year." });
             }
             catch (Exception ex)
             {
@@ -339,87 +268,51 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── PUT /api/accounts/{id} ───────────────────────────────
         [HttpPut("{id:int}")]
         public IActionResult Update(int id, [FromBody] AccountModel model)
         {
+            if (model.SocietyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    UPDATE jeevika_erp.SocAccount SET
-                        AccCode    = @code,
-                        AccName    = @name,
-                        AccMarName = @marname,
-                        AccBSName  = @bsname,
-                        GroupId    = @groupId,
-                        GrpMainId  = @mainId,
-                        OpBal      = @opbal,
-                        OpDrCr     = @drcr,
-                        PrBal      = @prbal,
-                        PrDrCr     = @prdrcr,
-                        DepAnnual  = @depAnn,
-                        DepHalf    = @depHalf,
-                        AccAddress = @addr,
-                        AccPAN     = @pan,
-                        AccTAN     = @tan,
-                        GSTIN      = @gst,
-                        Mobile     = @mobile,
-                        Mobile2    = @mobile2,
-                        Email      = @email,
-                        TdsRate    = @tdsRate,
-                        TdsSection = @tdsSec
-                    WHERE AccountId = @id AND IsDeleted = FALSE";
-
-                AddAccountParams(cmd, model);
-                cmd.Parameters.AddWithValue("@id", id);
-
-                var rows = cmd.ExecuteNonQuery();
-                if (rows == 0)
-                    return NotFound(new { success = false, message = "Account not found." });
-
-                // Auto-sync into SocOpeningBalance for active Financial Year
-                int sid = model.SocietyId;
-                if (sid <= 0)
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, model.FyCode);
+                int rows;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "ACCOUNT_UPDATE"))
+                using (var cmd = conn.CreateCommand())
                 {
-                    using var sCmd = conn.CreateCommand();
-                    sCmd.CommandText = "SELECT SocietyId FROM jeevika_erp.SocAccount WHERE AccountId = @id LIMIT 1";
-                    sCmd.Parameters.AddWithValue("@id", id);
-                    var sRes = sCmd.ExecuteScalar();
-                    if (sRes != null && sRes != DBNull.Value) sid = Convert.ToInt32(sRes);
+                    cmd.CommandText = @"
+                        UPDATE SocAccount SET
+                            GroupId          = @gid,
+                            AccountCode      = @code,
+                            AccountName      = @name,
+                            AccountType      = @atype,
+                            IsBankOrCash     = @bank,
+                            BalanceSheetName = @bsname,
+                            OpeningBalance   = @opbal,
+                            DrCrNature       = @drcr,
+                            PrevYearBalance  = @prbal,
+                            PrevYearDrCr     = @prdrcr,
+                            DepAnnualRate    = @depAnn,
+                            DepHalfYearRate  = @depHalf,
+                            Address          = @addr,
+                            Contact1         = @m1,
+                            Contact2         = @m2,
+                            Email            = @email,
+                            PanNo            = @pan,
+                            TanNo            = @tan,
+                            GstNo            = @gst,
+                            TdsSection       = @tdsSec,
+                            TdsRate          = @tdsRate,
+                            UpdatedAtUtc     = datetime('now')
+                        WHERE AccountId = @id AND IsDeleted = 0;";
+                    AddAccountParams(cmd, model);
+                    cmd.Parameters.AddWithValue("@id", id);
+                    rows = cmd.ExecuteNonQuery();
                 }
 
-                int fyId = model.FYId.GetValueOrDefault(0);
-                if (fyId <= 0 && sid > 0)
-                {
-                    using var fyCmd = conn.CreateCommand();
-                    fyCmd.CommandText = "SELECT FYId FROM jeevika_erp.financialyear WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY FYId DESC LIMIT 1";
-                    fyCmd.Parameters.AddWithValue("@sid", sid);
-                    var fRes = fyCmd.ExecuteScalar();
-                    if (fRes != null && fRes != DBNull.Value) fyId = Convert.ToInt32(fRes);
-                }
-
-                if (fyId > 0)
-                {
-                    using var obCmd = conn.CreateCommand();
-                    obCmd.CommandText = @"
-                        INSERT INTO jeevika_erp.SocOpeningBalance
-                            (SocietyId, FYId, AccountId, OpenBal, DrCr, EntryDate)
-                        VALUES
-                            (@sid, @fyid, @accId, @opbal, @drcr, CURRENT_DATE)
-                        ON CONFLICT (SocietyId, FYId, AccountId) DO UPDATE SET
-                            OpenBal   = EXCLUDED.OpenBal,
-                            DrCr      = EXCLUDED.DrCr,
-                            EntryDate = EXCLUDED.EntryDate";
-                    obCmd.Parameters.AddWithValue("@sid", sid);
-                    obCmd.Parameters.AddWithValue("@fyid", fyId);
-                    obCmd.Parameters.AddWithValue("@accId", id);
-                    obCmd.Parameters.AddWithValue("@opbal", model.OpBal);
-                    obCmd.Parameters.AddWithValue("@drcr", string.IsNullOrWhiteSpace(model.OpDrCr) ? "Dr" : model.OpDrCr);
-                    obCmd.ExecuteNonQuery();
-                }
-
+                if (rows == 0) return NotFound(new { success = false, message = "Account not found." });
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "MASTERS", "SocAccount", id.ToString(), "UPDATE");
                 return Ok(new { success = true, message = "Account updated successfully." });
             }
             catch (Exception ex)
@@ -428,152 +321,35 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── DELETE /api/accounts/{id} ────────────────────────────
         [HttpDelete("{id:int}")]
-        public IActionResult Delete(int id)
+        public IActionResult Delete(int id, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                // 1. Fetch Account Details
-                using var getCmd = conn.CreateCommand();
-                getCmd.CommandText = "SELECT AccCode, AccName, SocietyId, IsDefault FROM jeevika_erp.SocAccount WHERE AccountId = @id AND IsDeleted = FALSE";
-                getCmd.Parameters.AddWithValue("@id", id);
-                string accCode = "";
-                string accName = "";
-                int societyId = 0;
-                bool isDefault = false;
-
-                using (var r = getCmd.ExecuteReader())
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ACCOUNT_DELETE"))
                 {
-                    if (!r.Read())
-                        return NotFound(new { success = false, message = "Account not found or already deleted." });
-
-                    accCode   = r["AccCode"].ToString() ?? "";
-                    accName   = r["AccName"].ToString() ?? "";
-                    societyId = Convert.ToInt32(r["SocietyId"]);
-                    isDefault = Convert.ToBoolean(r["IsDefault"]);
-                }
-
-                // Check default flag
-                if (isDefault)
-                    return BadRequest(new { success = false, message = $"System default account '{accName}' ({accCode}) cannot be deleted." });
-
-                var conflicts = new List<string>();
-
-                // 2. Check line items in Voucher Details (Payment Entry, Other Receipt, JV, Contra, Purchase Order, etc.)
-                using (var checkVoucher = conn.CreateCommand())
-                {
-                    checkVoucher.CommandText = @"
-                        SELECT vh.VoucherType, COUNT(*) AS TxCount
-                        FROM jeevika_erp.SocVoucherDetail vd
-                        JOIN jeevika_erp.SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId
-                        WHERE (vd.AccountId = @id OR vd.AccountCode = @code OR vd.AccountName ILIKE @name) AND vh.IsDeleted = FALSE
-                        GROUP BY vh.VoucherType";
-                    checkVoucher.Parameters.AddWithValue("@id", id);
-                    checkVoucher.Parameters.AddWithValue("@code", accCode);
-                    checkVoucher.Parameters.AddWithValue("@name", accName);
-
-                    using var r = checkVoucher.ExecuteReader();
-                    while (r.Read())
+                    using (var chk = conn.CreateCommand())
                     {
-                        var vType = r["VoucherType"]?.ToString() ?? "General Voucher";
-                        var count = Convert.ToInt64(r["TxCount"]);
-                        conflicts.Add($"{count} entry/entries in {vType}");
+                        chk.CommandText = "SELECT IsDefaultAccount FROM SocAccount WHERE AccountId = @id AND IsDeleted = 0;";
+                        chk.Parameters.AddWithValue("@id", id);
+                        var obj = chk.ExecuteScalar();
+                        if (obj == null) return NotFound(new { success = false, message = "Account not found." });
+                        if (Convert.ToInt32(obj) != 0)
+                            return BadRequest(new { success = false, message = "Default system accounts cannot be deleted." });
                     }
+
+                    using var del = conn.CreateCommand();
+                    del.CommandText = "UPDATE SocAccount SET IsDeleted = 1, IsActive = 0, UpdatedAtUtc = datetime('now') WHERE AccountId = @id;";
+                    del.Parameters.AddWithValue("@id", id);
+                    del.ExecuteNonQuery();
                 }
 
-                // 3. Check Cash/Bank header account references (Payment, Receipt, Contra, etc.)
-                using (var checkHeader = conn.CreateCommand())
-                {
-                    checkHeader.CommandText = @"
-                        SELECT vh.VoucherType, COUNT(*) AS TxCount
-                        FROM jeevika_erp.SocVoucherHeader vh
-                        WHERE (vh.CashBankCode = @code OR vh.CashBankName ILIKE @name) AND vh.IsDeleted = FALSE
-                        GROUP BY vh.VoucherType";
-                    checkHeader.Parameters.AddWithValue("@code", accCode);
-                    checkHeader.Parameters.AddWithValue("@name", accName);
-
-                    using var r = checkHeader.ExecuteReader();
-                    while (r.Read())
-                    {
-                        var vType = r["VoucherType"]?.ToString() ?? "Voucher";
-                        var count = Convert.ToInt64(r["TxCount"]);
-                        conflicts.Add($"{count} entry/entries as Cash/Bank ledger in {vType}");
-                    }
-                }
-
-                // 4. Check if account is configured as charge head in Bill Type Master
-                using (var checkBillHead = conn.CreateCommand())
-                {
-                    checkBillHead.CommandText = @"
-                        SELECT bt.BillTypeName, COUNT(*) AS Cnt
-                        FROM jeevika_erp.SocBillTypeHead h
-                        JOIN jeevika_erp.SocBillType bt ON h.BillTypeId = bt.BillTypeId
-                        WHERE bt.SocietyId = @sid AND (h.AccountCode = @code OR h.AccountName ILIKE @name) AND bt.IsActive = TRUE
-                        GROUP BY bt.BillTypeName";
-                    checkBillHead.Parameters.AddWithValue("@sid",  societyId);
-                    checkBillHead.Parameters.AddWithValue("@code", accCode);
-                    checkBillHead.Parameters.AddWithValue("@name", accName);
-
-                    using var r = checkBillHead.ExecuteReader();
-                    while (r.Read())
-                    {
-                        var bName = r["BillTypeName"]?.ToString() ?? "Bill Type";
-                        conflicts.Add($"Configured as charge head in Bill Type '{bName}'");
-                    }
-                }
-
-                // 5. Check if member billing transactions / matrices exist for this account
-                using (var checkBillItems = conn.CreateCommand())
-                {
-                    checkBillItems.CommandText = @"
-                        SELECT COUNT(*) 
-                        FROM jeevika_erp.SocMemberBillItem mbi
-                        JOIN jeevika_erp.SocMemberBill mb ON mbi.BillId = mb.BillId
-                        WHERE (mbi.AccountCode = @code OR mbi.AccountName ILIKE @name) AND mb.IsDeleted = FALSE";
-                    checkBillItems.Parameters.AddWithValue("@code", accCode);
-                    checkBillItems.Parameters.AddWithValue("@name", accName);
-                    var billItemCount = Convert.ToInt64(checkBillItems.ExecuteScalar() ?? 0L);
-                    if (billItemCount > 0)
-                    {
-                        conflicts.Add($"{billItemCount} generated bill item(s) in Member Bills");
-                    }
-                }
-
-                using (var checkMatrix = conn.CreateCommand())
-                {
-                    checkMatrix.CommandText = "SELECT COUNT(*) FROM jeevika_erp.SocBillingMatrix WHERE SocietyId = @sid AND AccountCode = @code AND Amount > 0";
-                    checkMatrix.Parameters.AddWithValue("@sid", societyId);
-                    checkMatrix.Parameters.AddWithValue("@code", accCode);
-                    var matrixCount = Convert.ToInt64(checkMatrix.ExecuteScalar() ?? 0L);
-                    if (matrixCount > 0)
-                    {
-                        conflicts.Add($"{matrixCount} active entry/entries in Billing Matrix Master");
-                    }
-                }
-
-                if (conflicts.Count > 0)
-                {
-                    var details = string.Join("; ", conflicts);
-                    return Conflict(new
-                    {
-                        success = false,
-                        message = $"Cannot delete '{accName}' ({accCode}) because active references exist: {details}. Please delete or remove these entries first."
-                    });
-                }
-
-                // 5. Perform Safe Soft-Delete
-                using var delCmd = conn.CreateCommand();
-                delCmd.CommandText = "UPDATE jeevika_erp.SocAccount SET IsDeleted = TRUE WHERE AccountId = @id AND IsDeleted = FALSE";
-                delCmd.Parameters.AddWithValue("@id", id);
-
-                var rows = delCmd.ExecuteNonQuery();
-                if (rows == 0)
-                    return NotFound(new { success = false, message = "Account not found." });
-
-                return Ok(new { success = true, message = $"Account '{accName}' ({accCode}) deleted successfully." });
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "MASTERS", "SocAccount", id.ToString(), "DELETE");
+                return Ok(new { success = true, message = "Account deleted successfully." });
             }
             catch (Exception ex)
             {
@@ -581,24 +357,26 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── POST /api/accounts/restore/{id} ──────────────────────
         [HttpPost("restore/{id:int}")]
-        public IActionResult Restore(int id)
+        public IActionResult Restore(int id, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "UPDATE jeevika_erp.SocAccount SET IsDeleted = FALSE WHERE AccountId = @id RETURNING AccName, AccCode";
-                cmd.Parameters.AddWithValue("@id", id);
-                using var r = cmd.ExecuteReader();
-                if (r.Read())
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ACCOUNT_RESTORE"))
+                using (var cmd = conn.CreateCommand())
                 {
-                    var name = r["AccName"]?.ToString();
-                    var code = r["AccCode"]?.ToString();
-                    return Ok(new { success = true, message = $"Account '{name}' ({code}) restored successfully." });
+                    cmd.CommandText = "UPDATE SocAccount SET IsDeleted = 0, IsActive = 1, UpdatedAtUtc = datetime('now') WHERE AccountId = @id;";
+                    cmd.Parameters.AddWithValue("@id", id);
+                    if (cmd.ExecuteNonQuery() == 0)
+                        return NotFound(new { success = false, message = "Account not found." });
                 }
-                return NotFound(new { success = false, message = "Account not found." });
+
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "MASTERS", "SocAccount", id.ToString(), "UPDATE");
+                return Ok(new { success = true, message = "Account restored successfully." });
             }
             catch (Exception ex)
             {
@@ -606,33 +384,26 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── POST /api/accounts/restore-by-name ────────────────────
         [HttpPost("restore-by-name")]
         public IActionResult RestoreByName([FromBody] AccountModel model)
         {
+            if (model.SocietyId <= 0 || string.IsNullOrWhiteSpace(model.AccName))
+                return BadRequest(new { success = false, message = "SocietyId and AccName are required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    UPDATE jeevika_erp.SocAccount 
-                    SET IsDeleted = FALSE 
-                    WHERE (AccName ILIKE @name OR AccCode ILIKE @code)
-                    RETURNING AccountId, AccName, AccCode";
-                cmd.Parameters.AddWithValue("@name", "%" + (model.AccName ?? "") + "%");
-                cmd.Parameters.AddWithValue("@code", "%" + (model.AccCode ?? "") + "%");
-
-                var restored = new List<object>();
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, model.FyCode);
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "ACCOUNT_RESTORE_NAME"))
+                using (var cmd = conn.CreateCommand())
                 {
-                    restored.Add(new {
-                        id = r["AccountId"],
-                        name = r["AccName"]?.ToString(),
-                        code = r["AccCode"]?.ToString()
-                    });
+                    cmd.CommandText = "UPDATE SocAccount SET IsDeleted = 0, IsActive = 1, UpdatedAtUtc = datetime('now') WHERE LOWER(TRIM(AccountName)) = LOWER(TRIM(@name));";
+                    cmd.Parameters.AddWithValue("@name", model.AccName.Trim());
+                    cmd.ExecuteNonQuery();
                 }
-                return Ok(new { success = true, restoredCount = restored.Count, accounts = restored });
+
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "MASTERS", "SocAccount", model.AccName.Trim(), "UPDATE");
+                return Ok(new { success = true, message = "Account restored." });
             }
             catch (Exception ex)
             {
@@ -640,252 +411,176 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // Designated System Default Accounts that cannot be deleted and show (D)
-        private static readonly HashSet<string> SystemDefaultAccountCodes = new(StringComparer.OrdinalIgnoreCase)
+        public static void EnsureDefaultAccounts(SqliteConnection conn)
         {
-            // Income
-            "INC-1005", "INC-1006", "INC-1007", "INC-1008", "INC-1999",
+            GroupController.EnsureDefaultGroups(conn);
 
-            // Expenditure
-            "EXP-1028", "EXP-1999",
-
-            // Asset
-            "ASS-1025", "ASS-1026", "ASS-1027", "ASS-1028", "ASS-1029", "ASS-1999",
-
-            // Liability
-            "LIA-1001", "LIA-1002", "LIA-1004", "LIA-1020", "LIA-1021", "LIA-1023", "LIA-1032", "LIA-1033", "LIA-1999"
-        };
-
-        // ── Helpers ──────────────────────────────────────────────
-        public static void EnsureDefaultAccounts(NpgsqlConnection conn, int societyId)
-        {
-            if (societyId <= 0) return;
-
-            using var chkSoc = conn.CreateCommand();
-            chkSoc.CommandText = "SELECT COUNT(*) FROM jeevika_erp.SocietyInfo WHERE SocietyId = @sid";
-            chkSoc.Parameters.AddWithValue("@sid", societyId);
-            if (Convert.ToInt64(chkSoc.ExecuteScalar() ?? 0L) == 0) return;
-
-            // Ensure groups exist first
-            GroupController.EnsureDefaultGroups(conn, societyId);
-
-            // Fetch group map: key = $"{GrpMainId}_{GrpName.ToLower()}", fallback key = GrpName.ToLower()
             var grpMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            using (var gCmd = conn.CreateCommand())
+            using (var gc = conn.CreateCommand())
             {
-                gCmd.CommandText = "SELECT GroupId, GrpName, GrpMainId FROM jeevika_erp.SocGroup WHERE SocietyId = @sid AND IsDeleted = FALSE";
-                gCmd.Parameters.AddWithValue("@sid", societyId);
-                using var gr = gCmd.ExecuteReader();
-                while (gr.Read())
-                {
-                    var gId = gr.GetInt32(0);
-                    var gName = gr.GetString(1);
-                    var gMain = gr.GetInt32(2);
-                    grpMap[$"{gMain}_{gName}"] = gId;
-                    if (!grpMap.ContainsKey(gName)) grpMap[gName] = gId;
-                }
+                gc.CommandText = "SELECT GroupId, GroupName FROM SocGroup WHERE IsActive = 1;";
+                using var r = gc.ExecuteReader();
+                while (r.Read()) grpMap[r.GetString(1)] = r.GetInt32(0);
             }
 
+            using var tx = conn.BeginTransaction();
             foreach (var a in DefaultAccounts)
             {
-                int? groupId = null;
-                if (grpMap.TryGetValue($"{a.mainId}_{a.groupName}", out int gid))
-                    groupId = gid;
-                else if (grpMap.TryGetValue(a.groupName, out int gid2))
-                    groupId = gid2;
+                var gid = grpMap.TryGetValue(a.groupName, out var g) ? (object)g : DBNull.Value;
+                var isBank = a.name.Contains("Bank", StringComparison.OrdinalIgnoreCase) || a.name.Contains("Cash", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = @"
+                    INSERT OR IGNORE INTO SocAccount
+                        (AccountUid, GroupId, AccountCode, AccountName, AccountType, IsBankOrCash, IsActive, IsDeleted, BalanceSheetName, IsDefaultAccount, UpdatedAtUtc)
+                    VALUES
+                        (@uid, @gid, @code, @name, @atype, @bank, 1, 0, @name, 1, datetime('now'));";
+                ins.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+                ins.Parameters.AddWithValue("@gid", gid);
+                ins.Parameters.AddWithValue("@code", a.code);
+                ins.Parameters.AddWithValue("@name", a.name);
+                ins.Parameters.AddWithValue("@atype", MainIdToType(a.mainId));
+                ins.Parameters.AddWithValue("@bank", isBank);
+                ins.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
 
-                bool isSysDef = SystemDefaultAccountCodes.Contains(a.code);
-
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
+        [Obsolete("Legacy PostgreSQL shim kept only for unmigrated SocietyController. Remove when SocietyController migrates to SQLite.")]
+        public static void EnsureDefaultAccounts(Npgsql.NpgsqlConnection conn, int societyId)
+        {
+            if (societyId <= 0) return;
+#pragma warning disable CS0618
+            GroupController.EnsureDefaultGroups(conn, societyId);
+#pragma warning restore CS0618
+            foreach (var a in DefaultAccounts)
+            {
+                using var ins = conn.CreateCommand();
+                ins.CommandText = @"
                     INSERT INTO jeevika_erp.SocAccount
-                        (SocietyId, AccCode, AccName, AccBSName, GroupId, GrpMainId,
-                         OpBal, OpDrCr, PrBal, PrDrCr, ClBal, DepAnnual, DepHalf,
-                         IsDefault, IsDeleted, CreatedAt)
-                    SELECT @sid, @code, @name, @name, @gid, @mainId,
-                           0, 'Dr', 0, 'Dr', 0, 0, 0,
-                           @isDef, FALSE, NOW()
+                        (SocietyId, AccCode, AccName, AccBSName, GrpMainId, IsDefault, IsDeleted, CreatedAt)
+                    SELECT @sid, @code, @name, @name, @mainId, TRUE, FALSE, NOW()
                     WHERE NOT EXISTS (
                         SELECT 1 FROM jeevika_erp.SocAccount
-                        WHERE SocietyId = @sid AND LOWER(TRIM(AccCode)) = LOWER(TRIM(@code))
-                    )
-                    ON CONFLICT DO NOTHING;
-
-                    UPDATE jeevika_erp.SocAccount
-                    SET IsDefault = @isDef,
-                        AccName = CASE 
-                            WHEN AccCode IN ('ASS-1027', 'ASS-1028') AND AccName = 'INPUT CGST' THEN 'Input CGST'
-                            WHEN AccCode IN ('ASS-1027', 'ASS-1028') AND AccName = 'INPUT SGST' THEN 'Input SGST'
-                            ELSE AccName 
-                        END,
-                        AccBSName = CASE 
-                            WHEN AccCode IN ('ASS-1027', 'ASS-1028') AND AccBSName = 'INPUT CGST' THEN 'Input CGST'
-                            WHEN AccCode IN ('ASS-1027', 'ASS-1028') AND AccBSName = 'INPUT SGST' THEN 'Input SGST'
-                            ELSE AccBSName 
-                        END,
-                        GroupId = COALESCE(@gid, GroupId),
-                        GrpMainId = @mainId,
-                        IsDeleted = FALSE
-                    WHERE AccountId = (
-                        SELECT AccountId FROM jeevika_erp.SocAccount
-                        WHERE SocietyId = @sid AND LOWER(TRIM(AccCode)) = LOWER(TRIM(@code))
-                        ORDER BY IsDeleted ASC, AccountId DESC
-                        LIMIT 1
-                    );
-                ";
-                cmd.Parameters.AddWithValue("@sid", societyId);
-                cmd.Parameters.AddWithValue("@code", a.code);
-                cmd.Parameters.AddWithValue("@name", a.name);
-                cmd.Parameters.AddWithValue("@gid", (object?)groupId ?? DBNull.Value);
-                cmd.Parameters.AddWithValue("@mainId", a.mainId);
-                cmd.Parameters.AddWithValue("@isDef", isSysDef);
-                cmd.ExecuteNonQuery();
+                        WHERE SocietyId = @sid AND AccCode = @code
+                    );";
+                ins.Parameters.AddWithValue("@sid", societyId);
+                ins.Parameters.AddWithValue("@code", a.code);
+                ins.Parameters.AddWithValue("@name", a.name);
+                ins.Parameters.AddWithValue("@mainId", a.mainId);
+                ins.ExecuteNonQuery();
             }
         }
 
-        private static string AutoGenerateAccountCode(NpgsqlConnection conn, int societyId, int mainId)
+        private static object MapAccount(SqliteDataReader r, int societyId)
         {
-            string pfx = mainId switch
-            {
-                1 => "ASS",
-                2 => "LIA",
-                3 => "INC",
-                4 => "EXP",
-                _ => "ACC"
-            };
+            string S(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? "" : r.GetValue(i)?.ToString() ?? ""; }
+            int I(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0 : Convert.ToInt32(r.GetValue(i)); }
+            decimal D(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0m : Convert.ToDecimal(r.GetValue(i)); }
+            bool B(string col) { var i = r.GetOrdinal(col); return !r.IsDBNull(i) && Convert.ToInt32(r.GetValue(i)) != 0; }
 
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                SELECT AccCode FROM jeevika_erp.SocAccount
-                WHERE SocietyId = @sid AND AccCode LIKE @pfx
-                ORDER BY AccCode DESC";
-            cmd.Parameters.AddWithValue("@sid", societyId);
-            cmd.Parameters.AddWithValue("@pfx", $"{pfx}-%");
-
-            int max = 1000;
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                var codeStr = r.GetString(0);
-                var numPart = codeStr.Replace($"{pfx}-", "").Trim();
-                if (int.TryParse(numPart, out int n))
-                {
-                    // Ignore reserve/closing accounts in 1900+ series (e.g. ASS-1999, LIA-1999)
-                    if (n < 1900 && n > max) max = n;
-                }
-            }
-
-            int next = max + 1;
-            return $"{pfx}-{next}";
-        }
-
-        private static object MapAccount(NpgsqlDataReader r)
-        {
-            T? Get<T>(string col)
-            {
-                try { var v = r[col]; return v == DBNull.Value ? default : (T)Convert.ChangeType(v, typeof(T)); }
-                catch { return default; }
-            }
-            string S(string col) => r[col]?.ToString() ?? "";
-
-            bool isDef = Get<bool>("IsDefault");
-            string code = S("AccCode");
+            var id = I("AccountId");
+            var code = S("AccountCode");
+            var isDef = B("IsDefaultAccount");
+            var gidOrd = r.GetOrdinal("GroupId");
+            int? gid = r.IsDBNull(gidOrd) ? null : Convert.ToInt32(r.GetValue(gidOrd));
+            var mainId = NatureToMainId(S("GroupNature"), S("MainGroup"));
 
             return new
             {
-                socAccId    = Get<int>("AccountId"),
-                accountId   = Get<int>("AccountId"),
-                societyId   = Get<int>("SocietyId"),
-                accCode     = code,
-                _code       = isDef ? $"{code} (D)" : code,
-                accName     = S("AccName"),
-                accMarName  = S("AccMarName"),
-                accBSName   = S("AccBSName"),
-                socSubGroupId = r["GroupId"] == DBNull.Value ? (int?)null : Convert.ToInt32(r["GroupId"]),
-                groupId     = r["GroupId"] == DBNull.Value ? (int?)null : Convert.ToInt32(r["GroupId"]),
-                groupName   = S("GrpName"),
-                grpMainId   = Get<int>("GrpMainId"),
-                opBal       = Get<decimal>("OpBal"),
-                opDrCr      = S("OpDrCr"),
-                prBal       = Get<decimal>("PrBal"),
-                prDrCr      = S("PrDrCr"),
-                clBal       = Get<decimal>("ClBal"),
-                depAnnual   = Get<decimal>("DepAnnual"),
-                depHalf     = Get<decimal>("DepHalf"),
-                accAddress  = S("AccAddress"),
-                accPAN      = S("AccPAN"),
-                accTAN      = S("AccTAN"),
-                gstin       = S("GSTIN"),
-                mobile      = S("Mobile"),
-                mobile2     = S("Mobile2"),
-                email       = S("Email"),
-                tdsRate     = Get<decimal>("TdsRate"),
-                tdsSection  = S("TdsSection"),
-                parentAccountId = r["ParentAccountId"] == DBNull.Value ? (int?)null : Convert.ToInt32(r["ParentAccountId"]),
-                assetId         = r["AssetId"] == DBNull.Value ? (int?)null : Convert.ToInt32(r["AssetId"]),
-                accountSubType  = S("AccountSubType"),
-                isDefault   = isDef,
-                isDeleted   = Get<bool>("IsDeleted"),
-                createdAt   = Get<DateTime>("CreatedAt")
+                accountId = id,
+                societyId,
+                accCode = code,
+                _code = isDef ? $"{code} (D)" : code,
+                accName = S("AccountName"),
+                accMarName = "",
+                accBSName = string.IsNullOrWhiteSpace(S("BalanceSheetName")) ? S("AccountName") : S("BalanceSheetName"),
+                socSubGroupId = gid,
+                groupId = gid,
+                groupName = S("GroupName"),
+                grpMainId = mainId,
+                opBal = D("OpeningBalance"),
+                opDrCr = string.IsNullOrWhiteSpace(S("DrCrNature")) ? "Dr" : S("DrCrNature"),
+                prBal = D("PrevYearBalance"),
+                prDrCr = string.IsNullOrWhiteSpace(S("PrevYearDrCr")) ? "Dr" : S("PrevYearDrCr"),
+                clBal = 0m,
+                depAnnual = D("DepAnnualRate"),
+                depHalf = D("DepHalfYearRate"),
+                accAddress = S("Address"),
+                accPAN = S("PanNo"),
+                accTAN = S("TanNo"),
+                gstin = S("GstNo"),
+                mobile = S("Contact1"),
+                mobile2 = S("Contact2"),
+                email = S("Email"),
+                tdsRate = D("TdsRate"),
+                tdsSection = S("TdsSection"),
+                parentAccountId = (int?)null,
+                assetId = (int?)null,
+                accountSubType = S("AccountType"),
+                isDefault = isDef,
+                isDeleted = B("IsDeleted"),
+                createdAt = S("UpdatedAtUtc")
             };
         }
 
-        private static void AddAccountParams(NpgsqlCommand cmd, AccountModel m)
+        private static void AddAccountParams(SqliteCommand cmd, AccountModel m)
         {
-            cmd.Parameters.AddWithValue("@sid",     m.SocietyId);
-            cmd.Parameters.AddWithValue("@code",    m.AccCode.Trim());
-            cmd.Parameters.AddWithValue("@name",    m.AccName.Trim());
-            cmd.Parameters.AddWithValue("@marname", (object?)m.AccMarName ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@bsname",  string.IsNullOrWhiteSpace(m.AccBSName) ? m.AccName.Trim() : m.AccBSName.Trim());
-            cmd.Parameters.AddWithValue("@groupId", (object?)m.GroupId    ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@mainId",  m.GrpMainId <= 0 ? 1 : m.GrpMainId);
-            cmd.Parameters.AddWithValue("@opbal",   m.OpBal);
-            cmd.Parameters.AddWithValue("@drcr",    string.IsNullOrWhiteSpace(m.OpDrCr) ? "Dr" : m.OpDrCr);
-            cmd.Parameters.AddWithValue("@prbal",   m.PrBal);
-            cmd.Parameters.AddWithValue("@prdrcr",  string.IsNullOrWhiteSpace(m.PrDrCr) ? "Dr" : m.PrDrCr);
-            cmd.Parameters.AddWithValue("@clbal",   m.ClBal);
-            cmd.Parameters.AddWithValue("@depAnn",  m.DepAnnual);
+            var isBank = m.AccName.Contains("Bank", StringComparison.OrdinalIgnoreCase) || m.AccName.Contains("Cash", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            cmd.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+            cmd.Parameters.AddWithValue("@gid", m.GroupId.HasValue ? (object)m.GroupId.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("@code", m.AccCode.Trim());
+            cmd.Parameters.AddWithValue("@name", m.AccName.Trim());
+            cmd.Parameters.AddWithValue("@atype", MainIdToType(m.GrpMainId <= 0 ? 1 : m.GrpMainId));
+            cmd.Parameters.AddWithValue("@bank", isBank);
+            cmd.Parameters.AddWithValue("@bsname", string.IsNullOrWhiteSpace(m.AccBSName) ? m.AccName.Trim() : m.AccBSName.Trim());
+            cmd.Parameters.AddWithValue("@opbal", m.OpBal);
+            cmd.Parameters.AddWithValue("@drcr", string.IsNullOrWhiteSpace(m.OpDrCr) ? "DR" : m.OpDrCr.Trim().ToUpperInvariant());
+            cmd.Parameters.AddWithValue("@prbal", m.PrBal);
+            cmd.Parameters.AddWithValue("@prdrcr", string.IsNullOrWhiteSpace(m.PrDrCr) ? "DR" : m.PrDrCr.Trim().ToUpperInvariant());
+            cmd.Parameters.AddWithValue("@depAnn", m.DepAnnual);
             cmd.Parameters.AddWithValue("@depHalf", m.DepHalf);
-            cmd.Parameters.AddWithValue("@addr",    (object?)m.AccAddress ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@pan",     (object?)m.AccPAN     ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@tan",     (object?)m.AccTAN     ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@gst",     (object?)m.GSTIN      ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@mobile",  (object?)m.Mobile     ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@mobile2", (object?)m.Mobile2    ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@email",   (object?)m.Email      ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@addr", (object?)m.AccAddress ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@m1", (object?)m.Mobile ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@m2", (object?)m.Mobile2 ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@email", (object?)m.Email ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@pan", (object?)m.AccPAN ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@tan", (object?)m.AccTAN ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@gst", (object?)m.GSTIN ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@tdsSec", (object?)m.TdsSection ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@tdsRate", m.TdsRate);
-            cmd.Parameters.AddWithValue("@tdsSec",  (object?)m.TdsSection ?? DBNull.Value);
         }
     }
 
     public class AccountModel
     {
-        public int      SocietyId  { get; set; }
-        public string   AccCode    { get; set; } = "";
-        public string   AccName    { get; set; } = "";
-        public string?  AccMarName { get; set; }
-        public string?  AccBSName  { get; set; }
-        public int?     GroupId    { get; set; }
-        public int      GrpMainId  { get; set; } = 1;
-        public decimal  OpBal      { get; set; } = 0;
-        public string   OpDrCr     { get; set; } = "Dr";
-        public decimal  PrBal      { get; set; } = 0;
-        public string   PrDrCr     { get; set; } = "Dr";
-        public decimal  ClBal      { get; set; } = 0;
-        public decimal  DepAnnual  { get; set; } = 0;
-        public decimal  DepHalf    { get; set; } = 0;
-        public string?  AccAddress { get; set; }
-        public string?  AccPAN     { get; set; }
-        public string?  AccTAN     { get; set; }
-        public string?  GSTIN      { get; set; }
-        public string?  Mobile     { get; set; }
-        public string?  Mobile2    { get; set; }
-        public string?  Email      { get; set; }
-        public decimal  TdsRate    { get; set; } = 0;
-        public string?  TdsSection { get; set; }
-        public int?     ParentAccountId { get; set; }
-        public int?     AssetId         { get; set; }
-        public string?  AccountSubType  { get; set; }
-        public int?     FYId       { get; set; }
+        public int SocietyId { get; set; }
+        public string? FyCode { get; set; }
+        public string AccCode { get; set; } = "";
+        public string AccName { get; set; } = "";
+        public string? AccMarName { get; set; }
+        public string? AccBSName { get; set; }
+        public int? GroupId { get; set; }
+        public int GrpMainId { get; set; } = 1;
+        public decimal OpBal { get; set; } = 0;
+        public string OpDrCr { get; set; } = "Dr";
+        public decimal PrBal { get; set; } = 0;
+        public string PrDrCr { get; set; } = "Dr";
+        public decimal ClBal { get; set; } = 0;
+        public decimal DepAnnual { get; set; } = 0;
+        public decimal DepHalf { get; set; } = 0;
+        public string? AccAddress { get; set; }
+        public string? AccPAN { get; set; }
+        public string? AccTAN { get; set; }
+        public string? GSTIN { get; set; }
+        public string? Mobile { get; set; }
+        public string? Mobile2 { get; set; }
+        public string? Email { get; set; }
+        public decimal TdsRate { get; set; } = 0;
+        public string? TdsSection { get; set; }
+        public int? ParentAccountId { get; set; }
+        public int? AssetId { get; set; }
+        public string? AccountSubType { get; set; }
+        public int? FYId { get; set; }
     }
 }

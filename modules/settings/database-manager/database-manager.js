@@ -153,7 +153,17 @@ const DbManagerUI = (() => {
   async function loadOverview() {
     const grid = document.getElementById('overviewKpis');
     if (grid) grid.innerHTML = '<div class="badge">Loading database overview...</div>';
-    const [data, storage] = await Promise.all([apiCall('/overview'), apiCall('/storage/overview')]);
+    const [data, storage, locStatus] = await Promise.all([apiCall('/overview'), apiCall('/storage/overview'), apiCall('/location/status')]);
+    const banner = document.getElementById('locationStartupBanner');
+    if (banner && locStatus && locStatus.status) {
+      const st = locStatus.status;
+      if (st.state === 'PATH_UNAVAILABLE' || st.state === 'ERROR') {
+        banner.style.display = 'block';
+        banner.innerHTML = `<div class="card" style="border-left:4px solid #dc2626;background:#fef2f2;margin:0;"><strong>Database Location Alert (${esc(st.state)})</strong><p style="margin:6px 0 0;color:#7f1d1d;font-size:12.5px;">${esc(st.message)}<br>No competing empty database was created. Reconnect the drive, click <strong>Recover Root</strong>, or choose a new location below.</p></div>`;
+      } else {
+        banner.style.display = 'none';
+      }
+    }
     if (!data.success) { grid.innerHTML = `<div class="badge badge-err">${esc(data.message || 'Failed to load overview')}</div>`; return; }
     const s = storage.success ? storage : {};
     const items = [
@@ -200,6 +210,25 @@ const DbManagerUI = (() => {
     const locInput = document.getElementById('locPathInput');
     if (locInput && !locInput.value && data.activeRootDirectory) {
       locInput.value = data.activeRootDirectory;
+    }
+    window.__henuActiveDbRoot = data.activeRootDirectory || '';
+    const locKpis = document.getElementById('locationKpis');
+    if (locKpis) {
+      const items = [
+        ['Storage Size', fmtBytes(s.totalDataRootBytes ?? data.totalDatabaseStorageBytes)],
+        ['Societies', data.totalSocieties ?? 0],
+        ['Financial Years', data.totalFinancialYears ?? 0],
+        ['Global DB', data.globalDbStatus || data.databaseHealth || 'UNKNOWN'],
+        ['Society DBs', data.societyDbStatus || 'UNKNOWN'],
+        ['FY DBs', data.fyDbStatus || 'UNKNOWN'],
+        ['Migration Status', data.storageMigrationStatus || 'READY'],
+        ['Last Verified', data.lastVerifiedAtUtc ? String(data.lastVerifiedAtUtc).slice(0, 19).replace('T', ' ') + ' UTC' : 'Not yet']
+      ];
+      locKpis.innerHTML = items.map(([k, v]) => `<div class="kpi"><label>${esc(k)}</label><div class="val" style="font-size:14px;">${esc(v)}</div></div>`).join('');
+    }
+    const locInfo = document.getElementById('locationDefaultInfo');
+    if (locInfo) {
+      locInfo.innerHTML = `<strong>Current Location:</strong> <code>${esc(data.activeRootDirectory || '—')}</code><br><strong>Default Location:</strong> <code>${esc(data.defaultRootDirectory || '—')}</code>${data.previousRootDirectory ? `<br><strong>Previous Location:</strong> <code>${esc(data.previousRootDirectory)}</code>` : ''}${data.configFilePath ? `<br><strong>Central Config:</strong> <code>${esc(data.configFilePath)}</code>` : ''}`;
     }
     renderStoragePathsList(data.activeRootDirectory);
   }
@@ -417,7 +446,14 @@ const DbManagerUI = (() => {
     document.getElementById('locationOutput').textContent = JSON.stringify(res, null, 2);
   }
   async function moveLocation() {
-    const res = await apiCall('/location/move', 'POST', { path: document.getElementById('locPathInput').value });
+    const target = document.getElementById('locPathInput').value;
+    if (!target || !target.trim()) { alert('Please enter or browse a destination folder.'); return; }
+    const res = await apiCall('/location/move', 'POST', { path: target });
+    document.getElementById('locationOutput').textContent = JSON.stringify(res, null, 2);
+    loadOverview();
+  }
+  async function restorePreviousLocation() {
+    const res = await apiCall('/location/restore-previous', 'POST', {});
     document.getElementById('locationOutput').textContent = JSON.stringify(res, null, 2);
     loadOverview();
   }
@@ -425,6 +461,11 @@ const DbManagerUI = (() => {
     const res = await apiCall('/location/recover', 'POST', { path: document.getElementById('locPathInput').value });
     document.getElementById('locationOutput').textContent = JSON.stringify(res, null, 2);
     loadOverview();
+  }
+  async function openActiveDbFolder() {
+    const root = window.__henuActiveDbRoot || document.getElementById('locPathInput')?.value || '';
+    if (!root) { alert('Active database location is not loaded yet.'); return; }
+    await openFolder(root);
   }
 
   async function createSociety() {
@@ -833,7 +874,7 @@ const DbManagerUI = (() => {
     toggleSidebar, openFolder, onBackupScopeChange, onBackupEncryptionToggle, onRestorePathChange, pickRestorePackage, runSmartBackup, restoreFromHistory,
     pickFolder, pickPackage, loadOverview, loadExplorer, onExplorerSocietyChange, onExplorerFyChange,
     verifySelectedStructure, initMissingSelectedFolders, viewHistory, loadLiveTableSummary,
-    verifyLocation, moveLocation, recoverLocation,
+    verifyLocation, moveLocation, restorePreviousLocation, recoverLocation, openActiveDbFolder,
     createSociety, createFy, switchContext, runFullBackup, loadBackupHistory, verifyBackupPath,
     saveSchedule, analyzeCustomBackup, runCustomBackup, previewRestore, commitRestore,
     validatePortability, verifyZip, exportJson, importJson, loadEncryptionStatus, configureKey, verifyKey,

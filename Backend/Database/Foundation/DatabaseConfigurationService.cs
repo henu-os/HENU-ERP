@@ -7,6 +7,10 @@ namespace JeevikaERP.Database.Foundation
     public sealed class StorageConfiguration
     {
         public string DataRootPath { get; set; } = string.Empty;
+        public int StorageVersion { get; set; } = 2;
+        public string? LastVerifiedAtUtc { get; set; }
+        public string? PreviousDataRootPath { get; set; }
+        public string MigrationStatus { get; set; } = "READY";
         public int BusyTimeoutMs { get; set; } = 5000;
         public string JournalMode { get; set; } = "WAL";
         public string SynchronousMode { get; set; } = "NORMAL";
@@ -14,10 +18,23 @@ namespace JeevikaERP.Database.Foundation
 
     /// <summary>
     /// Manages user-selectable root storage path and SQLite operational settings.
+    /// Single central per-user configuration source stored outside the movable database directory.
     /// </summary>
     public sealed class DatabaseConfigurationService
     {
         private readonly string _configFilePath;
+
+        public string ConfigFilePath => _configFilePath;
+
+        public static string GetDefaultDataRootPath()
+        {
+            var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userProfile))
+                return Path.Combine(userProfile, "Downloads", "HENU_ERP_DB");
+
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localAppData, "HENU_ERP", "HENU_ERP_DATA");
+        }
 
         public DatabaseConfigurationService(string? configFilePath = null)
         {
@@ -39,15 +56,21 @@ namespace JeevikaERP.Database.Foundation
                 var json = File.ReadAllText(_configFilePath);
                 var cfg = JsonSerializer.Deserialize<StorageConfiguration>(json);
                 if (cfg != null && !string.IsNullOrWhiteSpace(cfg.DataRootPath))
+                {
+                    if (cfg.StorageVersion <= 0) cfg.StorageVersion = 2;
+                    if (string.IsNullOrWhiteSpace(cfg.MigrationStatus)) cfg.MigrationStatus = "READY";
                     return cfg;
+                }
             }
 
-            var defaultRoot = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "HENU_ERP",
-                "HENU_ERP_DATA");
+            var defaultRoot = GetDefaultDataRootPath();
 
-            var config = new StorageConfiguration { DataRootPath = defaultRoot };
+            var config = new StorageConfiguration
+            {
+                DataRootPath = defaultRoot,
+                StorageVersion = 2,
+                MigrationStatus = "INITIALIZED"
+            };
             Save(config);
             return config;
         }

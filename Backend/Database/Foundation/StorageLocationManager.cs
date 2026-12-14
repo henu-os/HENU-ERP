@@ -36,10 +36,13 @@ namespace JeevikaERP.Database.Foundation
     public sealed class MoveDataResult
     {
         public bool Success { get; set; }
+        public string SourceRoot { get; set; } = string.Empty;
         public string DestinationRoot { get; set; } = string.Empty;
         public string? ManifestPath { get; set; }
+        public string? PreMoveBackupPath { get; set; }
         public int FilesCopied { get; set; }
         public int DatabasesVerified { get; set; }
+        public bool RecordCountsMatched { get; set; }
         public bool OriginalRetained { get; set; } = true;
         public string? ErrorMessage { get; set; }
     }
@@ -113,31 +116,38 @@ namespace JeevikaERP.Database.Foundation
                 }
 
                 // Check FY databases listed in society.sqlite
-                var socFactory = new SqliteConnectionFactory($"Data Source={socDbPath};", allowCreate: false);
-                using var socConn = socFactory.CreateOpenSqliteConnection();
-                using var fyCmd = socConn.CreateCommand();
-                fyCmd.CommandText = "SELECT FYCode, RelativeDbPath FROM FinancialYearIndex;";
-                using var r = fyCmd.ExecuteReader();
-                while (r.Read())
+                try
                 {
-                    var fyCode = r.GetString(0);
-                    var relFy = r.GetString(1);
-                    var fullFy = paths.ResolveFullPath(relFy);
-                    var fyHealth = _healthService.ValidateRegisteredDatabaseFile(fullFy);
-                    if (!fyHealth.IsHealthy)
+                    var socFactory = new SqliteConnectionFactory($"Data Source={socDbPath};", allowCreate: false);
+                    using var socConn = socFactory.CreateOpenSqliteConnection();
+                    using var fyCmd = socConn.CreateCommand();
+                    fyCmd.CommandText = "SELECT FYCode, RelativeDbPath FROM FinancialYearIndex;";
+                    using var r = fyCmd.ExecuteReader();
+                    while (r.Read())
                     {
-                        result.Errors.Add($"FY '{fyCode}' ({soc.SocietyCode}) DB error: {fyHealth.ErrorMessage}");
-                        continue;
+                        var fyCode = r.GetString(0);
+                        var relFy = r.GetString(1);
+                        var fullFy = paths.ResolveFullPath(relFy);
+                        var fyHealth = _healthService.ValidateRegisteredDatabaseFile(fullFy);
+                        if (!fyHealth.IsHealthy)
+                        {
+                            result.Errors.Add($"FY '{fyCode}' ({soc.SocietyCode}) DB error: {fyHealth.ErrorMessage}");
+                            continue;
+                        }
+                        try
+                        {
+                            _healthService.ValidateFinancialYearIdentity(fullFy, soc.SocietyUid, fyCode);
+                            result.VerifiedDatabases++;
+                        }
+                        catch (Exception ex)
+                        {
+                            result.Errors.Add(ex.Message);
+                        }
                     }
-                    try
-                    {
-                        _healthService.ValidateFinancialYearIdentity(fullFy, soc.SocietyUid, fyCode);
-                        result.VerifiedDatabases++;
-                    }
-                    catch (Exception ex)
-                    {
-                        result.Errors.Add(ex.Message);
-                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"Society '{soc.SocietyCode}' FY index read failed: {ex.Message}");
                 }
             }
 
@@ -170,16 +180,16 @@ namespace JeevikaERP.Database.Foundation
             bool updateConfig = true,
             bool simulateInterruption = false)
         {
-            var result = new MoveDataResult { DestinationRoot = destinationRoot, OriginalRetained = true };
+            var result = new MoveDataResult { SourceRoot = activeManager.Paths.RootPath, DestinationRoot = destinationRoot, OriginalRetained = true };
             var sourceRoot = activeManager.Paths.RootPath;
 
             try
             {
-                // Step 1: Validate destination
+                // Step 1: Validate destination (supports spaces, Unicode, removable drives)
                 if (string.IsNullOrWhiteSpace(destinationRoot))
                     throw new ArgumentException("Destination root path cannot be empty.");
 
-                var fullDest = Path.GetFullPath(destinationRoot);
+                var fullDest = Path.GetFullPath(destinationRoot.Trim());
                 var fullSrc = Path.GetFullPath(sourceRoot);
                 if (string.Equals(fullDest.TrimEnd(Path.DirectorySeparatorChar), fullSrc.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Destination cannot be the same as the current data root.");
@@ -187,19 +197,56 @@ namespace JeevikaERP.Database.Foundation
                 if (fullDest.StartsWith(fullSrc + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Destination cannot be nested inside the current data root.");
 
+                var driveRoot = Path.GetPathRoot(fullDest);
+                if (!string.IsNullOrEmpty(driveRoot))
+                {
+                    var checkDrive = new DriveInfo(driveRoot);
+                    if (!checkDrive.IsReady)
+                        throw new IOException($"Destination drive '{driveRoot}' is not available or ready.");
+                }
+
                 Directory.CreateDirectory(fullDest);
                 var probe = Path.Combine(fullDest, $".move_probe_{Guid.NewGuid():N}.tmp");
                 File.WriteAllText(probe, "ok");
                 File.Delete(probe);
 
-                // Step 3-5: Prevent conflicting writes, checkpoint WAL, and close active SQLite handles
+                // Step 2b: Create verified pre-move backup using BackupEngine before modifying handles
+                if (updateConfig && activeManager.IsInitialized && !activeManager.IsShutDown)
+                {
+                    try
+                    {
+                        var backupRes = new JeevikaERP.Database.Backup.BackupEngine(activeManager)
+                            .CreateBackup(new JeevikaERP.Database.Backup.BackupRequest
+                            {
+                                Type = JeevikaERP.Database.Backup.BackupType.FullSystem,
+                                ScheduleMode = JeevikaERP.Database.Backup.BackupScheduleMode.PreHighRiskOperation,
+                                IncludeSystem = true,
+                                IncludeSocietyCore = true
+                            });
+                        if (!backupRes.Success)
+                            throw new IOException($"Pre-move backup failed: {backupRes.ErrorDetails}");
+                        result.PreMoveBackupPath = backupRes.ZipPath;
+                    }
+                    catch (Exception bkpEx)
+                    {
+                        throw new IOException($"Pre-move backup failed; aborting move safely: {bkpEx.Message}", bkpEx);
+                    }
+                }
+
+                // Step 3-5: Prevent conflicting writes, checkpoint ALL SQLite files (not just pooled ones), and close handles
                 activeManager.Locks.ExecuteLocked(activeManager.Paths.SystemDbFullPath, () =>
                 {
-                    activeManager.ShutdownSafely();
+                    if (activeManager.IsInitialized && !activeManager.IsShutDown)
+                        activeManager.ShutdownSafely();
+                    SqliteConnection.ClearAllPools();
+                    CheckpointAllSqliteFiles(fullSrc);
                     SqliteConnection.ClearAllPools();
                 });
 
-                // Enumerate all source files (excluding transient WAL/SHM if checkpointed)
+                // Snapshot source SQLite record counts after WAL checkpoint & handle close
+                var srcDbCounts = CollectSqliteRecordCounts(fullSrc);
+
+                // Enumerate all source files (excluding transient WAL/SHM after clean checkpoint)
                 var allFiles = Directory.GetFiles(fullSrc, "*", SearchOption.AllDirectories)
                     .Where(f => !f.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) &&
                                 !f.EndsWith("-shm", StringComparison.OrdinalIgnoreCase))
@@ -208,7 +255,6 @@ namespace JeevikaERP.Database.Foundation
                 long totalBytes = allFiles.Sum(f => new FileInfo(f).Length);
 
                 // Step 2: Check available disk space (require source size + 10 MB buffer)
-                var driveRoot = Path.GetPathRoot(fullDest);
                 if (!string.IsNullOrEmpty(driveRoot))
                 {
                     var drive = new DriveInfo(driveRoot);
@@ -262,10 +308,18 @@ namespace JeevikaERP.Database.Foundation
                         throw new InvalidDataException($"Checksum mismatch after copy for '{entry.RelativePath}'.");
                 }
 
-                // Step 8 & 9: Verify database integrity & attachment references at destination
+                // Step 8 & 9: Verify database integrity, record counts, & attachment references at destination
                 var verify = VerifyRootStorage(fullDest, migrationsRoot);
                 if (!verify.IsValid)
                     throw new InvalidDataException("Destination database verification failed: " + string.Join("; ", verify.Errors));
+
+                var dstDbCounts = CollectSqliteRecordCounts(fullDest);
+                foreach (var kv in srcDbCounts)
+                {
+                    if (!dstDbCounts.TryGetValue(kv.Key, out var dstCount) || dstCount != kv.Value)
+                        throw new InvalidDataException($"Record count mismatch for '{kv.Key}': source={kv.Value}, destination={(dstDbCounts.ContainsKey(kv.Key) ? dstDbCounts[kv.Key].ToString() : "missing")}.");
+                }
+                result.RecordCountsMatched = true;
 
                 var portCheck = new JeevikaERP.Database.Restore.PortabilityValidator().ValidateTransferredDataRoot(fullDest, migrationsRoot);
                 if (!portCheck.IsPortableAndValid)
@@ -283,7 +337,10 @@ namespace JeevikaERP.Database.Foundation
                 if (updateConfig)
                 {
                     var cfg = _configService.LoadOrCreateDefault();
+                    cfg.PreviousDataRootPath = fullSrc;
                     cfg.DataRootPath = fullDest;
+                    cfg.LastVerifiedAtUtc = DateTime.UtcNow.ToString("O");
+                    cfg.MigrationStatus = "VERIFIED";
                     _configService.Save(cfg);
                 }
 
@@ -306,10 +363,92 @@ namespace JeevikaERP.Database.Foundation
             if (verify.IsValid)
             {
                 var cfg = _configService.LoadOrCreateDefault();
-                cfg.DataRootPath = Path.GetFullPath(candidateRootPath);
+                var fullCandidate = Path.GetFullPath(candidateRootPath.Trim());
+                if (!string.Equals(cfg.DataRootPath, fullCandidate, StringComparison.OrdinalIgnoreCase))
+                    cfg.PreviousDataRootPath = cfg.DataRootPath;
+                cfg.DataRootPath = fullCandidate;
+                cfg.LastVerifiedAtUtc = DateTime.UtcNow.ToString("O");
+                cfg.MigrationStatus = "RECOVERED";
                 _configService.Save(cfg);
             }
             return verify;
+        }
+
+        public StorageVerificationResult RestorePreviousLocation(string migrationsRoot)
+        {
+            var cfg = _configService.LoadOrCreateDefault();
+            if (string.IsNullOrWhiteSpace(cfg.PreviousDataRootPath))
+            {
+                return new StorageVerificationResult
+                {
+                    IsValid = false,
+                    Errors = { "No previous database location is recorded in storage configuration." }
+                };
+            }
+
+            var prevPath = Path.GetFullPath(cfg.PreviousDataRootPath);
+            var verify = VerifyRootStorage(prevPath, migrationsRoot);
+            if (verify.IsValid)
+            {
+                var currentPath = cfg.DataRootPath;
+                cfg.DataRootPath = prevPath;
+                cfg.PreviousDataRootPath = currentPath;
+                cfg.LastVerifiedAtUtc = DateTime.UtcNow.ToString("O");
+                cfg.MigrationStatus = "RESTORED";
+                _configService.Save(cfg);
+            }
+            return verify;
+        }
+
+        private static void CheckpointAllSqliteFiles(string rootPath)
+        {
+            if (!Directory.Exists(rootPath)) return;
+            foreach (var dbFile in Directory.GetFiles(rootPath, "*.sqlite", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var cs = new SqliteConnectionStringBuilder { DataSource = dbFile, Mode = SqliteOpenMode.ReadWrite }.ToString();
+                    using var conn = new SqliteConnection(cs);
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                    cmd.ExecuteNonQuery();
+                }
+                catch { }
+            }
+        }
+
+        private static Dictionary<string, long> CollectSqliteRecordCounts(string rootPath)
+        {
+            var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            if (!Directory.Exists(rootPath)) return result;
+
+            foreach (var dbFile in Directory.GetFiles(rootPath, "*.sqlite", SearchOption.AllDirectories))
+            {
+                var rel = Path.GetRelativePath(rootPath, dbFile);
+                if (rel.StartsWith(Path.Combine("System", "Backups"), StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var cs = new SqliteConnectionStringBuilder { DataSource = dbFile, Mode = SqliteOpenMode.ReadOnly }.ToString();
+                using var conn = new SqliteConnection(cs);
+                conn.Open();
+                var tables = new List<string>();
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';";
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read()) tables.Add(r.GetString(0));
+                }
+                long total = 0;
+                foreach (var t in tables)
+                {
+                    using var cnt = conn.CreateCommand();
+                    cnt.CommandText = $"SELECT COUNT(*) FROM \"{t.Replace("\"", "\"\"")}\";";
+                    total += Convert.ToInt64(cnt.ExecuteScalar() ?? 0L);
+                }
+                result[rel] = total;
+            }
+            return result;
         }
 
         private static string ComputeSha256(string filePath)

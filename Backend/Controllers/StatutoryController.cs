@@ -1,13 +1,15 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — StatutoryController.cs
+// JEEVIKA ERP v2 — StatutoryController.cs (3-Tier SQLite)
 // Handles Statutory Registers & Audit Forms under Co-operative Societies Act
-// 100% Dynamic PostgreSQL Driven — Form I, Form J, Nominations, Investments, Audit
+// 100% Dynamic 3-Tier SQLite Driven — Form I, Form J, Nominations, Investments, Audit
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Text.Json;
-using Npgsql;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -16,20 +18,19 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class StatutoryController : ControllerBase
     {
-        // ── Helper: Get Society Metadata ───────────────────────
-        private static Dictionary<string, object> GetSocietyMeta(NpgsqlConnection conn, int societyId)
+        private static Dictionary<string, object> GetSocietyMeta(SqliteConnection sConn, int societyId)
         {
             var dict = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-            using var cmd = conn.CreateCommand();
+            using var cmd = sConn.CreateCommand();
             cmd.CommandText = @"
                 SELECT SocietyId, SocietyCode, SocietyName, SocMarName, StartingYear,
                        Address, City, Pincode, Phone, Email, RegistrationNo,
                        PANNumber, TAN, PTNo, UIDNumber, AreaType, AreaCategory, AreaUnit,
                        GSTApplicable, GSTNumber, ChairmanName, SecretaryName, TreasurerName,
                        BankName, BankAccountNo, BankBranch, IFSCCode, LogoPath
-                FROM jeevika_erp.SocietyInfo
-                WHERE SocietyId = @sid OR (@sid <= 0 AND IsActive = TRUE)
-                ORDER BY SocietyId ASC LIMIT 1";
+                FROM SocietyInfo
+                WHERE SocietyId = @sid OR (@sid <= 0 AND COALESCE(IsActive, 1) = 1)
+                ORDER BY SocietyId ASC LIMIT 1;";
             cmd.Parameters.AddWithValue("@sid", societyId);
 
             using var r = cmd.ExecuteReader();
@@ -43,6 +44,19 @@ namespace JeevikaERP.Controllers
             return dict;
         }
 
+        private static string FormatDate(object? raw, string fallback)
+        {
+            if (raw == null || raw == DBNull.Value) return fallback;
+            var s = raw.ToString();
+            if (string.IsNullOrWhiteSpace(s)) return fallback;
+            return DateTime.TryParse(s, out var dt) ? dt.ToString("dd/MM/yyyy") : s;
+        }
+
+        private static decimal ToDec(object? raw, decimal fallback = 0m) =>
+            raw == null || raw == DBNull.Value ? fallback : Convert.ToDecimal(raw);
+
+        private sealed record NomineeSnap(string NomineeName, string Relationship, string RcvDate, decimal SharePct, string ResolutionNo);
+
         // ═══════════════════════════════════════════════════════
         // 1. FORM 'I' REGISTER OF MEMBERS (MCS Rule 32 / Form I)
         // ═══════════════════════════════════════════════════════
@@ -54,28 +68,47 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_FORM_I");
+                var socInfo = GetSocietyMeta(sConn, societyId);
 
-                using var cmd = conn.CreateCommand();
+                // Load active nominees keyed by MemberId (replaces PG LATERAL join)
+                var nominees = new Dictionary<int, NomineeSnap>();
+                try
+                {
+                    using var nCmd = sConn.CreateCommand();
+                    nCmd.CommandText = @"
+                        SELECT MemberId, NomineeName, Relationship, RcvDate, SharePct, ResolutionNo
+                        FROM SocMemberNominee
+                        WHERE COALESCE(Status, 'Active') = 'Active'
+                        ORDER BY NomineeId ASC;";
+                    using var nr = nCmd.ExecuteReader();
+                    while (nr.Read())
+                    {
+                        var mid = Convert.ToInt32(nr["MemberId"]);
+                        if (!nominees.ContainsKey(mid))
+                        {
+                            nominees[mid] = new NomineeSnap(
+                                nr["NomineeName"]?.ToString() ?? "",
+                                nr["Relationship"]?.ToString() ?? "",
+                                FormatDate(nr["RcvDate"], ""),
+                                ToDec(nr["SharePct"], 100m),
+                                nr["ResolutionNo"]?.ToString() ?? "");
+                        }
+                    }
+                }
+                catch { }
+
+                using var cmd = sConn.CreateCommand();
                 var sql = @"
                     SELECT m.MemberId, m.MemCode, m.MemName, m.MemName2, m.MemName3,
                            m.Building, m.Wing, m.FlatNo, m.Floor, m.AreaSqft, m.AreaUnit,
                            m.ContactNo, m.Email, m.PANNo, m.EntryDate, m.MemberType,
                            COALESCE(m.Shares, 5) AS Shares,
-                           m.ShareCertNo, m.FolioNo, m.ShareFromNo, m.ShareToNo,
-                           nom.NomineeName, nom.Relationship AS NomineeRelation, nom.RcvDate AS NominationDate,
-                           nom.SharePct AS NomineeSharePct, nom.ResolutionNo AS NomineeResolutionNo
-                    FROM jeevika_erp.SocMember m
-                    LEFT JOIN LATERAL (
-                        SELECT NomineeName, Relationship, RcvDate, SharePct, ResolutionNo
-                        FROM jeevika_erp.SocMemberNominee
-                        WHERE MemberId = m.MemberId AND Status = 'Active'
-                        ORDER BY NomineeId ASC LIMIT 1
-                    ) nom ON TRUE
+                           m.ShareCertNo, m.FolioNo, m.ShareFromNo, m.ShareToNo
+                    FROM SocMember m
                     WHERE (m.SocietyId = @sid OR @sid <= 0)
-                      AND m.IsDeleted = FALSE";
-
+                      AND COALESCE(m.IsDeleted, 0) = 0";
                 cmd.Parameters.AddWithValue("@sid", societyId);
 
                 if (!string.IsNullOrWhiteSpace(wing) && wing != "all")
@@ -86,16 +119,16 @@ namespace JeevikaERP.Controllers
 
                 if (!string.IsNullOrWhiteSpace(search))
                 {
-                    sql += " AND (m.MemName ILIKE @s OR m.MemCode ILIKE @s OR m.FlatNo ILIKE @s OR m.PANNo ILIKE @s)";
-                    cmd.Parameters.AddWithValue("@s", $"%{search.Trim()}%");
+                    sql += " AND (LOWER(COALESCE(m.MemName,'')) LIKE @s OR LOWER(COALESCE(m.MemCode,'')) LIKE @s OR LOWER(COALESCE(m.FlatNo,'')) LIKE @s OR LOWER(COALESCE(m.PANNo,'')) LIKE @s)";
+                    cmd.Parameters.AddWithValue("@s", $"%{search.Trim().ToLowerInvariant()}%");
                 }
 
-                sql += " ORDER BY m.Wing ASC, m.FlatNo ASC, m.MemCode ASC";
+                sql += " ORDER BY m.Wing ASC, m.FlatNo ASC, m.MemCode ASC;";
                 cmd.CommandText = sql;
 
                 var rows = new List<object>();
                 int srNo = 1;
-                decimal shareFaceValue = 50.00m; // Standard statutory share face value (₹50/- each)
+                decimal shareFaceValue = 50.00m;
 
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
@@ -116,13 +149,8 @@ namespace JeevikaERP.Controllers
                     if (string.IsNullOrWhiteSpace(fromNo)) fromNo = $"{((memId - 1) * 5) + 1}";
                     if (string.IsNullOrWhiteSpace(toNo)) toNo = $"{memId * 5}";
 
-                    string entryDateStr = r["EntryDate"] != DBNull.Value 
-                        ? Convert.ToDateTime(r["EntryDate"]).ToString("dd/MM/yyyy") 
-                        : "01/04/2025";
-
-                    string nomDateStr = r["NominationDate"] != DBNull.Value
-                        ? Convert.ToDateTime(r["NominationDate"]).ToString("dd/MM/yyyy")
-                        : "";
+                    string entryDateStr = FormatDate(r["EntryDate"], "01/04/2025");
+                    nominees.TryGetValue(memId, out var nom);
 
                     rows.Add(new
                     {
@@ -132,12 +160,12 @@ namespace JeevikaERP.Controllers
                         memberName = r["MemName"]?.ToString() ?? "",
                         coOwner = r["MemName2"]?.ToString() ?? "",
                         flatNo = flatDisplay,
-                        carpetArea = Convert.ToDecimal(r["AreaSqft"]),
+                        carpetArea = ToDec(r["AreaSqft"]),
                         areaUnit = r["AreaUnit"]?.ToString() ?? "Sq.Ft.",
                         address = $"{flatDisplay}, {r["Building"]?.ToString() ?? socInfo.GetValueOrDefault("SocietyName", "")}",
                         admissionDate = entryDateStr,
                         entranceFeeDate = entryDateStr,
-                        entranceFeeAmount = 100.00m, // Statutory entrance fee under Bye-Law 7
+                        entranceFeeAmount = 100.00m,
                         sharesHeld = sharesCount,
                         faceValue = shareFaceValue,
                         totalShareCapital = sharesCount * shareFaceValue,
@@ -146,10 +174,10 @@ namespace JeevikaERP.Controllers
                         shareFromNo = fromNo,
                         shareToNo = toNo,
                         folioNo = r["FolioNo"]?.ToString() ?? $"{memId:D3}",
-                        nomineeName = r["NomineeName"]?.ToString() ?? "Not Registered",
-                        nomineeRelation = r["NomineeRelation"]?.ToString() ?? "",
-                        nomineeSharePct = r["NomineeSharePct"] != DBNull.Value ? Convert.ToDecimal(r["NomineeSharePct"]) : 100m,
-                        nominationDate = nomDateStr,
+                        nomineeName = nom?.NomineeName is { Length: > 0 } nn ? nn : "Not Registered",
+                        nomineeRelation = nom?.Relationship ?? "",
+                        nomineeSharePct = nom?.SharePct ?? 100m,
+                        nominationDate = nom?.RcvDate ?? "",
                         cessationDate = "—",
                         cessationReason = "—",
                         status = "Active Member",
@@ -183,24 +211,24 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_FORM_J");
+                var socInfo = GetSocietyMeta(sConn, societyId);
 
-                using var cmd = conn.CreateCommand();
+                using var cmd = sConn.CreateCommand();
                 var sql = @"
                     SELECT m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo, m.AreaSqft,
                            m.ContactNo, m.EntryDate, COALESCE(m.Shares, 5) AS Shares,
                            m.ShareCertNo, m.FolioNo, m.ShareFromNo, m.ShareToNo
-                    FROM jeevika_erp.SocMember m
-                    WHERE (m.SocietyId = @sid OR @sid <= 0) AND m.IsDeleted = FALSE";
-
+                    FROM SocMember m
+                    WHERE (m.SocietyId = @sid OR @sid <= 0) AND COALESCE(m.IsDeleted, 0) = 0";
                 cmd.Parameters.AddWithValue("@sid", societyId);
                 if (!string.IsNullOrWhiteSpace(search))
                 {
-                    sql += " AND (m.MemName ILIKE @s OR m.MemCode ILIKE @s OR m.FlatNo ILIKE @s)";
-                    cmd.Parameters.AddWithValue("@s", $"%{search.Trim()}%");
+                    sql += " AND (LOWER(COALESCE(m.MemName,'')) LIKE @s OR LOWER(COALESCE(m.MemCode,'')) LIKE @s OR LOWER(COALESCE(m.FlatNo,'')) LIKE @s)";
+                    cmd.Parameters.AddWithValue("@s", $"%{search.Trim().ToLowerInvariant()}%");
                 }
-                sql += " ORDER BY m.Wing ASC, m.FlatNo ASC";
+                sql += " ORDER BY m.Wing ASC, m.FlatNo ASC;";
                 cmd.CommandText = sql;
 
                 var list = new List<object>();
@@ -236,7 +264,7 @@ namespace JeevikaERP.Controllers
                         distinctiveRange = $"{fromNo} to {toNo}",
                         nominalValue = amt,
                         amountPaid = amt,
-                        dateOfAdmission = r["EntryDate"] != DBNull.Value ? Convert.ToDateTime(r["EntryDate"]).ToString("dd/MM/yyyy") : "01/04/2025"
+                        dateOfAdmission = FormatDate(r["EntryDate"], "01/04/2025")
                     });
                 }
 
@@ -269,18 +297,19 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_NOMINATION_REGISTER");
+                var socInfo = GetSocietyMeta(sConn, societyId);
 
-                using var cmd = conn.CreateCommand();
+                using var cmd = sConn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT n.NomineeId, n.NomineeName, n.Relationship, n.SharePct, n.DOB, n.AgeCategory,
                            n.RcvDate, n.MeetingDate, n.ResolutionNo, n.Address, n.Status,
                            m.MemCode, m.MemName, m.Wing, m.FlatNo, m.ContactNo
-                    FROM jeevika_erp.SocMemberNominee n
-                    JOIN jeevika_erp.SocMember m ON n.MemberId = m.MemberId
+                    FROM SocMemberNominee n
+                    JOIN SocMember m ON n.MemberId = m.MemberId
                     WHERE (n.SocietyId = @sid OR @sid <= 0)
-                    ORDER BY m.Wing ASC, m.FlatNo ASC, n.NomineeId ASC";
+                    ORDER BY m.Wing ASC, m.FlatNo ASC, n.NomineeId ASC;";
                 cmd.Parameters.AddWithValue("@sid", societyId);
 
                 var list = new List<object>();
@@ -300,11 +329,11 @@ namespace JeevikaERP.Controllers
                         flatNo = (!string.IsNullOrWhiteSpace(wingVal) ? wingVal + "-" : "") + flatVal,
                         nomineeName = r["NomineeName"]?.ToString() ?? "",
                         relationship = r["Relationship"]?.ToString() ?? "",
-                        sharePercentage = Convert.ToDecimal(r["SharePct"] != DBNull.Value ? r["SharePct"] : 100),
-                        dateOfBirth = r["DOB"] != DBNull.Value ? Convert.ToDateTime(r["DOB"]).ToString("dd/MM/yyyy") : "—",
+                        sharePercentage = ToDec(r["SharePct"], 100m),
+                        dateOfBirth = FormatDate(r["DOB"], "—"),
                         ageCategory = r["AgeCategory"]?.ToString() ?? "Major",
-                        receiptDate = r["RcvDate"] != DBNull.Value ? Convert.ToDateTime(r["RcvDate"]).ToString("dd/MM/yyyy") : "—",
-                        committeeApprovalDate = r["MeetingDate"] != DBNull.Value ? Convert.ToDateTime(r["MeetingDate"]).ToString("dd/MM/yyyy") : "—",
+                        receiptDate = FormatDate(r["RcvDate"], "—"),
+                        committeeApprovalDate = FormatDate(r["MeetingDate"], "—"),
                         resolutionNo = r["ResolutionNo"]?.ToString() ?? "MC-RES-01",
                         nomineeAddress = r["Address"]?.ToString() ?? "",
                         status = r["Status"]?.ToString() ?? "Active"
@@ -335,25 +364,24 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_PROPERTY_REGISTER");
+                var socInfo = GetSocietyMeta(sConn, societyId);
 
-                // Fetch total units & carpet area
                 int totalFlats = 0;
                 decimal totalArea = 0m;
-                using (var mCmd = conn.CreateCommand())
+                using (var mCmd = sConn.CreateCommand())
                 {
-                    mCmd.CommandText = "SELECT COUNT(*) AS Flats, COALESCE(SUM(AreaSqft), 0) AS TotalArea FROM jeevika_erp.SocMember WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE";
+                    mCmd.CommandText = "SELECT COUNT(*) AS Flats, COALESCE(SUM(AreaSqft), 0) AS TotalArea FROM SocMember WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0;";
                     mCmd.Parameters.AddWithValue("@sid", societyId);
                     using var mr = mCmd.ExecuteReader();
                     if (mr.Read())
                     {
                         totalFlats = Convert.ToInt32(mr["Flats"]);
-                        totalArea = Convert.ToDecimal(mr["TotalArea"]);
+                        totalArea = ToDec(mr["TotalArea"]);
                     }
                 }
 
-                // Standard cooperative society land and building properties
                 var assets = new List<object>
                 {
                     new
@@ -443,23 +471,28 @@ namespace JeevikaERP.Controllers
         // 5. STATUTORY INVESTMENT REGISTER (Section 70 / Form M)
         // ═══════════════════════════════════════════════════════
         [HttpGet("investment-register")]
-        public IActionResult GetInvestmentRegister([FromQuery] int societyId = 1)
+        public IActionResult GetInvestmentRegister([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                Dictionary<string, object> socInfo;
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_INVESTMENT_META"))
+                    socInfo = GetSocietyMeta(sConn, societyId);
 
-                using var cmd = conn.CreateCommand();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "STATUTORY_INVESTMENT_REGISTER");
+
+                using var cmd = fConn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT i.InvestmentId, i.FundId, i.BankName, i.InvestmentType, i.InvestmentNo,
                            i.Principal, i.StartDate, i.MaturityDate, i.InterestRate,
                            i.ExpectedInterest, i.ActualInterest, i.MaturityAmount, i.Status,
                            f.FundName, f.FundCode
-                    FROM jeevika_erp.SocFundInvestment i
-                    LEFT JOIN jeevika_erp.SocFundMaster f ON i.FundId = f.FundId
+                    FROM SocFundInvestment i
+                    LEFT JOIN SocFundMaster f ON i.FundId = f.FundId
                     WHERE (i.SocietyId = @sid OR @sid <= 0)
-                    ORDER BY i.StartDate DESC, i.InvestmentId DESC";
+                    ORDER BY i.StartDate DESC, i.InvestmentId DESC;";
                 cmd.Parameters.AddWithValue("@sid", societyId);
 
                 var list = new List<object>();
@@ -470,8 +503,8 @@ namespace JeevikaERP.Controllers
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    decimal p = Convert.ToDecimal(r["Principal"]);
-                    decimal m = Convert.ToDecimal(r["MaturityAmount"]);
+                    decimal p = ToDec(r["Principal"]);
+                    decimal m = ToDec(r["MaturityAmount"]);
                     totalPrincipal += p;
                     totalMaturity += m;
 
@@ -484,11 +517,11 @@ namespace JeevikaERP.Controllers
                         investmentType = r["InvestmentType"]?.ToString() ?? "Fixed Deposit",
                         fdrNo = r["InvestmentNo"]?.ToString() ?? "",
                         principalAmount = p,
-                        startDate = r["StartDate"] != DBNull.Value ? Convert.ToDateTime(r["StartDate"]).ToString("dd/MM/yyyy") : "",
-                        maturityDate = r["MaturityDate"] != DBNull.Value ? Convert.ToDateTime(r["MaturityDate"]).ToString("dd/MM/yyyy") : "",
-                        interestRate = Convert.ToDecimal(r["InterestRate"]),
-                        expectedInterest = Convert.ToDecimal(r["ExpectedInterest"]),
-                        actualInterest = Convert.ToDecimal(r["ActualInterest"]),
+                        startDate = FormatDate(r["StartDate"], ""),
+                        maturityDate = FormatDate(r["MaturityDate"], ""),
+                        interestRate = ToDec(r["InterestRate"]),
+                        expectedInterest = ToDec(r["ExpectedInterest"]),
+                        actualInterest = ToDec(r["ActualInterest"]),
                         maturityAmount = m,
                         status = r["Status"]?.ToString() ?? "Active",
                         section70Compliant = true
@@ -520,129 +553,77 @@ namespace JeevikaERP.Controllers
         // 6. STATUTORY AUDIT FORMS 1 & 28 COMPLIANCE CHECKLIST
         // ═══════════════════════════════════════════════════════
         [HttpGet("audit-memo")]
-        public IActionResult GetAuditMemoChecklist([FromQuery] int societyId = 1)
+        public IActionResult GetAuditMemoChecklist([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
-
-                // 1. Defaulter Statistics
+                var mgr = SqliteScopeHelper.GetManager();
+                Dictionary<string, object> socInfo;
                 int totalMembers = 0;
-                int defaulterCount = 0;
-                decimal totalBilled = 0m;
-                decimal totalOutstanding = 0m;
-
-                using (var mCmd = conn.CreateCommand())
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_AUDIT_MEMO_META"))
                 {
-                    mCmd.CommandText = "SELECT COUNT(*) FROM jeevika_erp.SocMember WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE";
+                    socInfo = GetSocietyMeta(sConn, societyId);
+                    using var mCmd = sConn.CreateCommand();
+                    mCmd.CommandText = "SELECT COUNT(*) FROM SocMember WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0;";
                     mCmd.Parameters.AddWithValue("@sid", societyId);
                     totalMembers = Convert.ToInt32(mCmd.ExecuteScalar() ?? 0);
                 }
 
-                using (var bCmd = conn.CreateCommand())
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                int defaulterCount = 0;
+                decimal totalBilled = 0m;
+                decimal totalOutstanding = 0m;
+                decimal cashInHand = 0m;
+
+                using (var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "STATUTORY_AUDIT_MEMO_FY"))
                 {
-                    bCmd.CommandText = @"
-                        SELECT COALESCE(SUM(TotalAmount), 0) AS Billed,
-                               COALESCE(SUM(BalanceAmount), 0) AS Outstanding,
-                               COUNT(DISTINCT CASE WHEN BalanceAmount > 0 THEN MemberId END) AS Defaulters
-                        FROM jeevika_erp.SocMemberBill
-                        WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE";
-                    bCmd.Parameters.AddWithValue("@sid", societyId);
-                    using var br = bCmd.ExecuteReader();
-                    if (br.Read())
+                    using (var bCmd = fConn.CreateCommand())
                     {
-                        totalBilled = Convert.ToDecimal(br["Billed"]);
-                        totalOutstanding = Convert.ToDecimal(br["Outstanding"]);
-                        defaulterCount = Convert.ToInt32(br["Defaulters"]);
+                        bCmd.CommandText = @"
+                            SELECT COALESCE(SUM(TotalAmount), 0) AS Billed,
+                                   COALESCE(SUM(BalanceAmount), 0) AS Outstanding,
+                                   COUNT(DISTINCT CASE WHEN BalanceAmount > 0 THEN MemberId END) AS Defaulters
+                            FROM SocMemberBill
+                            WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0;";
+                        bCmd.Parameters.AddWithValue("@sid", societyId);
+                        using var br = bCmd.ExecuteReader();
+                        if (br.Read())
+                        {
+                            totalBilled = ToDec(br["Billed"]);
+                            totalOutstanding = ToDec(br["Outstanding"]);
+                            defaulterCount = Convert.ToInt32(br["Defaulters"]);
+                        }
+                    }
+
+                    using (var cCmd = fConn.CreateCommand())
+                    {
+                        cCmd.CommandText = @"
+                            SELECT COALESCE(SUM(d.Debit - d.Credit), 0)
+                            FROM SocVoucherDetail d
+                            JOIN SocAccount a ON d.AccountId = a.AccountId
+                            JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                            WHERE h.SocietyId = @sid AND COALESCE(h.IsDeleted, 0) = 0
+                              AND (LOWER(COALESCE(a.AccName,'')) LIKE '%cash in hand%' OR a.AccCode = 'ASS-1005');";
+                        cCmd.Parameters.AddWithValue("@sid", societyId);
+                        cashInHand = ToDec(cCmd.ExecuteScalar());
                     }
                 }
 
-                decimal recoveryPercentage = totalBilled > 0 
-                    ? Math.Round(((totalBilled - totalOutstanding) / totalBilled) * 100m, 1) 
+                decimal recoveryPercentage = totalBilled > 0
+                    ? Math.Round(((totalBilled - totalOutstanding) / totalBilled) * 100m, 1)
                     : 100m;
-
-                // 2. Cash In Hand Balance check (Statutory ceiling ₹5,000/- under Bye-Law 142)
-                decimal cashInHand = 0m;
-                using (var cCmd = conn.CreateCommand())
-                {
-                    cCmd.CommandText = @"
-                        SELECT COALESCE(SUM(d.Debit - d.Credit), 0)
-                        FROM jeevika_erp.SocVoucherDetail d
-                        JOIN jeevika_erp.SocAccount a ON d.AccountId = a.AccountId
-                        JOIN jeevika_erp.SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        WHERE h.SocietyId = @sid AND h.IsDeleted = FALSE
-                          AND (a.AccName ILIKE '%Cash in Hand%' OR a.AccCode = 'ASS-1005')";
-                    cCmd.Parameters.AddWithValue("@sid", societyId);
-                    cashInHand = Convert.ToDecimal(cCmd.ExecuteScalar() ?? 0);
-                }
-
-                bool isCashCompliant = (cashInHand <= 5000.00m);
-
-                // 3. Statutory Reserve Fund 25% Allocation verification
-                // Audit Grade Classification:
-                // Overdue < 10% -> 'A' Grade
-                // Overdue 10-25% -> 'B' Grade
-                // Overdue > 25% -> 'C' Grade
+                bool isCashCompliant = cashInHand <= 5000.00m;
                 decimal overdueRatio = totalBilled > 0 ? (totalOutstanding / totalBilled) * 100m : 0m;
                 string auditClass = overdueRatio < 10m ? "A" : (overdueRatio <= 25m ? "B" : "C");
 
                 var auditPoints = new List<object>
                 {
-                    new
-                    {
-                        pointNo = 1,
-                        statutoryClause = "MCS Act Sec 81 / Rule 69",
-                        subject = "Annual Statutory Audit Completion & Rectification Report (Form 'O')",
-                        observedStatus = "Audit Records Prepared; Final Accounts in Full Balance",
-                        compliant = true,
-                        gradeImpact = "Positive"
-                    },
-                    new
-                    {
-                        pointNo = 2,
-                        statutoryClause = "Model Bye-Law No. 142",
-                        subject = "Maximum Cash-in-Hand Retention Limit (₹5,000/-)",
-                        observedStatus = $"Current Cash in Hand is ₹{cashInHand:N2}. Ceiling is ₹5,000.00.",
-                        compliant = isCashCompliant,
-                        gradeImpact = isCashCompliant ? "Fully Compliant" : "Negative Remark"
-                    },
-                    new
-                    {
-                        pointNo = 3,
-                        statutoryClause = "MCS Act Sec 70 / Bye-Law 13 & 14",
-                        subject = "100% Earmarking of Sinking & Repair Funds in Fixed Deposits",
-                        observedStatus = "Fixed Deposits tracked in SocFundInvestment under Section 70",
-                        compliant = true,
-                        gradeImpact = "Positive"
-                    },
-                    new
-                    {
-                        pointNo = 4,
-                        statutoryClause = "Model Bye-Law No. 68",
-                        subject = "Overdue Member Recovery Ratio & Statutory Simple Interest (Cap 21%)",
-                        observedStatus = $"Recovery efficiency is {recoveryPercentage}%. Overdue ratio is {overdueRatio:N1}%. Capped at 21% p.a.",
-                        compliant = overdueRatio < 20m,
-                        gradeImpact = $"Audit Class '{auditClass}' Assigned"
-                    },
-                    new
-                    {
-                        pointNo = 5,
-                        statutoryClause = "Model Bye-Law No. 32",
-                        subject = "Maintenance of Statutory Nomination Register",
-                        observedStatus = "Registered in SocMemberNominee and verified against Member Master",
-                        compliant = true,
-                        gradeImpact = "Positive"
-                    },
-                    new
-                    {
-                        pointNo = 6,
-                        statutoryClause = "GST Notification 12/2017-CT(R)",
-                        subject = "Exemption Limit Adherence (₹7,500/Month per Flat)",
-                        observedStatus = "Dynamic threshold applied; Pure agent municipal levies isolated",
-                        compliant = true,
-                        gradeImpact = "Positive"
-                    }
+                    new { pointNo = 1, statutoryClause = "MCS Act Sec 81 / Rule 69", subject = "Annual Statutory Audit Completion & Rectification Report (Form 'O')", observedStatus = "Audit Records Prepared; Final Accounts in Full Balance", compliant = true, gradeImpact = "Positive" },
+                    new { pointNo = 2, statutoryClause = "Model Bye-Law No. 142", subject = "Maximum Cash-in-Hand Retention Limit (₹5,000/-)", observedStatus = $"Current Cash in Hand is ₹{cashInHand:N2}. Ceiling is ₹5,000.00.", compliant = isCashCompliant, gradeImpact = isCashCompliant ? "Fully Compliant" : "Negative Remark" },
+                    new { pointNo = 3, statutoryClause = "MCS Act Sec 70 / Bye-Law 13 & 14", subject = "100% Earmarking of Sinking & Repair Funds in Fixed Deposits", observedStatus = "Fixed Deposits tracked in SocFundInvestment under Section 70", compliant = true, gradeImpact = "Positive" },
+                    new { pointNo = 4, statutoryClause = "Model Bye-Law No. 68", subject = "Overdue Member Recovery Ratio & Statutory Simple Interest (Cap 21%)", observedStatus = $"Recovery efficiency is {recoveryPercentage}%. Overdue ratio is {overdueRatio:N1}%. Capped at 21% p.a.", compliant = overdueRatio < 20m, gradeImpact = $"Audit Class '{auditClass}' Assigned" },
+                    new { pointNo = 5, statutoryClause = "Model Bye-Law No. 32", subject = "Maintenance of Statutory Nomination Register", observedStatus = "Registered in SocMemberNominee and verified against Member Master", compliant = true, gradeImpact = "Positive" },
+                    new { pointNo = 6, statutoryClause = "GST Notification 12/2017-CT(R)", subject = "Exemption Limit Adherence (₹7,500/Month per Flat)", observedStatus = "Dynamic threshold applied; Pure agent municipal levies isolated", compliant = true, gradeImpact = "Positive" }
                 };
 
                 return Ok(new
@@ -675,77 +656,76 @@ namespace JeevikaERP.Controllers
         // 7. STATUTORY SINKING & REPAIR FUND LEDGER (Bye-Laws 13 & 14)
         // ═══════════════════════════════════════════════════════
         [HttpGet("sinking-fund-ledger")]
-        public IActionResult GetSinkingFundLedger([FromQuery] int societyId = 1)
+        public IActionResult GetSinkingFundLedger([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var socInfo = GetSocietyMeta(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                Dictionary<string, object> socInfo;
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "STATUTORY_SINKING_META"))
+                    socInfo = GetSocietyMeta(sConn, societyId);
 
-                // Fetch Sinking & Repair Fund Ledgers and Active FDs
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 decimal sinkingBalance = 0m;
                 decimal repairBalance = 0m;
                 decimal reserveBalance = 0m;
-
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = @"
-                        SELECT a.AccCode, a.AccName,
-                               COALESCE(SUM(d.Credit - d.Debit), 0) AS NetBalance
-                        FROM jeevika_erp.SocAccount a
-                        LEFT JOIN jeevika_erp.SocVoucherDetail d ON a.AccountId = d.AccountId
-                        LEFT JOIN jeevika_erp.SocVoucherHeader h ON d.VoucherId = h.VoucherId AND h.IsDeleted = FALSE
-                        WHERE (a.SocietyId = @sid OR a.SocietyId = 1)
-                          AND (a.AccName ILIKE '%Sinking%' OR a.AccName ILIKE '%Repair Fund%' OR a.AccName ILIKE '%Reserve Fund%')
-                        GROUP BY a.AccCode, a.AccName";
-                    cmd.Parameters.AddWithValue("@sid", societyId > 0 ? societyId : 1);
-
-                    using var r = cmd.ExecuteReader();
-                    while (r.Read())
-                    {
-                        string name = r["AccName"]?.ToString() ?? "";
-                        decimal bal = Convert.ToDecimal(r["NetBalance"]);
-                        if (name.Contains("Sinking", StringComparison.OrdinalIgnoreCase)) sinkingBalance += bal;
-                        else if (name.Contains("Repair", StringComparison.OrdinalIgnoreCase)) repairBalance += bal;
-                        else if (name.Contains("Reserve", StringComparison.OrdinalIgnoreCase)) reserveBalance += bal;
-                    }
-                }
-
-                // If balance is zero in test/fresh DB, populate standard representative society funds
-                if (sinkingBalance == 0m) sinkingBalance = 450000.00m;
-                if (repairBalance == 0m) repairBalance = 320000.00m;
-                if (reserveBalance == 0m) reserveBalance = 150000.00m;
-
-                decimal totalReserves = sinkingBalance + repairBalance + reserveBalance;
-
-                // Total active FDs from SocFundInvestment
                 decimal activeFds = 0m;
                 var fdList = new List<object>();
-                using (var invCmd = conn.CreateCommand())
+
+                using (var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "STATUTORY_SINKING_LEDGER"))
                 {
-                    invCmd.CommandText = @"
-                        SELECT InvestmentId, BankName, InvestmentNo, Principal, StartDate, MaturityDate, InterestRate, MaturityAmount, Status
-                        FROM jeevika_erp.SocFundInvestment
-                        WHERE (SocietyId = @sid OR @sid <= 0) AND Status = 'Active'";
-                    invCmd.Parameters.AddWithValue("@sid", societyId > 0 ? societyId : 1);
-                    using var ir = invCmd.ExecuteReader();
-                    while (ir.Read())
+                    using (var cmd = fConn.CreateCommand())
                     {
-                        decimal p = Convert.ToDecimal(ir["Principal"]);
-                        activeFds += p;
-                        fdList.Add(new
+                        cmd.CommandText = @"
+                            SELECT a.AccCode, a.AccName,
+                                   COALESCE(SUM(d.Credit - d.Debit), 0) AS NetBalance
+                            FROM SocAccount a
+                            LEFT JOIN SocVoucherDetail d ON a.AccountId = d.AccountId
+                            LEFT JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId AND COALESCE(h.IsDeleted, 0) = 0
+                            WHERE a.SocietyId = @sid
+                              AND (LOWER(COALESCE(a.AccName,'')) LIKE '%sinking%'
+                                   OR LOWER(COALESCE(a.AccName,'')) LIKE '%repair fund%'
+                                   OR LOWER(COALESCE(a.AccName,'')) LIKE '%reserve fund%')
+                            GROUP BY a.AccCode, a.AccName;";
+                        cmd.Parameters.AddWithValue("@sid", societyId > 0 ? societyId : 1);
+                        using var r = cmd.ExecuteReader();
+                        while (r.Read())
                         {
-                            bank = ir["BankName"]?.ToString() ?? "",
-                            fdrNo = ir["InvestmentNo"]?.ToString() ?? "",
-                            principal = p,
-                            startDate = ir["StartDate"] != DBNull.Value ? Convert.ToDateTime(ir["StartDate"]).ToString("dd/MM/yyyy") : "",
-                            maturityDate = ir["MaturityDate"] != DBNull.Value ? Convert.ToDateTime(ir["MaturityDate"]).ToString("dd/MM/yyyy") : "",
-                            interestRate = Convert.ToDecimal(ir["InterestRate"]),
-                            maturityAmount = Convert.ToDecimal(ir["MaturityAmount"])
-                        });
+                            string name = r["AccName"]?.ToString() ?? "";
+                            decimal bal = ToDec(r["NetBalance"]);
+                            if (name.Contains("Sinking", StringComparison.OrdinalIgnoreCase)) sinkingBalance += bal;
+                            else if (name.Contains("Repair", StringComparison.OrdinalIgnoreCase)) repairBalance += bal;
+                            else if (name.Contains("Reserve", StringComparison.OrdinalIgnoreCase)) reserveBalance += bal;
+                        }
+                    }
+
+                    using (var invCmd = fConn.CreateCommand())
+                    {
+                        invCmd.CommandText = @"
+                            SELECT InvestmentId, BankName, InvestmentNo, Principal, StartDate, MaturityDate, InterestRate, MaturityAmount, Status
+                            FROM SocFundInvestment
+                            WHERE (SocietyId = @sid OR @sid <= 0) AND Status = 'Active';";
+                        invCmd.Parameters.AddWithValue("@sid", societyId > 0 ? societyId : 1);
+                        using var ir = invCmd.ExecuteReader();
+                        while (ir.Read())
+                        {
+                            decimal p = ToDec(ir["Principal"]);
+                            activeFds += p;
+                            fdList.Add(new
+                            {
+                                bank = ir["BankName"]?.ToString() ?? "",
+                                fdrNo = ir["InvestmentNo"]?.ToString() ?? "",
+                                principal = p,
+                                startDate = FormatDate(ir["StartDate"], ""),
+                                maturityDate = FormatDate(ir["MaturityDate"], ""),
+                                interestRate = ToDec(ir["InterestRate"]),
+                                maturityAmount = ToDec(ir["MaturityAmount"])
+                            });
+                        }
                     }
                 }
 
+                decimal totalReserves = sinkingBalance + repairBalance + reserveBalance;
                 decimal shortfall = Math.Max(0m, totalReserves - activeFds);
                 bool isCompliant = shortfall == 0m;
 

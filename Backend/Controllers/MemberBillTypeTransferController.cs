@@ -1,10 +1,14 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — MemberBillTypeTransferController
+// JEEVIKA ERP v2 — MemberBillTypeTransferController (3-Tier SQLite)
 // Handles Member Bill Type Transfer Entries & Double-Entry Ledger Posting
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -14,117 +18,153 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class MemberBillTypeTransferController : ControllerBase
     {
+        private sealed record MemberSnap(int MemberId, string MemCode, string MemName, string Wing, string FlatNo);
+
         // ── GET /api/member-bill-type-transfers?societyId=X&fyId=Y ──
         [HttpGet]
-        public IActionResult GetTransfers([FromQuery] int societyId, [FromQuery] int fyId = 0)
+        public IActionResult GetTransfers([FromQuery] int societyId, [FromQuery] int fyId = 0, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0) return Ok(new { success = true, data = new List<object>(), count = 0 });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd  = conn.CreateCommand();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
 
+                // Load members from Society Core DB
+                var members = new List<MemberSnap>();
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_TRANSFER_MEMBERS_READ"))
+                {
+                    using var mCmd = sConn.CreateCommand();
+                    mCmd.CommandText = @"
+                        SELECT MemberId, COALESCE(MemCode,''), COALESCE(MemName,''), COALESCE(Wing,''), COALESCE(FlatNo,'')
+                        FROM SocMember
+                        WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0;";
+                    mCmd.Parameters.AddWithValue("@sid", societyId);
+                    using var mr = mCmd.ExecuteReader();
+                    while (mr.Read())
+                    {
+                        members.Add(new MemberSnap(
+                            Convert.ToInt32(mr.GetValue(0)),
+                            mr.GetString(1),
+                            mr.GetString(2),
+                            mr.GetString(3),
+                            mr.GetString(4)));
+                    }
+                }
+
+                MemberSnap? MatchMember(string personCode, string refNo, string personName)
+                {
+                    if (!string.IsNullOrWhiteSpace(personCode))
+                    {
+                        var byCode = members.FirstOrDefault(m => m.MemCode.Equals(personCode, StringComparison.OrdinalIgnoreCase));
+                        if (byCode != null) return byCode;
+                        if (int.TryParse(personCode, out var pid))
+                        {
+                            var byId = members.FirstOrDefault(m => m.MemberId == pid);
+                            if (byId != null) return byId;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(refNo))
+                    {
+                        var byWf = members.FirstOrDefault(m => $"{m.Wing}-{m.FlatNo}".Equals(refNo, StringComparison.OrdinalIgnoreCase));
+                        if (byWf != null) return byWf;
+                    }
+                    if (!string.IsNullOrWhiteSpace(personName))
+                    {
+                        var byName = members.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.MemName) && personName.Contains(m.MemName, StringComparison.OrdinalIgnoreCase));
+                        if (byName != null) return byName;
+                    }
+                    return null;
+                }
+
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_TRANSFERS_READ");
+                using var cmd = fConn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT vh.VoucherId, vh.SocietyId, vh.FYId, vh.VoucherNo, vh.VoucherDate, vh.Amount,
-                           vh.PersonName, vh.PersonType, vh.PersonCode, vh.RefNo, vh.Narration, vh.Particular1, vh.Particular2, vh.Status, vh.CreatedAt,
-                           m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                    FROM jeevika_erp.SocVoucherHeader vh
-                    LEFT JOIN LATERAL (
-                        SELECT sm.MemberId, sm.MemCode, sm.MemName, sm.Wing, sm.FlatNo
-                        FROM jeevika_erp.SocMember sm
-                        WHERE sm.SocietyId = vh.SocietyId
-                          AND sm.IsDeleted = FALSE
-                          AND (
-                              sm.MemCode = vh.PersonCode
-                              OR (vh.PersonCode ~ '^\d+$' AND sm.MemberId = CAST(vh.PersonCode AS INTEGER))
-                              OR CONCAT(sm.Wing, '-', sm.FlatNo) = vh.RefNo
-                              OR vh.PersonName ILIKE CONCAT('%', sm.MemName, '%')
-                          )
-                        ORDER BY 
-                          CASE WHEN sm.MemCode = vh.PersonCode THEN 0 
-                               WHEN (vh.PersonCode ~ '^\d+$' AND sm.MemberId = CAST(vh.PersonCode AS INTEGER)) THEN 1 
-                               ELSE 2 END
-                        LIMIT 1
-                    ) m ON TRUE
-                    WHERE vh.SocietyId = @sid AND (@fyid = 0 OR vh.FYId = @fyid) AND vh.VoucherType = 'BillTypeTransfer' AND vh.IsDeleted = FALSE
-                    ORDER BY vh.VoucherDate DESC, vh.VoucherId DESC";
-
-                cmd.Parameters.AddWithValue("@sid",  societyId);
+                    SELECT VoucherId, SocietyId, FYId, VoucherNo, VoucherDate, Amount,
+                           PersonName, PersonType, PersonCode, RefNo, Narration, Particular1, Particular2, Status, CreatedAt
+                    FROM SocVoucherHeader
+                    WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid) AND VoucherType = 'BillTypeTransfer' AND COALESCE(IsDeleted, 0) = 0
+                    ORDER BY VoucherDate DESC, VoucherId DESC;";
+                cmd.Parameters.AddWithValue("@sid", societyId);
                 cmd.Parameters.AddWithValue("@fyid", fyId);
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    var vId    = Convert.ToInt32(r["VoucherId"]);
-                    var vNo    = r["VoucherNo"].ToString() ?? "";
-                    var vDate  = ((DateTime)r["VoucherDate"]).ToString("yyyy-MM-dd");
-                    var pName  = r["PersonName"].ToString() ?? "";
-                    var amt    = Convert.ToDecimal(r["Amount"]);
-                    var refStr = r["RefNo"].ToString() ?? "";
-                    var narr   = r["Narration"].ToString() ?? "";
-                    var status = r["Status"].ToString() ?? "Posted";
+                    var vId = Convert.ToInt32(r["VoucherId"]);
+                    var vNo = r["VoucherNo"]?.ToString() ?? "";
+                    var vDateRaw = r["VoucherDate"]?.ToString() ?? "";
+                    var vDate = DateTime.TryParse(vDateRaw, out var dt) ? dt.ToString("yyyy-MM-dd") : vDateRaw;
+                    var pName = r["PersonName"]?.ToString() ?? "";
+                    var pCode = r["PersonCode"] == DBNull.Value ? "" : (r["PersonCode"]?.ToString() ?? "");
+                    var amt = r["Amount"] == DBNull.Value ? 0m : Convert.ToDecimal(r["Amount"]);
+                    var refStr = r["RefNo"]?.ToString() ?? "";
+                    var narr = r["Narration"]?.ToString() ?? "";
+                    var status = r["Status"]?.ToString() ?? "Posted";
+
+                    var matched = MatchMember(pCode, refStr, pName);
 
                     var parts = refStr.Split('|');
-                    var leftBt    = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0] : "Major Repair";
-                    var leftType  = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "Dr";
-                    var rightBt   = parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : "Maintenance";
+                    var leftBt = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0] : "Major Repair";
+                    var leftType = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "Dr";
+                    var rightBt = parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]) ? parts[2] : "Maintenance";
                     var rightType = parts.Length > 3 && !string.IsNullOrWhiteSpace(parts[3]) ? parts[3] : "Cr";
-                    var flatNo    = parts.Length > 4 ? parts[4] : (r["FlatNo"] != DBNull.Value ? r["FlatNo"].ToString() : "");
-                    var part2     = parts.Length > 5 ? parts[5] : "Approved by Society";
+                    var flatNo = parts.Length > 4 ? parts[4] : (matched?.FlatNo ?? "");
+                    var part2 = parts.Length > 5 ? parts[5] : "Approved by Society";
 
-                    var m1IdStr   = parts.Length > 6 ? parts[6] : "";
-                    var m2IdStr   = parts.Length > 7 ? parts[7] : "";
+                    var m1IdStr = parts.Length > 6 ? parts[6] : "";
+                    var m2IdStr = parts.Length > 7 ? parts[7] : "";
                     var m1CodeStr = parts.Length > 8 ? parts[8] : "";
                     var m2CodeStr = parts.Length > 9 ? parts[9] : "";
                     var m2FlatStr = parts.Length > 10 ? parts[10] : "";
                     var m2NameStr = parts.Length > 11 ? parts[11] : "";
 
-                    var mId = r["MemberId"] != DBNull.Value ? Convert.ToInt32(r["MemberId"]) : (int.TryParse(m1IdStr, out int pM1) ? pM1 : 0);
+                    var mId = matched != null ? matched.MemberId : (int.TryParse(m1IdStr, out int pM1) ? pM1 : 0);
                     var m2Id = int.TryParse(m2IdStr, out int pM2) && pM2 > 0 ? pM2 : mId;
-                    var mCode = r["MemCode"] != DBNull.Value ? r["MemCode"].ToString() : (!string.IsNullOrEmpty(m1CodeStr) ? m1CodeStr : (r["PersonCode"] != DBNull.Value ? r["PersonCode"].ToString() : ""));
-                    var mName = r["MemName"] != DBNull.Value ? r["MemName"].ToString() : pName;
+                    var mCode = matched != null ? matched.MemCode : (!string.IsNullOrEmpty(m1CodeStr) ? m1CodeStr : pCode);
+                    var mName = matched != null ? matched.MemName : pName;
                     var m2Name = !string.IsNullOrWhiteSpace(m2NameStr) ? m2NameStr : mName;
                     var m2Code = !string.IsNullOrWhiteSpace(m2CodeStr) ? m2CodeStr : mCode;
                     var m2Flat = !string.IsNullOrWhiteSpace(m2FlatStr) ? m2FlatStr : flatNo;
 
                     list.Add(new
                     {
-                        trfId          = vId,
-                        voucherId      = vId,
-                        transferId     = vId,
-                        trfNo          = vNo,
-                        voucherNo      = vNo,
-                        trfDate        = vDate,
-                        date           = vDate,
-                        member1Id      = mId,
-                        member2Id      = m2Id,
-                        memberId       = mId,
-                        memberCode     = mCode,
-                        member1Code    = mCode,
-                        memberName     = mName,
-                        member1Name    = mName,
-                        memName        = mName,
-                        member2Id_val  = m2Id,
-                        member2Name    = m2Name,
-                        member2Code    = m2Code,
-                        member2Flat    = m2Flat,
-                        wing           = r["Wing"] != DBNull.Value ? r["Wing"].ToString() : "",
-                        flatNo         = flatNo,
-                        leftBillType   = leftBt,
-                        leftType       = leftType,
-                        leftPrincipal  = amt,
-                        leftInterest   = 0m,
-                        rightBillType  = rightBt,
-                        rightType      = rightType,
+                        trfId = vId,
+                        voucherId = vId,
+                        transferId = vId,
+                        trfNo = vNo,
+                        voucherNo = vNo,
+                        trfDate = vDate,
+                        date = vDate,
+                        member1Id = mId,
+                        member2Id = m2Id,
+                        memberId = mId,
+                        memberCode = mCode,
+                        member1Code = mCode,
+                        memberName = mName,
+                        member1Name = mName,
+                        memName = mName,
+                        member2Id_val = m2Id,
+                        member2Name = m2Name,
+                        member2Code = m2Code,
+                        member2Flat = m2Flat,
+                        wing = matched?.Wing ?? "",
+                        flatNo = flatNo,
+                        leftBillType = leftBt,
+                        leftType = leftType,
+                        leftPrincipal = amt,
+                        leftInterest = 0m,
+                        rightBillType = rightBt,
+                        rightType = rightType,
                         rightPrincipal = amt,
-                        rightInterest  = 0m,
-                        amount         = amt,
-                        particular1    = narr,
-                        particular2    = part2,
-                        narration      = narr,
-                        status         = status
+                        rightInterest = 0m,
+                        amount = amt,
+                        particular1 = narr,
+                        particular2 = part2,
+                        narration = narr,
+                        status = status
                     });
                 }
 
@@ -138,7 +178,7 @@ namespace JeevikaERP.Controllers
 
         // ── POST /api/member-bill-type-transfers ──
         [HttpPost]
-        public IActionResult CreateTransfer([FromBody] BillTypeTransferModel model)
+        public IActionResult CreateTransfer([FromBody] BillTypeTransferModel model, [FromQuery] string? fyCode = null)
         {
             if (model.SocietyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
             if (model.FYId <= 0) return BadRequest(new { success = false, message = "fyId is required." });
@@ -147,22 +187,22 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx   = conn.BeginTransaction();
-
-                // 1. Scan only active existing numbers in header to prevent duplicate key constraint
-                using var checkCmd = conn.CreateCommand();
-                checkCmd.Transaction = tx;
-                checkCmd.CommandText = "SELECT VoucherNo FROM jeevika_erp.SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND IsDeleted = FALSE";
-                checkCmd.Parameters.AddWithValue("@sid",  model.SocietyId);
-                checkCmd.Parameters.AddWithValue("@fyid", model.FYId);
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "MEMBER_TRANSFER_CREATE");
+                using var tx = conn.BeginTransaction();
 
                 var existingNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                using (var reader = checkCmd.ExecuteReader())
+                using (var checkCmd = conn.CreateCommand())
                 {
+                    checkCmd.Transaction = tx;
+                    checkCmd.CommandText = "SELECT VoucherNo FROM SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND COALESCE(IsDeleted, 0) = 0";
+                    checkCmd.Parameters.AddWithValue("@sid", model.SocietyId);
+                    checkCmd.Parameters.AddWithValue("@fyid", model.FYId);
+                    using var reader = checkCmd.ExecuteReader();
                     while (reader.Read())
                     {
-                        var n = reader.GetString(0);
+                        var n = reader.IsDBNull(0) ? "" : reader.GetString(0);
                         if (!string.IsNullOrWhiteSpace(n)) existingNos.Add(n.Trim());
                     }
                 }
@@ -170,7 +210,7 @@ namespace JeevikaERP.Controllers
                 string vNo = model.TrfNo?.Trim() ?? "";
                 if (string.IsNullOrWhiteSpace(vNo) || existingNos.Contains(vNo))
                 {
-                    string prefix = "MTT-B/2026-27/";
+                    string prefix = $"MTT-B/{resolvedFy}/";
                     int seq = 1;
                     do
                     {
@@ -197,30 +237,27 @@ namespace JeevikaERP.Controllers
 
                 string metaRef = $"{leftName}|{leftType}|{rightName}|{rightType}|{flatNo}|{part2}|{m1Id}|{m2Id}|{memberCode}|{member2Code}|{member2Flat}|{member2Name}";
 
-                // 1.5 Clean up any soft-deleted voucher with same number to prevent unique constraint violation
-                using var cleanCmd = conn.CreateCommand();
-                cleanCmd.Transaction = tx;
-                cleanCmd.CommandText = @"
-                    DELETE FROM jeevika_erp.SocVoucherDetail
-                    WHERE VoucherId IN (SELECT VoucherId FROM jeevika_erp.SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND IsDeleted = TRUE);
-                    DELETE FROM jeevika_erp.SocVoucherHeader
-                    WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND IsDeleted = TRUE;";
-                cleanCmd.Parameters.AddWithValue("@sid",  model.SocietyId);
-                cleanCmd.Parameters.AddWithValue("@fyid", model.FYId);
-                cleanCmd.Parameters.AddWithValue("@vno",  vNo);
-                cleanCmd.ExecuteNonQuery();
-
-                // 2. Create Header
-                using var vCmd = conn.CreateCommand();
-                vCmd.Transaction = tx;
-                vCmd.CommandText = @"
-                    INSERT INTO jeevika_erp.SocVoucherHeader
-                        (SocietyId, FYId, VoucherNo, VoucherType, VoucherDate, Amount,
-                         PersonName, PersonType, PersonCode, RefNo, Particular1, Particular2, Narration, Status, IsDeleted, CreatedBy, CreatedAt, UpdatedAt)
-                    VALUES
-                        (@sid, @fyid, @vno, 'BillTypeTransfer', @vdate, @amt,
-                         @person, 'Member', @pcode, @ref, @p1, @p2, @narr, 'Posted', FALSE, @user, NOW(), NOW())
-                    RETURNING VoucherId";
+                // Clean up any soft-deleted voucher with same number
+                using (var cleanD = conn.CreateCommand())
+                {
+                    cleanD.Transaction = tx;
+                    cleanD.CommandText = @"
+                        DELETE FROM SocVoucherDetail
+                        WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND COALESCE(IsDeleted, 0) = 1);";
+                    cleanD.Parameters.AddWithValue("@sid", model.SocietyId);
+                    cleanD.Parameters.AddWithValue("@fyid", model.FYId);
+                    cleanD.Parameters.AddWithValue("@vno", vNo);
+                    cleanD.ExecuteNonQuery();
+                }
+                using (var cleanH = conn.CreateCommand())
+                {
+                    cleanH.Transaction = tx;
+                    cleanH.CommandText = "DELETE FROM SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND COALESCE(IsDeleted, 0) = 1;";
+                    cleanH.Parameters.AddWithValue("@sid", model.SocietyId);
+                    cleanH.Parameters.AddWithValue("@fyid", model.FYId);
+                    cleanH.Parameters.AddWithValue("@vno", vNo);
+                    cleanH.ExecuteNonQuery();
+                }
 
                 var personNameFormatted = (m1Id != m2Id || (!string.IsNullOrWhiteSpace(member2Name) && !member2Name.Equals(memberName, StringComparison.OrdinalIgnoreCase)))
                     ? $"[{memberCode}] {memberName} ({flatNo}) -> [{member2Code}] {member2Name} ({member2Flat})"
@@ -232,103 +269,39 @@ namespace JeevikaERP.Controllers
 
                 string p1Text = $"[Transfer: {memberName} ({leftName}) -> {member2Name} ({rightName})]";
                 string p2Text = $"M1:{m1Id}:{memberCode} ({leftName} {leftType}) -> M2:{m2Id}:{member2Code} ({rightName} {rightType}) | {part2}";
+                var vDate = (model.TransferDate != default ? model.TransferDate : (model.TrfDate != default ? model.TrfDate : DateTime.Today)).ToString("yyyy-MM-dd");
 
-                vCmd.Parameters.AddWithValue("@sid",    model.SocietyId);
-                vCmd.Parameters.AddWithValue("@fyid",   model.FYId);
-                vCmd.Parameters.AddWithValue("@vno",    vNo);
-                vCmd.Parameters.AddWithValue("@vdate",  model.TransferDate != default ? model.TransferDate : (model.TrfDate != default ? model.TrfDate : DateTime.Today));
-                vCmd.Parameters.AddWithValue("@amt",    model.Amount);
-                vCmd.Parameters.AddWithValue("@person", personNameFormatted);
-                vCmd.Parameters.AddWithValue("@pcode",  memCodeVal);
-                vCmd.Parameters.AddWithValue("@ref",    metaRef);
-                vCmd.Parameters.AddWithValue("@p1",     p1Text);
-                vCmd.Parameters.AddWithValue("@p2",     p2Text);
-                vCmd.Parameters.AddWithValue("@narr",   narration);
-                vCmd.Parameters.AddWithValue("@user",   User.Identity?.Name ?? "ADMIN");
-
-                var voucherId = Convert.ToInt32(vCmd.ExecuteScalar());
-
-                // 3. Resolve Dues From Members / Member AccountId
-                int duesAccId = 0;
-                string duesCode = "ASS-1025";
-                string duesName = "Dues From Members";
-
-                using (var accCmd = conn.CreateCommand())
+                int voucherId;
+                using (var vCmd = conn.CreateCommand())
                 {
-                    accCmd.Transaction = tx;
-                    accCmd.CommandText = "SELECT AccountId, AccCode, AccName FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND (AccCode = 'ASS-1025' OR AccName ILIKE 'Dues From Members%') AND IsDeleted = FALSE LIMIT 1";
-                    accCmd.Parameters.AddWithValue("@sid", model.SocietyId);
-                    using var rA = accCmd.ExecuteReader();
-                    if (rA.Read())
-                    {
-                        duesAccId = Convert.ToInt32(rA["AccountId"]);
-                        duesCode  = rA["AccCode"]?.ToString() ?? "ASS-1025";
-                        duesName  = rA["AccName"]?.ToString() ?? "Dues From Members";
-                    }
-                }
-
-                // If not found, fallback to first available account
-                if (duesAccId <= 0)
-                {
-                    using var fallbackCmd = conn.CreateCommand();
-                    fallbackCmd.Transaction = tx;
-                    fallbackCmd.CommandText = "SELECT AccountId, AccCode, AccName FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND IsDeleted = FALSE ORDER BY AccountId LIMIT 1";
-                    fallbackCmd.Parameters.AddWithValue("@sid", model.SocietyId);
-                    using (var rFb = fallbackCmd.ExecuteReader())
-                    {
-                        if (rFb.Read())
-                        {
-                            duesAccId = Convert.ToInt32(rFb["AccountId"]);
-                            duesCode  = rFb["AccCode"]?.ToString() ?? "ASS-1025";
-                            duesName  = rFb["AccName"]?.ToString() ?? "Dues From Members";
-                        }
-                    }
-                }
-
-                if (duesAccId > 0)
-                {
-                    decimal d1Amt = leftType.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? model.Amount : 0m;
-                    decimal c1Amt = leftType.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? model.Amount : (d1Amt == 0 ? model.Amount : 0m);
-
-                    decimal d2Amt = rightType.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? model.Amount : (c1Amt > 0 && leftType != rightType ? model.Amount : 0m);
-                    decimal c2Amt = rightType.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? model.Amount : (d2Amt == 0 ? model.Amount : 0m);
-
-                    // Detail Line 1: Left Member/Bill Type
-                    using var d1Cmd = conn.CreateCommand();
-                    d1Cmd.Transaction = tx;
-                    d1Cmd.CommandText = @"
-                        INSERT INTO jeevika_erp.SocVoucherDetail
-                            (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
+                    vCmd.Transaction = tx;
+                    vCmd.CommandText = @"
+                        INSERT INTO SocVoucherHeader
+                            (SocietyId, FYId, VoucherNo, VoucherType, VoucherDate, Amount,
+                             PersonName, PersonType, PersonCode, RefNo, Particular1, Particular2, Narration, Status, IsDeleted, CreatedBy, CreatedAt, UpdatedAt)
                         VALUES
-                            (@vid, 1, @aid, @code, @name, @dr, @cr, @narr)";
-                    d1Cmd.Parameters.AddWithValue("@vid",   voucherId);
-                    d1Cmd.Parameters.AddWithValue("@aid",   duesAccId);
-                    d1Cmd.Parameters.AddWithValue("@code",  duesCode);
-                    d1Cmd.Parameters.AddWithValue("@name",  $"{duesName} [{leftName}]");
-                    d1Cmd.Parameters.AddWithValue("@dr",    d1Amt);
-                    d1Cmd.Parameters.AddWithValue("@cr",    c1Amt);
-                    d1Cmd.Parameters.AddWithValue("@narr",  $"Transfer ({leftType}) {leftName} for {memberName} ({flatNo}) to {member2Name}");
-                    d1Cmd.ExecuteNonQuery();
-
-                    // Detail Line 2: Right Member/Bill Type
-                    using var d2Cmd = conn.CreateCommand();
-                    d2Cmd.Transaction = tx;
-                    d2Cmd.CommandText = @"
-                        INSERT INTO jeevika_erp.SocVoucherDetail
-                            (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                        VALUES
-                            (@vid, 2, @aid, @code, @name, @dr, @cr, @narr)";
-                    d2Cmd.Parameters.AddWithValue("@vid",   voucherId);
-                    d2Cmd.Parameters.AddWithValue("@aid",   duesAccId);
-                    d2Cmd.Parameters.AddWithValue("@code",  duesCode);
-                    d2Cmd.Parameters.AddWithValue("@name",  $"{duesName} [{rightName}]");
-                    d2Cmd.Parameters.AddWithValue("@dr",    d2Amt);
-                    d2Cmd.Parameters.AddWithValue("@cr",    c2Amt);
-                    d2Cmd.Parameters.AddWithValue("@narr",  $"Transfer ({rightType}) {rightName} for {member2Name} ({member2Flat}) from {memberName}");
-                    d2Cmd.ExecuteNonQuery();
+                            (@sid, @fyid, @vno, 'BillTypeTransfer', @vdate, @amt,
+                             @person, 'Member', @pcode, @ref, @p1, @p2, @narr, 'Posted', 0, @user, datetime('now'), datetime('now'));
+                        SELECT last_insert_rowid();";
+                    vCmd.Parameters.AddWithValue("@sid", model.SocietyId);
+                    vCmd.Parameters.AddWithValue("@fyid", model.FYId);
+                    vCmd.Parameters.AddWithValue("@vno", vNo);
+                    vCmd.Parameters.AddWithValue("@vdate", vDate);
+                    vCmd.Parameters.AddWithValue("@amt", (double)model.Amount);
+                    vCmd.Parameters.AddWithValue("@person", personNameFormatted);
+                    vCmd.Parameters.AddWithValue("@pcode", memCodeVal);
+                    vCmd.Parameters.AddWithValue("@ref", metaRef);
+                    vCmd.Parameters.AddWithValue("@p1", p1Text);
+                    vCmd.Parameters.AddWithValue("@p2", p2Text);
+                    vCmd.Parameters.AddWithValue("@narr", narration);
+                    vCmd.Parameters.AddWithValue("@user", User.Identity?.Name ?? "ADMIN");
+                    voucherId = Convert.ToInt32(vCmd.ExecuteScalar());
                 }
+
+                InsertTransferDetails(conn, tx, model.SocietyId, voucherId, model.Amount, leftName, leftType, rightName, rightType, memberName, member2Name, flatNo ?? "", member2Flat ?? "");
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", voucherId.ToString(), "CREATE");
 
                 return Ok(new
                 {
@@ -346,12 +319,16 @@ namespace JeevikaERP.Controllers
 
         // ── PUT /api/member-bill-type-transfers/{id} ──
         [HttpPut("{id}")]
-        public IActionResult UpdateTransfer(string id, [FromBody] BillTypeTransferModel model)
+        public IActionResult UpdateTransfer(string id, [FromBody] BillTypeTransferModel model, [FromQuery] string? fyCode = null)
         {
+            if (model.SocietyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx   = conn.BeginTransaction();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "MEMBER_TRANSFER_UPDATE");
+                using var tx = conn.BeginTransaction();
 
                 var memberName = !string.IsNullOrWhiteSpace(model.MemberName) ? model.MemberName : (!string.IsNullOrWhiteSpace(model.Member1Name) ? model.Member1Name : "Member");
                 var member2Name = !string.IsNullOrWhiteSpace(model.Member2Name) ? model.Member2Name : memberName;
@@ -371,128 +348,76 @@ namespace JeevikaERP.Controllers
                 string part2 = !string.IsNullOrWhiteSpace(model.Particular2) ? model.Particular2 : "Approved by Society";
 
                 string metaRef = $"{leftName}|{leftType}|{rightName}|{rightType}|{flatNo}|{part2}|{m1Id}|{m2Id}|{memberCode}|{member2Code}|{member2Flat}|{member2Name}";
-
                 var personNameFormatted = (m1Id != m2Id || (!string.IsNullOrWhiteSpace(member2Name) && !member2Name.Equals(memberName, StringComparison.OrdinalIgnoreCase)))
                     ? $"[{memberCode}] {memberName} ({flatNo}) -> [{member2Code}] {member2Name} ({member2Flat})"
                     : (!string.IsNullOrWhiteSpace(memberCode) ? $"[{memberCode}] {memberName} ({flatNo})" : (!string.IsNullOrWhiteSpace(flatNo) ? $"{memberName} ({flatNo})" : memberName));
-
-                var memCodeVal = !string.IsNullOrWhiteSpace(memberCode)
-                    ? memberCode
-                    : (m1Id > 0 ? m1Id.ToString() : (flatNo ?? ""));
-
+                var memCodeVal = !string.IsNullOrWhiteSpace(memberCode) ? memberCode : (m1Id > 0 ? m1Id.ToString() : (flatNo ?? ""));
                 string p1Text = $"[Transfer: {memberName} ({leftName}) -> {member2Name} ({rightName})]";
                 string p2Text = $"M1:{m1Id}:{memberCode} ({leftName} {leftType}) -> M2:{m2Id}:{member2Code} ({rightName} {rightType}) | {part2}";
-
-                using var cmd = conn.CreateCommand();
-                cmd.Transaction = tx;
+                var vDate = (model.TransferDate != default ? model.TransferDate : (model.TrfDate != default ? model.TrfDate : DateTime.Today)).ToString("yyyy-MM-dd");
 
                 int resolvedVoucherId = 0;
-                if (int.TryParse(id, out int numId))
+                using (var cmd = conn.CreateCommand())
                 {
-                    resolvedVoucherId = numId;
-                    cmd.CommandText = @"
-                        UPDATE jeevika_erp.SocVoucherHeader
-                        SET Amount = @amt, PersonName = @person, PersonCode = @pcode, RefNo = @ref, 
-                            Particular1 = @p1, Particular2 = @p2, Narration = @narr,
-                            VoucherDate = @vdate, UpdatedAt = NOW()
-                        WHERE (VoucherId = @numId OR VoucherNo = @id) AND IsDeleted = FALSE
-                        RETURNING VoucherId";
-                    cmd.Parameters.AddWithValue("@numId",  numId);
-                    cmd.Parameters.AddWithValue("@id",     id);
+                    cmd.Transaction = tx;
+                    if (int.TryParse(id, out int numId))
+                    {
+                        resolvedVoucherId = numId;
+                        cmd.CommandText = @"
+                            UPDATE SocVoucherHeader
+                            SET Amount = @amt, PersonName = @person, PersonCode = @pcode, RefNo = @ref,
+                                Particular1 = @p1, Particular2 = @p2, Narration = @narr,
+                                VoucherDate = @vdate, UpdatedAt = datetime('now')
+                            WHERE (VoucherId = @numId OR VoucherNo = @id) AND SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0;";
+                        cmd.Parameters.AddWithValue("@numId", numId);
+                        cmd.Parameters.AddWithValue("@id", id);
+                    }
+                    else
+                    {
+                        cmd.CommandText = @"
+                            UPDATE SocVoucherHeader
+                            SET Amount = @amt, PersonName = @person, PersonCode = @pcode, RefNo = @ref,
+                                Particular1 = @p1, Particular2 = @p2, Narration = @narr,
+                                VoucherDate = @vdate, UpdatedAt = datetime('now')
+                            WHERE VoucherNo = @id AND SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0;";
+                        cmd.Parameters.AddWithValue("@id", id);
+                    }
+                    cmd.Parameters.AddWithValue("@sid", model.SocietyId);
+                    cmd.Parameters.AddWithValue("@amt", (double)model.Amount);
+                    cmd.Parameters.AddWithValue("@person", personNameFormatted);
+                    cmd.Parameters.AddWithValue("@pcode", memCodeVal);
+                    cmd.Parameters.AddWithValue("@ref", metaRef);
+                    cmd.Parameters.AddWithValue("@p1", p1Text);
+                    cmd.Parameters.AddWithValue("@p2", p2Text);
+                    cmd.Parameters.AddWithValue("@narr", narration);
+                    cmd.Parameters.AddWithValue("@vdate", vDate);
+                    cmd.ExecuteNonQuery();
                 }
-                else
+
+                if (resolvedVoucherId <= 0)
                 {
-                    cmd.CommandText = @"
-                        UPDATE jeevika_erp.SocVoucherHeader
-                        SET Amount = @amt, PersonName = @person, PersonCode = @pcode, RefNo = @ref, 
-                            Particular1 = @p1, Particular2 = @p2, Narration = @narr,
-                            VoucherDate = @vdate, UpdatedAt = NOW()
-                        WHERE VoucherNo = @id AND IsDeleted = FALSE
-                        RETURNING VoucherId";
-                    cmd.Parameters.AddWithValue("@id", id);
+                    using var look = conn.CreateCommand();
+                    look.Transaction = tx;
+                    look.CommandText = "SELECT VoucherId FROM SocVoucherHeader WHERE VoucherNo = @id AND SocietyId = @sid LIMIT 1;";
+                    look.Parameters.AddWithValue("@id", id);
+                    look.Parameters.AddWithValue("@sid", model.SocietyId);
+                    var sc = look.ExecuteScalar();
+                    if (sc != null && sc != DBNull.Value) resolvedVoucherId = Convert.ToInt32(sc);
                 }
 
-                cmd.Parameters.AddWithValue("@amt",    model.Amount);
-                cmd.Parameters.AddWithValue("@person", personNameFormatted);
-                cmd.Parameters.AddWithValue("@pcode",  memCodeVal);
-                cmd.Parameters.AddWithValue("@ref",    metaRef);
-                cmd.Parameters.AddWithValue("@p1",     p1Text);
-                cmd.Parameters.AddWithValue("@p2",     p2Text);
-                cmd.Parameters.AddWithValue("@narr",   narration);
-                cmd.Parameters.AddWithValue("@vdate",  model.TransferDate != default ? model.TransferDate : (model.TrfDate != default ? model.TrfDate : DateTime.Today));
-
-                var scalarRes = cmd.ExecuteScalar();
-                if (scalarRes != null && scalarRes != DBNull.Value) resolvedVoucherId = Convert.ToInt32(scalarRes);
-
-                // Update detail lines as well
                 if (resolvedVoucherId > 0)
                 {
                     using var delDtl = conn.CreateCommand();
                     delDtl.Transaction = tx;
-                    delDtl.CommandText = "DELETE FROM jeevika_erp.SocVoucherDetail WHERE VoucherId = @vid";
+                    delDtl.CommandText = "DELETE FROM SocVoucherDetail WHERE VoucherId = @vid;";
                     delDtl.Parameters.AddWithValue("@vid", resolvedVoucherId);
                     delDtl.ExecuteNonQuery();
 
-                    int duesAccId = 0;
-                    string duesCode = "ASS-1025";
-                    string duesName = "Dues From Members";
-                    using (var accCmd = conn.CreateCommand())
-                    {
-                        accCmd.Transaction = tx;
-                        accCmd.CommandText = "SELECT AccountId, AccCode, AccName FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND (AccCode = 'ASS-1025' OR AccName ILIKE 'Dues From Members%') AND IsDeleted = FALSE LIMIT 1";
-                        accCmd.Parameters.AddWithValue("@sid", model.SocietyId);
-                        using var rA = accCmd.ExecuteReader();
-                        if (rA.Read())
-                        {
-                            duesAccId = Convert.ToInt32(rA["AccountId"]);
-                            duesCode  = rA["AccCode"]?.ToString() ?? "ASS-1025";
-                            duesName  = rA["AccName"]?.ToString() ?? "Dues From Members";
-                        }
-                    }
-
-                    if (duesAccId > 0)
-                    {
-                        decimal d1Amt = leftType.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? model.Amount : 0m;
-                        decimal c1Amt = leftType.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? model.Amount : (d1Amt == 0 ? model.Amount : 0m);
-
-                        decimal d2Amt = rightType.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? model.Amount : (c1Amt > 0 && leftType != rightType ? model.Amount : 0m);
-                        decimal c2Amt = rightType.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? model.Amount : (d2Amt == 0 ? model.Amount : 0m);
-
-                        using var d1Cmd = conn.CreateCommand();
-                        d1Cmd.Transaction = tx;
-                        d1Cmd.CommandText = @"
-                            INSERT INTO jeevika_erp.SocVoucherDetail
-                                (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                            VALUES
-                                (@vid, 1, @aid, @code, @name, @dr, @cr, @narr)";
-                        d1Cmd.Parameters.AddWithValue("@vid",   resolvedVoucherId);
-                        d1Cmd.Parameters.AddWithValue("@aid",   duesAccId);
-                        d1Cmd.Parameters.AddWithValue("@code",  duesCode);
-                        d1Cmd.Parameters.AddWithValue("@name",  $"{duesName} [{leftName}]");
-                        d1Cmd.Parameters.AddWithValue("@dr",    d1Amt);
-                        d1Cmd.Parameters.AddWithValue("@cr",    c1Amt);
-                        d1Cmd.Parameters.AddWithValue("@narr",  $"Transfer ({leftType}) {leftName} for {memberName} ({flatNo}) to {member2Name}");
-                        d1Cmd.ExecuteNonQuery();
-
-                        using var d2Cmd = conn.CreateCommand();
-                        d2Cmd.Transaction = tx;
-                        d2Cmd.CommandText = @"
-                            INSERT INTO jeevika_erp.SocVoucherDetail
-                                (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                            VALUES
-                                (@vid, 2, @aid, @code, @name, @dr, @cr, @narr)";
-                        d2Cmd.Parameters.AddWithValue("@vid",   resolvedVoucherId);
-                        d2Cmd.Parameters.AddWithValue("@aid",   duesAccId);
-                        d2Cmd.Parameters.AddWithValue("@code",  duesCode);
-                        d2Cmd.Parameters.AddWithValue("@name",  $"{duesName} [{rightName}]");
-                        d2Cmd.Parameters.AddWithValue("@dr",    d2Amt);
-                        d2Cmd.Parameters.AddWithValue("@cr",    c2Amt);
-                        d2Cmd.Parameters.AddWithValue("@narr",  $"Transfer ({rightType}) {rightName} for {member2Name} ({member2Flat}) from {memberName}");
-                        d2Cmd.ExecuteNonQuery();
-                    }
+                    InsertTransferDetails(conn, tx, model.SocietyId, resolvedVoucherId, model.Amount, leftName, leftType, rightName, rightType, memberName, member2Name, flatNo ?? "", member2Flat ?? "");
                 }
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", resolvedVoucherId.ToString(), "UPDATE");
 
                 return Ok(new { success = true, message = "Bill Type Transfer updated successfully." });
             }
@@ -504,43 +429,51 @@ namespace JeevikaERP.Controllers
 
         // ── DELETE /api/member-bill-type-transfers/{*id} ──
         [HttpDelete("{*id}")]
-        public IActionResult DeleteTransfer(string id, [FromQuery] string? voucherNo = null)
+        public IActionResult DeleteTransfer(string id, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null, [FromQuery] string? voucherNo = null)
         {
             var target = !string.IsNullOrWhiteSpace(voucherNo) ? voucherNo : id;
             if (string.IsNullOrWhiteSpace(target))
                 return BadRequest(new { success = false, message = "Invalid transfer ID." });
+            if (societyId <= 0)
+                return BadRequest(new { success = false, message = "societyId is required." });
 
             target = System.Net.WebUtility.UrlDecode(target).Trim();
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx   = conn.BeginTransaction();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_TRANSFER_DELETE");
+                using var tx = conn.BeginTransaction();
 
-                using var cmd = conn.CreateCommand();
-                cmd.Transaction = tx;
-                if (int.TryParse(target, out int numId))
+                bool isNum = int.TryParse(target, out int numId);
+                using (var dCmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = @"
-                        DELETE FROM jeevika_erp.SocVoucherDetail WHERE VoucherId IN (
-                            SELECT VoucherId FROM jeevika_erp.SocVoucherHeader WHERE (VoucherId = @numId OR VoucherNo = @id)
-                        );
-                        UPDATE jeevika_erp.SocVoucherHeader SET IsDeleted = TRUE, UpdatedAt = NOW() WHERE (VoucherId = @numId OR VoucherNo = @id) AND IsDeleted = FALSE;";
-                    cmd.Parameters.AddWithValue("@numId", numId);
-                    cmd.Parameters.AddWithValue("@id",    target);
-                }
-                else
-                {
-                    cmd.CommandText = @"
-                        DELETE FROM jeevika_erp.SocVoucherDetail WHERE VoucherId IN (
-                            SELECT VoucherId FROM jeevika_erp.SocVoucherHeader WHERE VoucherNo = @id
-                        );
-                        UPDATE jeevika_erp.SocVoucherHeader SET IsDeleted = TRUE, UpdatedAt = NOW() WHERE VoucherNo = @id AND IsDeleted = FALSE;";
-                    cmd.Parameters.AddWithValue("@id", target);
+                    dCmd.Transaction = tx;
+                    dCmd.CommandText = isNum
+                        ? "DELETE FROM SocVoucherDetail WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE SocietyId = @sid AND (VoucherId = @numId OR VoucherNo = @id));"
+                        : "DELETE FROM SocVoucherDetail WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE SocietyId = @sid AND VoucherNo = @id);";
+                    dCmd.Parameters.AddWithValue("@sid", societyId);
+                    dCmd.Parameters.AddWithValue("@id", target);
+                    if (isNum) dCmd.Parameters.AddWithValue("@numId", numId);
+                    dCmd.ExecuteNonQuery();
                 }
 
-                int rows = cmd.ExecuteNonQuery();
+                int rows;
+                using (var hCmd = conn.CreateCommand())
+                {
+                    hCmd.Transaction = tx;
+                    hCmd.CommandText = isNum
+                        ? "UPDATE SocVoucherHeader SET IsDeleted = 1, UpdatedAt = datetime('now') WHERE SocietyId = @sid AND (VoucherId = @numId OR VoucherNo = @id) AND COALESCE(IsDeleted, 0) = 0;"
+                        : "UPDATE SocVoucherHeader SET IsDeleted = 1, UpdatedAt = datetime('now') WHERE SocietyId = @sid AND VoucherNo = @id AND COALESCE(IsDeleted, 0) = 0;";
+                    hCmd.Parameters.AddWithValue("@sid", societyId);
+                    hCmd.Parameters.AddWithValue("@id", target);
+                    if (isNum) hCmd.Parameters.AddWithValue("@numId", numId);
+                    rows = hCmd.ExecuteNonQuery();
+                }
+
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", target, "DELETE");
 
                 return Ok(new { success = true, message = "Bill Type Transfer deleted successfully.", deletedCount = rows });
             }
@@ -552,18 +485,27 @@ namespace JeevikaERP.Controllers
 
         // ── POST /api/member-bill-type-transfers/batch-delete ──
         [HttpPost("batch-delete")]
-        public IActionResult BatchDelete([FromBody] List<int> ids)
+        public IActionResult BatchDelete([FromBody] List<int> ids, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
             if (ids == null || ids.Count == 0)
                 return BadRequest(new { success = false, message = "No IDs provided." });
+            if (societyId <= 0)
+                return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_TRANSFER_BATCH_DELETE");
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = "UPDATE jeevika_erp.SocVoucherHeader SET IsDeleted = TRUE, UpdatedAt = NOW() WHERE VoucherId = ANY(@ids) AND IsDeleted = FALSE";
-                cmd.Parameters.AddWithValue("@ids", ids.ToArray());
+                var placeholders = string.Join(",", ids.Select((_, i) => $"@id{i}"));
+                cmd.CommandText = $"UPDATE SocVoucherHeader SET IsDeleted = 1, UpdatedAt = datetime('now') WHERE SocietyId = @sid AND VoucherId IN ({placeholders}) AND COALESCE(IsDeleted, 0) = 0;";
+                cmd.Parameters.AddWithValue("@sid", societyId);
+                for (int i = 0; i < ids.Count; i++)
+                    cmd.Parameters.AddWithValue($"@id{i}", ids[i]);
+
                 int rows = cmd.ExecuteNonQuery();
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", string.Join(",", ids), "BATCH_DELETE");
 
                 return Ok(new { success = true, message = $"{rows} transfer(s) deleted successfully.", deletedCount = rows });
             }
@@ -575,22 +517,37 @@ namespace JeevikaERP.Controllers
 
         [HttpDelete("purge-all")]
         [HttpPost("purge-all")]
-        public IActionResult PurgeAllTransfers([FromQuery] int societyId = 0)
+        public IActionResult PurgeAllTransfers([FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0)
                 return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    DELETE FROM jeevika_erp.SocVoucherDetail 
-                    WHERE VoucherId IN (SELECT VoucherId FROM jeevika_erp.SocVoucherHeader WHERE SocietyId = @sid AND VoucherType = 'BillTypeTransfer');
-                    DELETE FROM jeevika_erp.SocVoucherHeader 
-                    WHERE SocietyId = @sid AND VoucherType = 'BillTypeTransfer';";
-                cmd.Parameters.AddWithValue("@sid", societyId);
-                cmd.ExecuteNonQuery();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_TRANSFER_PURGE");
+                using var tx = conn.BeginTransaction();
+
+                using (var dCmd = conn.CreateCommand())
+                {
+                    dCmd.Transaction = tx;
+                    dCmd.CommandText = @"
+                        DELETE FROM SocVoucherDetail
+                        WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE SocietyId = @sid AND VoucherType = 'BillTypeTransfer');";
+                    dCmd.Parameters.AddWithValue("@sid", societyId);
+                    dCmd.ExecuteNonQuery();
+                }
+                using (var hCmd = conn.CreateCommand())
+                {
+                    hCmd.Transaction = tx;
+                    hCmd.CommandText = "DELETE FROM SocVoucherHeader WHERE SocietyId = @sid AND VoucherType = 'BillTypeTransfer';";
+                    hCmd.Parameters.AddWithValue("@sid", societyId);
+                    hCmd.ExecuteNonQuery();
+                }
+
+                tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", "PURGE", "DELETE");
                 return Ok(new { success = true, message = "All bill type transfers purged successfully." });
             }
             catch (Exception ex)
@@ -598,41 +555,122 @@ namespace JeevikaERP.Controllers
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }
+
+        private static void InsertTransferDetails(
+            SqliteConnection conn, SqliteTransaction tx, int societyId, int voucherId, decimal amount,
+            string leftName, string leftType, string rightName, string rightType,
+            string memberName, string member2Name, string flatNo, string member2Flat)
+        {
+            int duesAccId = 0;
+            string duesCode = "ASS-1025";
+            string duesName = "Dues From Members";
+
+            using (var accCmd = conn.CreateCommand())
+            {
+                accCmd.Transaction = tx;
+                accCmd.CommandText = @"
+                    SELECT AccountId, AccCode, AccName
+                    FROM SocAccount
+                    WHERE SocietyId = @sid AND (AccCode = 'ASS-1025' OR LOWER(AccName) LIKE 'dues from members%') AND COALESCE(IsDeleted, 0) = 0
+                    LIMIT 1;";
+                accCmd.Parameters.AddWithValue("@sid", societyId);
+                using var rA = accCmd.ExecuteReader();
+                if (rA.Read())
+                {
+                    duesAccId = Convert.ToInt32(rA["AccountId"]);
+                    duesCode = rA["AccCode"]?.ToString() ?? "ASS-1025";
+                    duesName = rA["AccName"]?.ToString() ?? "Dues From Members";
+                }
+            }
+
+            if (duesAccId <= 0)
+            {
+                using var fbCmd = conn.CreateCommand();
+                fbCmd.Transaction = tx;
+                fbCmd.CommandText = "SELECT AccountId, AccCode, AccName FROM SocAccount WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0 ORDER BY AccountId LIMIT 1;";
+                fbCmd.Parameters.AddWithValue("@sid", societyId);
+                using var rFb = fbCmd.ExecuteReader();
+                if (rFb.Read())
+                {
+                    duesAccId = Convert.ToInt32(rFb["AccountId"]);
+                    duesCode = rFb["AccCode"]?.ToString() ?? "ASS-1025";
+                    duesName = rFb["AccName"]?.ToString() ?? "Dues From Members";
+                }
+            }
+
+            if (duesAccId <= 0) return;
+
+            decimal d1Amt = leftType.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? amount : 0m;
+            decimal c1Amt = leftType.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? amount : (d1Amt == 0 ? amount : 0m);
+            decimal d2Amt = rightType.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? amount : (c1Amt > 0 && leftType != rightType ? amount : 0m);
+            decimal c2Amt = rightType.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? amount : (d2Amt == 0 ? amount : 0m);
+
+            using (var d1 = conn.CreateCommand())
+            {
+                d1.Transaction = tx;
+                d1.CommandText = @"
+                    INSERT INTO SocVoucherDetail (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
+                    VALUES (@vid, 1, @aid, @code, @name, @dr, @cr, @narr);";
+                d1.Parameters.AddWithValue("@vid", voucherId);
+                d1.Parameters.AddWithValue("@aid", duesAccId);
+                d1.Parameters.AddWithValue("@code", duesCode);
+                d1.Parameters.AddWithValue("@name", $"{duesName} [{leftName}]");
+                d1.Parameters.AddWithValue("@dr", (double)d1Amt);
+                d1.Parameters.AddWithValue("@cr", (double)c1Amt);
+                d1.Parameters.AddWithValue("@narr", $"Transfer ({leftType}) {leftName} for {memberName} ({flatNo}) to {member2Name}");
+                d1.ExecuteNonQuery();
+            }
+
+            using (var d2 = conn.CreateCommand())
+            {
+                d2.Transaction = tx;
+                d2.CommandText = @"
+                    INSERT INTO SocVoucherDetail (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
+                    VALUES (@vid, 2, @aid, @code, @name, @dr, @cr, @narr);";
+                d2.Parameters.AddWithValue("@vid", voucherId);
+                d2.Parameters.AddWithValue("@aid", duesAccId);
+                d2.Parameters.AddWithValue("@code", duesCode);
+                d2.Parameters.AddWithValue("@name", $"{duesName} [{rightName}]");
+                d2.Parameters.AddWithValue("@dr", (double)d2Amt);
+                d2.Parameters.AddWithValue("@cr", (double)c2Amt);
+                d2.Parameters.AddWithValue("@narr", $"Transfer ({rightType}) {rightName} for {member2Name} ({member2Flat}) from {memberName}");
+                d2.ExecuteNonQuery();
+            }
+        }
     }
 
     public class BillTypeTransferModel
     {
-        public int      SocietyId     { get; set; }
-        public int      FYId          { get; set; }
-        public int      VoucherId     { get; set; } = 0;
-        public string?  TrfNo         { get; set; }
-        public DateTime TransferDate  { get; set; } = DateTime.Today;
-        public DateTime TrfDate       { get; set; } = DateTime.Today;
-        public decimal  Amount        { get; set; } = 0;
-        public int      MemberId      { get; set; } = 0;
-        public int      Member1Id     { get; set; } = 0;
-        public int      Member2Id     { get; set; } = 0;
-        public string?  MemberName    { get; set; }
-        public string?  MemName       { get; set; }
-        public string?  MemberCode    { get; set; }
-        public string?  MemCode       { get; set; }
-        public string?  Member1Name   { get; set; }
-        public string?  Member2Name   { get; set; }
-        public string?  Member1Code   { get; set; }
-        public string?  Member2Code   { get; set; }
-        public string?  Member1Flat   { get; set; }
-        public string?  Member2Flat   { get; set; }
-        public string?  LeftBillType  { get; set; }
-        public string?  RightBillType { get; set; }
-        public string?  TransType     { get; set; }
-        public string?  ReferenceNo   { get; set; }
-        public string?  RefNo         { get; set; }
-        public string?  Particulars   { get; set; }
-        public string?  Particular1   { get; set; }
-        public string?  Particular2   { get; set; }
-        public string?  FlatNo        { get; set; }
-        public string?  LeftType      { get; set; }
-        public string?  RightType     { get; set; }
+        public int SocietyId { get; set; }
+        public int FYId { get; set; }
+        public int VoucherId { get; set; } = 0;
+        public string? TrfNo { get; set; }
+        public DateTime TransferDate { get; set; } = DateTime.Today;
+        public DateTime TrfDate { get; set; } = DateTime.Today;
+        public decimal Amount { get; set; } = 0;
+        public int MemberId { get; set; } = 0;
+        public int Member1Id { get; set; } = 0;
+        public int Member2Id { get; set; } = 0;
+        public string? MemberName { get; set; }
+        public string? MemName { get; set; }
+        public string? MemberCode { get; set; }
+        public string? MemCode { get; set; }
+        public string? Member1Name { get; set; }
+        public string? Member2Name { get; set; }
+        public string? Member1Code { get; set; }
+        public string? Member2Code { get; set; }
+        public string? Member1Flat { get; set; }
+        public string? Member2Flat { get; set; }
+        public string? LeftBillType { get; set; }
+        public string? RightBillType { get; set; }
+        public string? TransType { get; set; }
+        public string? ReferenceNo { get; set; }
+        public string? RefNo { get; set; }
+        public string? Particulars { get; set; }
+        public string? Particular1 { get; set; }
+        public string? Particular2 { get; set; }
+        public string? FlatNo { get; set; }
+        public string? LeftType { get; set; }
+        public string? RightType { get; set; }
     }
 }
-

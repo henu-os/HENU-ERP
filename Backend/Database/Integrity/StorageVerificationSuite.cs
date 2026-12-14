@@ -125,7 +125,7 @@ namespace JeevikaERP.Database.Integrity
                 {
                     TestName = "4. 8-Step Safe Data Directory Move",
                     Status = movedOk ? "PASS" : "FAIL",
-                    Details = $"Success={moveRes.Success}, FilesCopied={moveRes.FilesCopied}, VerifiedDBs={moveRes.DatabasesVerified}, OriginalRetained={moveRes.OriginalRetained}"
+                    Details = $"Success={moveRes.Success}, FilesCopied={moveRes.FilesCopied}, VerifiedDBs={moveRes.DatabasesVerified}, OriginalRetained={moveRes.OriginalRetained}, Err={moveRes.ErrorMessage}"
                 });
 
                 // 5. Path Recovery

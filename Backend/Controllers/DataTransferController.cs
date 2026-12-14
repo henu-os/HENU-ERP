@@ -17,6 +17,7 @@ using System.Collections.Generic;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using JeevikaERP.Database.ExportImport;
 
@@ -35,15 +36,34 @@ namespace JeevikaERP.Controllers
             _config = config;
         }
 
+        private static SqliteConnection OpenTransferConnection(int? societyId, string? fyCode, string op)
+        {
+            var mgr = SqliteScopeHelper.GetManager();
+            if (societyId.HasValue && societyId.Value > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(fyCode))
+                    return SqliteScopeHelper.OpenFy(mgr, societyId.Value, SqliteScopeHelper.ResolveFyCode(mgr, societyId.Value, fyCode), op);
+                try
+                {
+                    var activeFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId.Value);
+                    return SqliteScopeHelper.OpenFy(mgr, societyId.Value, activeFy, op);
+                }
+                catch
+                {
+                    return SqliteScopeHelper.OpenSociety(mgr, societyId.Value, op);
+                }
+            }
+            return SqliteScopeHelper.OpenGlobal(mgr, op);
+        }
+
         // ── POST /api/data-transfer/export ────────────────────
         [HttpPost("export")]
         public IActionResult ExportData([FromBody] ExportRequest request)
         {
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                var provider = _config["DatabaseProvider"] ?? "PostgreSQL";
-                var package = DatabaseExportService.GenerateExport(conn, request, provider);
+                using var conn = OpenTransferConnection(request?.SocietyId, null, "DATA_EXPORT");
+                var package = DatabaseExportService.GenerateExport(conn, request!, "SQLite");
 
                 return Ok(new
                 {
@@ -109,9 +129,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                var provider = _config["DatabaseProvider"] ?? "PostgreSQL";
-                var result = DatabaseImportService.ExecuteImport(conn, package, provider);
+                using var conn = OpenTransferConnection(package?.Metadata?.SocietyId, null, "DATA_IMPORT");
+                var result = DatabaseImportService.ExecuteImport(conn, package!, "SQLite");
 
                 if (result.Success)
                 {
@@ -143,8 +162,7 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                var provider = _config["DatabaseProvider"] ?? "PostgreSQL";
+                using var conn = OpenTransferConnection(req.Package?.Metadata?.SocietyId, null, "DATA_MERGE_PREVIEW");
                 var options = new MergeOptions
                 {
                     Mode = "VALIDATE_ONLY",
@@ -157,7 +175,7 @@ namespace JeevikaERP.Controllers
                     ExecutedBy = User.FindFirstValue(ClaimTypes.Name) ?? "AuthorizedUser"
                 };
 
-                var report = UniversalDataMergeService.PreviewOrExecute(conn, req.Package, options, provider);
+                var report = UniversalDataMergeService.PreviewOrExecute(conn, req.Package!, options, "SQLite");
                 OperationReports[report.OperationId] = report;
 
                 return Ok(new { success = report.Success, report });
@@ -186,8 +204,7 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                var provider = _config["DatabaseProvider"] ?? "PostgreSQL";
+                using var conn = OpenTransferConnection(req.Package?.Metadata?.SocietyId, null, "DATA_MERGE_EXECUTE");
                 var options = new MergeOptions
                 {
                     Mode = req.ImportMode ?? "SAFE_MERGE",
@@ -200,7 +217,7 @@ namespace JeevikaERP.Controllers
                     ExecutedBy = User.FindFirstValue(ClaimTypes.Name) ?? "AuthorizedUser"
                 };
 
-                var report = UniversalDataMergeService.PreviewOrExecute(conn, req.Package, options, provider);
+                var report = UniversalDataMergeService.PreviewOrExecute(conn, req.Package!, options, "SQLite");
                 OperationReports[report.OperationId] = report;
 
                 return Ok(new { success = report.Success, report });

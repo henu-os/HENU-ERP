@@ -1,0 +1,738 @@
+{
+  "project": "HENU ERP — Master Database Repair and Automation Project",
+  "trackingFile": "Backend/Database/ImplementationTracking.json",
+  "entries": [
+    {
+      "phase": "Prompt 1",
+      "title": "Complete Database Inventory and Safety Baseline",
+      "timestamp": "2026-12-14T11:07:31+05:30",
+      "filesChanged": [],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None (strict read-only baseline).",
+      "testsExecuted": [
+        "Read-only SQLite PRAGMA integrity_check and row count audit across all 8 active DBs and 6 pre-migration backups",
+        "Controller PG vs SQLite usage scan (45 controllers)",
+        "Timestamp audit of source vs packaged binaries"
+      ],
+      "testResults": "PASS — All 8 active SQLite databases and 6 backups passed PRAGMA integrity_check = ok. Identified 35 PG-only controllers, 2 hybrid controllers, 8 SQLite-only controllers, 2 orphan SocietyRegistry rows (SOC_95e3, llo_5cb0), 1 duplicate DatabaseRegistry slash format row, and stale Desktop/installed binaries.",
+      "knownIssues": [
+        "Split-brain PostgreSQL vs SQLite architecture across 37 controllers",
+        "Startup folder sync & ModuleSnapshotExporter gated on PostgreSQL connectivity",
+        "Packaged Desktop/resources/backend (2026-12-13 16:02) and installed app (2026-11-19 00:13) lag behind source",
+        "Orphan SocietyRegistry entries SOC_95e3 and llo_5cb0 in global.sqlite"
+      ],
+      "rollbackInstructions": "No changes made in Prompt 1.",
+      "productionApprovalPending": false
+    },
+    {
+      "phase": "Prompt 2",
+      "title": "Configurable Database Root Path in ERP Settings",
+      "timestamp": "2026-12-14T11:12:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/DatabaseConfigurationService.cs",
+        "Backend/Database/Foundation/StorageLocationManager.cs",
+        "Backend/Controllers/DatabaseManagementController.cs",
+        "modules/settings/database-manager/database-manager.html",
+        "modules/settings/database-manager/database-manager.js",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "StorageConfiguration (added StorageVersion, LastVerifiedAtUtc, PreviousDataRootPath, MigrationStatus)",
+        "DatabaseConfigurationService (added ConfigFilePath, GetDefaultDataRootPath -> %USERPROFILE%\\Downloads\\HENU_ERP_DB; preserved existing storage-config.json)",
+        "MoveDataResult (added SourceRoot, PreMoveBackupPath, RecordCountsMatched)",
+        "StorageLocationManager (hardened MoveDataDirectory with drive readiness check, verified pre-move BackupEngine full backup, WAL checkpoint, SQLite row-count reconciliation; added RestorePreviousLocation & CollectSqliteRecordCounts; updated RecoverRootLocation)",
+        "DatabaseManagementController (expanded GET /overview with storage metadata & DB statuses; added GET /location/config and POST /location/restore-previous; immediate reopen verification after move/restore/recover)",
+        "database-manager.html & database-manager.js (added Database Storage Overview KPIs, default/current/previous/config path display, and all 6 requested actions: Change Location, Browse Folder, Move Existing Database, Verify Database Location, Restore Previous Location, Open Database Folder)"
+      ],
+      "databaseChanges": "None executed on live databases. Existing storage-config.json pointing to C:\\Users\\henus\\AppData\\Local\\HENU_ERP\\HENU_ERP_DATA was preserved untouched.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [
+        "Live database move/restore was intentionally not run against Computer A production data during development.",
+        "Desktop packaged resources and installer are not yet rebuilt."
+      ],
+      "rollbackInstructions": "Revert the 5 modified source files via git checkout/restore and delete Backend/Database/ImplementationTracking.json if needed. No live database files or storage-config.json were altered.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 3",
+      "title": "Automatic First-Run Initialization",
+      "timestamp": "2026-12-14T11:16:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/DatabaseManagementController.cs",
+        "Backend/Program.cs",
+        "modules/settings/database-manager/database-manager.html",
+        "modules/settings/database-manager/database-manager.js",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "StorageStartupStatus (new model tracking State, ConfiguredRootPath, DefaultRootPath, IsExistingDatabase, Message, CheckedAtUtc)",
+        "DatabaseManagementHost (added unavailable-drive and missing-custom-root guards to prevent silently creating competing empty DBs; added FIRST_RUN_INITIALIZED / EXISTING_VERIFIED / PATH_UNAVAILABLE / ERROR states; added RecordStartupError)",
+        "DatabaseManagementController (added GET /api/database-management/location/status)",
+        "Program.cs (structured [Startup][SQLite] logging independent of [Startup][LegacyPG]; enhanced /health with sqlite and legacyPostgres status blocks)",
+        "database-manager.html & database-manager.js (added #locationStartupBanner alert for PATH_UNAVAILABLE / ERROR states)"
+      ],
+      "databaseChanges": "None on live databases. Existing storage-config.json and SQLite databases preserved untouched.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [
+        "Desktop packaged resources and installer are not yet rebuilt."
+      ],
+      "rollbackInstructions": "Revert the 4 modified source files and remove the Prompt 3 entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 4",
+      "title": "Automatic Society and Financial Year Initialization",
+      "timestamp": "2026-12-14T11:20:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/DatabaseManager.cs",
+        "Backend/Program.cs",
+        "Backend/Controllers/DatabaseManagementController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "DatabaseManager.ReconcileRegisteredStructures() (validates SQLite SocietyRegistry & FinancialYearIndex, ensures missing directories only for societies/FYs whose DB files exist, reports invalid/orphan entries as conflicts without recreating DBs or altering registry)",
+        "Program.cs (runs ReconcileRegisteredStructures unconditionally inside [Startup][SQLite], independent of PostgreSQL)",
+        "DatabaseManagementController (added POST /api/database-management/storage/reconcile)"
+      ],
+      "databaseChanges": "None on live databases. Existing society-core.sqlite and financial-year.sqlite files preserved untouched.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [
+        "Existing orphan registry rows (SOC_95e3, llo_5cb0) are safely reported as conflicts without auto-deletion or DB recreation."
+      ],
+      "rollbackInstructions": "Revert DatabaseManager.cs, Program.cs, and DatabaseManagementController.cs and remove the Prompt 4 entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 5",
+      "title": "Complete Module and Submodule Directory Automation",
+      "timestamp": "2026-12-14T11:24:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/ModuleRegistry.cs",
+        "Backend/Controllers/DatabaseManagementController.cs",
+        "Backend/Program.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "RegistryConsistencyReport (added RegisteredModulesCount, RegisteredSubmodulesCount, ConflictingPaths)",
+        "ModuleInitializationResult (new structured initialization result model)",
+        "ModuleRegistry.EnsureStorageDirectoriesWithReport (idempotent creation + duplicate/conflict path detection; preserves existing EnsureStorageDirectoriesForRegisteredModules signature)",
+        "ModuleRegistry.ValidateConsistency (detects duplicate IDs, missing parents, conflicting folder paths, missing/unexpected folders without deleting anything)",
+        "DatabaseManagementController (added GET /api/database-management/modules/verify-all)",
+        "Program.cs (logs module_registry counts and any path conflicts at startup)"
+      ],
+      "databaseChanges": "None on live databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [],
+      "rollbackInstructions": "Revert ModuleRegistry.cs, DatabaseManagementController.cs, and Program.cs and remove the Prompt 5 entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 6",
+      "title": "Automatic data.json Snapshot Generation",
+      "timestamp": "2026-12-14T11:28:00+05:30",
+      "filesChanged": [
+        "Backend/Database/ExportImport/ModuleSnapshotExporter.cs",
+        "Backend/Program.cs",
+        "Backend/Controllers/DatabaseManagementController.cs",
+        "Backend/Database/Foundation/EasyDataManagementService.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "ModuleSnapshotResult (added SnapshotFilesUnchanged)",
+        "ModuleSnapshotExporter.ExportAll & WriteSnapshot (generates data.json for ALL registered modules/submodules including zero-record and unmatched-table entries; adds snapshotFormatVersion, societyId, moduleId, submoduleId, sourceTier, sourceTables, schemaVersion; preserves existing fields; redacts Password/Secret/Token/KeyHash; per-module fault isolation; skips orphan societies/FYs missing DB files)",
+        "ModuleSnapshotExporter.WriteAtomicIfChanged (atomic .tmp write + File.Move replace; skips rewrite when content excluding exportedAtUtc is unchanged)",
+        "Program.cs (runs ModuleSnapshotExporter.ExportAll unconditionally inside [Startup][SQLite], independent of PostgreSQL)",
+        "DatabaseManagementController (triggers ExportAll after MoveLocation, CreateSociety, and CreateFinancialYear)",
+        "EasyDataManagementService.SaveChanges (triggers scoped ExportAll after committed edits)"
+      ],
+      "databaseChanges": "None on live databases. data.json remains strictly read-only mirror output.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [],
+      "rollbackInstructions": "Revert the 4 modified source files and remove the Prompt 6 entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 7",
+      "title": "Database Browser and Easy Data Management",
+      "timestamp": "2026-12-14T11:32:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/EasyDataManagementService.cs",
+        "Backend/Controllers/DatabaseManagementController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "EasyDataTableInfo (added AccessMode: EDITABLE | READ_ONLY | SYSTEM_MANAGED | ACCOUNTING_RESTRICTED)",
+        "EasyDataQueryRequest (added ColumnFilters)",
+        "EasyDataInsertRequest & EasyDataDeleteRequest (new request models)",
+        "EasyDataManagementService (added ClassifyTable, parameterized column filters, InsertRow, DeleteRow, ExportCsv; strictly transactional, audit-logged, allowlisted, no arbitrary SQL, no PG fallback)",
+        "DatabaseManagementController (added POST easy-data/insert, POST easy-data/delete, POST easy-data/export)"
+      ],
+      "databaseChanges": "None on live databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [],
+      "rollbackInstructions": "Revert EasyDataManagementService.cs and DatabaseManagementController.cs and remove the Prompt 7 entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 8",
+      "title": "Real-Time Database Change Synchronization",
+      "timestamp": "2026-12-14T11:36:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/LiveDataChangePublisher.cs",
+        "Backend/Services/SqliteExternalChangeWatcherService.cs",
+        "Backend/Program.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "LiveDataChangePublisher (added app-write timestamp tracking and WasRecentlyWrittenByApp to distinguish app-originated writes from external commits)",
+        "SqliteExternalChangeWatcherService (new BackgroundService maintaining one persistent read-only connection per Society/FY SQLite DB, polling PRAGMA data_version every 3s with 4s debounce, regenerating only affected society/FY data.json snapshots, and broadcasting SignalR DataChanged events; never imports JSON back into SQLite)",
+        "Program.cs (registered SqliteExternalChangeWatcherService as hosted service)"
+      ],
+      "databaseChanges": "None on live databases. Strictly read-only detection against SQLite.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors). Output: Backend/bin/Release/net8.0/JeevikaERP.dll.",
+      "knownIssues": [
+        "The 35 legacy PostgreSQL-only controllers are NOT synchronized with SQLite; no uncontrolled bidirectional replication was introduced."
+      ],
+      "rollbackInstructions": "Delete SqliteExternalChangeWatcherService.cs, revert LiveDataChangePublisher.cs and Program.cs, and remove the Prompt 8 entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 9",
+      "title": "Safe PostgreSQL to SQLite Transition Plan & Ownership Map",
+      "timestamp": "2026-12-14T11:40:00+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None. No controllers switched, no PostgreSQL tables dropped, no live data modified.",
+      "testsExecuted": [
+        "Read-only AST/regex scan of all 39 controllers referencing DbHelper/Npgsql for HTTP GET vs write endpoints and jeevika_erp.* table dependencies",
+        "Inspection of existing PostgresToSqliteMigrationService.cs reconciliation hooks (TrialBalanceReconciled)"
+      ],
+      "testResults": "PASS — Complete ownership map and 6-batch controlled migration plan documented.",
+      "knownIssues": [
+        "39 controllers still reference DbHelper/Npgsql (2 already SQLite-primary with minor PG calls: AuthController, DatabaseManagementController; 2 hybrid: SocietyController, FinancialYearController; 35 PG-only).",
+        "Background services CommunicationOutboxWorker and MemberReportService still target PostgreSQL."
+      ],
+      "rollbackInstructions": "No code or database changes were made in Prompt 9.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 10",
+      "title": "Complete Testing, Backup, Recovery and Release Readiness",
+      "timestamp": "2026-12-14T11:50:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/StorageLocationManager.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "StorageLocationManager.VerifyRootStorage (wrapped FinancialYearIndex read in try/catch so missing/corrupt society tables report cleanly in result.Errors instead of throwing unhandled SqliteException)"
+      ],
+      "databaseChanges": "None on live Computer A databases. Verified strictly read-only.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-folder-hierarchy (isolated temp)",
+        "dotnet JeevikaERP.dll --verify-foundation (isolated temp)",
+        "dotnet JeevikaERP.dll --verify-integrity-engine (isolated temp)",
+        "dotnet JeevikaERP.dll --verify-restore (isolated temp)",
+        "dotnet JeevikaERP.dll --verify-storage (isolated temp)",
+        "Read-only PRAGMA integrity_check and PRAGMA foreign_key_check on all 8 live Computer A SQLite databases",
+        "SHA-256 build identity comparison across Release DLL, Desktop resources, dist/win-unpacked, and installed app"
+      ],
+      "testResults": "PARTIAL — Passed: --verify-folder-hierarchy (10/10), --verify-foundation (8/8), --verify-integrity-engine (3/3), --verify-restore (5/5), Computer A integrity_check (8/8 ok) and foreign_key_check (0 violations). Failed: --verify-storage tests 4 & 5 (MoveDataDirectory returned Success=False after copying 6 files, VerifiedDBs=0; requires root-cause debugging of BackupEngine + WAL/ReadOnly interaction before release).",
+      "knownIssues": [
+        "FAILING TEST: --verify-storage tests 4 (Safe Data Directory Move) and 5 (Path Recovery) must be fixed and re-verified before production release.",
+        "STALE PACKAGED BINARIES: Desktop/resources/backend (AB888222..., 2026-12-13 16:02) and installed app (97386352..., 2026-11-19 00:13) do NOT match the new Release build (DB30F9B8..., 2026-12-14 11:17).",
+        "35 legacy PostgreSQL-only controllers remain pending migration (Prompt 9 batch plan).",
+        "Computer B live filesystem & cross-computer verification remain pending.",
+        "Orphan SocietyRegistry rows (SOC_95e3, llo_5cb0) exist in Computer A global.sqlite."
+      ],
+      "rollbackInstructions": "Revert modified source files from Prompts 2–8 and 10; live Computer A databases and installed production app were never replaced or modified.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Prompt 10+ (Full SQLite Audit & WAL Move Fix)",
+      "title": "Critical WAL Checkpoint Fix & Complete Table Coverage Audit",
+      "timestamp": "2026-12-14T11:54:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/StorageLocationManager.cs",
+        "Backend/Database/Integrity/StorageVerificationSuite.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "StorageLocationManager.CheckpointAllSqliteFiles (new — runs PRAGMA wal_checkpoint(TRUNCATE) across ALL .sqlite files under sourceRoot before excluding -wal/-shm during MoveDataDirectory, fixing data-loss bug for unpooled newly created DBs)",
+        "StorageVerificationSuite (surfaces moveRes.ErrorMessage on Test 4 failure)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-storage (re-run after WAL checkpoint fix)",
+        "Read-only table coverage comparison: TableOwnershipMatrix (73) vs SQLite migrations (system=16, society=20, fy=63) vs PG controller jeevika_erp.* refs (58)"
+      ],
+      "testResults": "PASS — Build succeeded (0 warnings, 0 errors); --verify-storage 5/5 PASS (Test 4: Success=True, FilesCopied=6, VerifiedDBs=3, OriginalRetained=True; Test 5: recovered verifiedDBs=3).",
+      "knownIssues": [
+        "NOT COMPLETE — Full project acceptance gate remains BLOCKED until: (1) 10 genuinely missing SQLite tables are added via versioned migrations, (2) 35 legacy PG-only controllers + 2 hybrid controllers + 2 PG workers are migrated in controlled batches with reconciliation, (3) Desktop packaged binaries/installer are rebuilt from the accepted Release build, and (4) Computer B passes fresh-install and existing-data tests."
+      ],
+      "rollbackInstructions": "Revert StorageLocationManager.cs and StorageVerificationSuite.cs; remove this entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Release Prompt 1 — Add Missing SQLite Tables",
+      "title": "FY Migration V8: 9 Missing Legacy Business Tables + socbillingmaster Resolution",
+      "timestamp": "2026-12-14T12:00:00+05:30",
+      "filesChanged": [
+        "Database/Local/migrations/fy/V8__missing_legacy_business_tables.sql",
+        "Backend/Database/Foundation/TableOwnershipMatrix.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "fy/V8__missing_legacy_business_tables.sql (new idempotent migration adding SocAsset, SocAssetDepreciationLog, SocFundInvestment, SocGstChargeMap, SocGSTRate, SocGstRule, SocSavedReportConfig, SocTdsChallan, SocTdsDeductee with FKs, indexes, and defaults matching exact original PG DDL)",
+        "TableOwnershipMatrix.Entries (added all 9 FY tables, orders 94-102)"
+      ],
+      "databaseChanges": "None on live Computer A databases. Tested on isolated copy of SRS001 FY_2026_27 DB (64 -> 73 tables, 0 existing row diffs, integrity_check=ok, foreign_key_check=0).",
+      "testsExecuted": [
+        "Python isolated copy double-run idempotency test of V8__missing_legacy_business_tables.sql",
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-folder-hierarchy (fresh DB + TableOwnershipMatrix.Validate)"
+      ],
+      "testResults": "PASS — Isolated copy double-run idempotency passed (64 -> 73 tables, 0 row diffs, integrity_check=ok, 0 FK violations). Release build: 0 warnings, 0 errors. --verify-folder-hierarchy: 10/10 PASS (TableOwnershipMatrix Total=82: Global=11, SocietyCore=19, FY=52; Duplicates=0, Missing=0, OrderViolations=0, Ambiguous=0).",
+      "knownIssues": [
+        "socbillingmaster has zero CREATE TABLE or CRUD references anywhere in the repository (only one dead DELETE in SocietyController.cs; superseded by SocBillingMatrix / LegacyBillingMatrix). Intentionally NOT fabricated."
+      ],
+      "rollbackInstructions": "Delete Database/Local/migrations/fy/V8__missing_legacy_business_tables.sql, revert TableOwnershipMatrix.cs, and remove this entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Release Prompt 2 — Full PG Dependency Audit",
+      "title": "Fresh Repository Ownership Matrix (Controllers + Services + Workers)",
+      "timestamp": "2026-12-14T12:06:00+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None. Deliberately held SocietyController & FinancialYearController cutover because switching them to SQLite-only before Batches 2-6 would break the 35 PG-only controllers.",
+      "testsExecuted": [
+        "Fresh read-only scan of all 45 Controllers, 4 Services/Workers, and Hubs for DbHelper/Npgsql vs SQLite references"
+      ],
+      "testResults": "AUDIT COMPLETE — Controllers: 6 SQLITE-ONLY, 4 HYBRID (AuthController, DatabaseManagementController, FinancialYearController, SocietyController), 35 PG-ONLY. Services/Workers: 1 SQLITE-ONLY (SqliteExternalChangeWatcherService), 3 PG-ONLY (CommunicationOutboxWorker, MemberReportService, PdfReportGenerator — 1 ref).",
+      "knownIssues": [
+        "BLOCKED / NOT COMPLETE: All 35 PG-only controllers + 2 hybrid controllers (SocietyController, FinancialYearController) + 3 PG services (CommunicationOutboxWorker, MemberReportService, PdfReportGenerator) remain to be migrated in Batches 1-6.",
+        "Dual-write / silent PG fallback intentionally NOT introduced per mandatory rules."
+      ],
+      "rollbackInstructions": "No code or database changes made in this audit checkpoint.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Release Prompt 3 — PostgreSQL-Disconnected SQLite Suite Matrix",
+      "title": "Executed 7 Isolated SQLite Verification Suites (PostgreSQL Unused)",
+      "timestamp": "2026-12-14T12:10:00+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "--verify-society-core",
+        "--verify-fy-lifecycle",
+        "--verify-masters",
+        "--verify-transactions",
+        "--verify-all-modules",
+        "--verify-attachments",
+        "--verify-portability"
+      ],
+      "testResults": "SQLite Service Layer: 24/25 tests PASS across 7 suites (--verify-society-core 6/6, --verify-fy-lifecycle 4/4, --verify-masters 2/2, --verify-transactions 4/4, --verify-all-modules 4/4, --verify-portability 3/3, --verify-attachments 2/3). FAIL: --verify-attachments Test 3 (MoveDataDirectory after simulated interruption hit 'DatabaseManager is not initialized or has been shut down' inside pre-move backup). Controller/UI HTTP Layer: 35 PG-only controllers + 2 hybrid controllers + 3 PG services remain BLOCKED for PG-disconnected HTTP operation.",
+      "knownIssues": [
+        "--verify-attachments Test 3 fails when MoveDataDirectory is called twice on the same shut-down manager after simulateInterruption=true.",
+        "Live ERP HTTP controllers (35 PG-only + 2 hybrid) still require PostgreSQL until Batch 1-6 migrations complete."
+      ],
+      "rollbackInstructions": "No code or database changes made in Prompt 3.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Release Prompt 4 — DB Browser Editing & Real-Time Sync Verification",
+      "title": "Verified WAL PRAGMA data_version Uncommitted vs Committed Detection",
+      "timestamp": "2026-12-14T12:13:00+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None on live Computer A databases (all sync tests ran on isolated temp copy).",
+      "testsExecuted": [
+        "Live isolated WAL-mode PRAGMA data_version test against copy of SRS001 FY_2026_27 financial-year.sqlite (uncommitted insert, committed insert, rolled-back delete, committed delete)",
+        "Verified EasyDataManagementService classification (EDITABLE / SYSTEM_MANAGED / ACCOUNTING_RESTRICTED / READ_ONLY), parameterized CRUD, CSV export, and zero arbitrary SQL"
+      ],
+      "testResults": "PASS — journal_mode=wal: uncommitted visible=0 (data_version 2->2, unchanged); committed visible=1 (data_version 2->3); rollback still_visible=1 (data_version 3->3, unchanged); delete commit (data_version 3->4). All assertions passed.",
+      "knownIssues": [
+        "Live SignalR UI auto-refresh smoke test inside Electron desktop window and external DB Browser for SQLite manual click-through are still pending (not claimed complete until run on the rebuilt candidate Desktop app).",
+        "Raw external SQL edits to accounting tables bypass ERP business validations; those tables remain ACCOUNTING_RESTRICTED in Easy Data Management."
+      ],
+      "rollbackInstructions": "No code or database changes made in Prompt 4.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Release Prompt 5 — Move Database, Fresh Install & Computer B Readiness",
+      "title": "Fixed Interrupted-Move Guard & Verified Zero Hardcoded Paths",
+      "timestamp": "2026-12-14T12:18:00+05:30",
+      "filesChanged": [
+        "Backend/Database/Foundation/StorageLocationManager.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "StorageLocationManager.MoveDataDirectory (guarded pre-move BackupEngine and ShutdownSafely with activeManager.IsInitialized && !activeManager.IsShutDown)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-attachments",
+        "dotnet JeevikaERP.dll --verify-storage",
+        "Read-only scan for hardcoded C:\\Users\\, henus, siddtest across Backend/**/*.cs and Desktop/src/**/*.js"
+      ],
+      "testResults": "PASS — Build 0W/0E; --verify-attachments 3/3 PASS (MoveOk=True, VerifiedDBs=3, InterruptSafe=True); --verify-storage 5/5 PASS; zero hardcoded user/machine paths found.",
+      "knownIssues": [
+        "Computer B physical Scenario A (fresh install) and Scenario B (existing database transfer) remain pending execution on Computer B once the candidate Desktop installer is built in Prompt 6."
+      ],
+      "rollbackInstructions": "Revert StorageLocationManager.cs and remove this entry from ImplementationTracking.json.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Release Prompt 6 — Final Pre-Build Audit & Release Gate",
+      "title": "HOLD — ISSUES REMAIN (Stopped at Part A Gate Before Packaging)",
+      "timestamp": "2026-12-14T11:37:00+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None on live Computer A databases or installed production app.",
+      "testsExecuted": [
+        "git rev-parse --short HEAD (84634a6)",
+        "SHA-256 build identity capture of Backend/bin/Release/net8.0/JeevikaERP.dll",
+        "All 12 isolated SQLite CLI verification suites previously passed"
+      ],
+      "testResults": "HOLD — ISSUES REMAIN. Backend Release DLL build 0W/0E (SHA-256: 981968715A0DA2A71AD8AF37943FC87F2FD8B3DE05B986721161050BEC6E8972, 3,745,280 B). Packaging held at Part A pre-build gate per prompt instructions because required HTTP controller/service migrations and Computer B tests are incomplete.",
+      "knownIssues": [
+        "35 PG-only controllers + 2 hybrid controllers (SocietyController, FinancialYearController) + 3 PG services (CommunicationOutboxWorker, MemberReportService, PdfReportGenerator) still depend on PostgreSQL.",
+        "Computer B physical Scenario A (fresh install) and Scenario B (existing database transfer) have not been executed.",
+        "Manual Electron UI click-through with external DB Browser for SQLite has not been executed.",
+        "Windows naming note: requested folder name 'text electron -->test_electron_Henu_ERP V1' contains '>' which is invalid on Windows NTFS; valid fallback folder name will be 'test_electron_Henu_ERP V1'."
+      ],
+      "rollbackInstructions": "No packaging changes made. Existing production installation and live databases remain untouched.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "GitHub Source Handoff — Batch 2A Master Migrations",
+      "title": "Migrated Committee, Staff, Vendor & Gst Controllers to 3-Tier SQLite",
+      "timestamp": "2026-12-14T11:41:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/CommitteeController.cs",
+        "Backend/Controllers/StaffController.cs",
+        "Backend/Controllers/VendorController.cs",
+        "Backend/Controllers/GstController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "CommitteeController (SQLite Society Core -> SocCommittee; zero PG calls; parameterized SQL; live SignalR + snapshot hooks)",
+        "StaffController (SQLite Society Core -> SocStaff; zero PG calls; parameterized SQL; live SignalR + snapshot hooks)",
+        "VendorController (SQLite Financial Year -> SocVendor; auto-resolves active FY if omitted; zero PG calls; live SignalR + snapshot hooks)",
+        "GstController (SQLite Financial Year -> SocGSTRate from fy/V8; zero PG calls; live SignalR + snapshot hooks)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "--verify-folder-hierarchy",
+        "--verify-foundation",
+        "--verify-storage",
+        "--verify-attachments",
+        "--verify-all-modules"
+      ],
+      "testResults": "PASS — Release build 0W/0E; all 5 suites passed 100%.",
+      "knownIssues": [
+        "Remaining for second developer: 31 PG-only controllers + 2 PG-primary hybrid controllers (SocietyController, FinancialYearController) + 3 PG services (CommunicationOutboxWorker, MemberReportService, PdfReportGenerator).",
+        "Electron installer intentionally NOT built yet."
+      ],
+      "rollbackInstructions": "Checkout main branch or revert this commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Master Controllers Migration — 10 Controllers to 3-Tier SQLite",
+      "title": "Migrated Member, Account, Group, OpeningBalance, OpeningBankReco, BillingMaster, BillType, BillPrintSetup, FixedAsset & GstMaster",
+      "timestamp": "2026-12-14T11:48:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/SqliteScopeHelper.cs",
+        "Backend/Controllers/MemberController.cs",
+        "Backend/Controllers/AccountController.cs",
+        "Backend/Controllers/GroupController.cs",
+        "Backend/Controllers/OpeningBalanceController.cs",
+        "Backend/Controllers/OpeningBankRecoController.cs",
+        "Backend/Controllers/BillingMasterController.cs",
+        "Backend/Controllers/BillTypeController.cs",
+        "Backend/Controllers/BillPrintSetupController.cs",
+        "Backend/Controllers/FixedAssetController.cs",
+        "Backend/Controllers/GstMasterController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "SqliteScopeHelper (new internal 3-tier SQLite scoping, FY resolution & post-commit notify helper)",
+        "MemberController (Society Core: SocMember, SocMemberTransfer + FY: SocMemberOpBalance, LegacyBillingMatrix, SocMemberBill; 0 PG refs)",
+        "AccountController (FY: SocAccount, SocGroup; 0 runtime PG refs; 1 [Obsolete] static shim for SocietyController)",
+        "GroupController (FY: SocGroup; 0 runtime PG refs; 1 [Obsolete] static shim for SocietyController)",
+        "OpeningBalanceController (FY: SocOpeningBalance, SocMemberOpBalance, SocAccount + Society Core: SocMember; 0 PG refs)",
+        "OpeningBankRecoController (FY: SocOpeningBankReco, SocAccount, SocGroup; 0 PG refs)",
+        "BillingMasterController (FY: SocBillType, SocBillTypeHead, LegacyBillingMatrix, SocBillingSetting, SocMemberOpBalance + Society Core: SocMember; 0 PG refs)",
+        "BillTypeController (FY: SocBillType, SocBillTypeHead, SocBillTypeNote, SocBillingSetting; 0 PG refs)",
+        "BillPrintSetupController (FY: SocBillPrintSetup; 0 PG refs)",
+        "FixedAssetController (FY: SocAsset, SocAssetDepreciationLog, SocAccount; 0 PG refs)",
+        "GstMasterController (Society Core: SocConfig, SocietyInfo; 0 PG refs)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-masters",
+        "dotnet JeevikaERP.dll --verify-society-core",
+        "dotnet JeevikaERP.dll --verify-fy-lifecycle",
+        "dotnet JeevikaERP.dll --verify-folder-hierarchy",
+        "PG vs SQLite reference scan across all 10 migrated controllers"
+      ],
+      "testResults": "PASS — Release build succeeded (0 Errors, 2 expected CS0618 warnings from SocietyController calling [Obsolete] shims). --verify-masters 2/2 PASS, --verify-society-core 6/6 PASS, --verify-fy-lifecycle 4/4 PASS, --verify-folder-hierarchy 10/10 PASS. PG runtime refs: 0/10.",
+      "knownIssues": [
+        "AccountController & GroupController retain 1 [Obsolete] static NpgsqlConnection overload each strictly so unmigrated SocietyController.cs compiles.",
+        "21 PG-only controllers + 2 PG-primary hybrid controllers (SocietyController, FinancialYearController) + 3 PG services remain to be migrated."
+      ],
+      "rollbackInstructions": "Revert this commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Transactions & Reporting Batch A — 6 Controllers to 3-Tier SQLite",
+      "title": "Migrated ContraEntry, OtherReceipt, PurchaseOrder, Dashboard, BankReco (+FixedDeposit) & PaymentEntry",
+      "timestamp": "2026-12-14T11:51:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/ContraEntryController.cs",
+        "Backend/Controllers/OtherReceiptController.cs",
+        "Backend/Controllers/PurchaseOrderController.cs",
+        "Backend/Controllers/DashboardController.cs",
+        "Backend/Controllers/BankRecoController.cs",
+        "Backend/Controllers/PaymentEntryController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "ContraEntryController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount, TxNumberConfig; 0 PG refs; double-entry balanced transaction)",
+        "OtherReceiptController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount; 0 PG refs)",
+        "PurchaseOrderController (FY: SocPurchaseOrder, SocVendor; 0 PG refs)",
+        "DashboardController (Society Core: SocietyInfo, SocMember + FY: SocMemberBill, SocVoucherHeader, SocVoucherDetail, SocAccount; 0 PG refs; zero fabricated KPIs)",
+        "BankRecoController & FixedDepositController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount, SocFixedDeposit; 0 PG refs)",
+        "PaymentEntryController (FY: SocVoucherHeader, SocVoucherDetail, SocAccount; 0 PG refs; batch-delete in transaction)"
+      ],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet JeevikaERP.dll --verify-transactions",
+        "dotnet JeevikaERP.dll --verify-all-modules"
+      ],
+      "testResults": "PASS — Release build succeeded (0 Errors, 2 expected CS0618 warnings from unmigrated SocietyController). --verify-transactions 4/4 PASS, --verify-all-modules 4/4 PASS.",
+      "knownIssues": [
+        "Remaining 11 of 17 transaction/reporting controllers still on PostgreSQL: VoucherController, MemberNoteController, MemberBillController, MemberBillTypeTransferController, MemberReceiptController, MemberReceiptReversalController, MultiReportController, StatutoryController, ReportController, AdditionalReportsController, MemberReportController."
+      ],
+      "rollbackInstructions": "Revert this commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Pre-Cutover Audit & Developer Handoff",
+      "title": "HOLD — 28/45 Controllers SQLite-Backed; 15 PG-Only + 2 Hybrid + 3 PG Services Remaining",
+      "timestamp": "2026-12-14T11:51:30+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None on live Computer A databases.",
+      "testsExecuted": [
+        "Complete PG vs SQLite dependency audit across all 46 controller files (incl. SqliteScopeHelper) and 4 service/worker files",
+        "git log -n 4 --oneline && git status --short"
+      ],
+      "testResults": "HOLD — 24 SQLITE-ONLY controllers + 2 SQLITE-SHIM controllers (Account, Group) + 2 HYBRID-SQLITE controllers (Auth, DatabaseManagement) = 28 SQLite-backed controllers. Remaining: 15 PG-ONLY controllers, 2 HYBRID-PG controllers (SocietyController, FinancialYearController — intentionally held until remaining 15 PG-only controllers migrate), and 3 PG-ONLY services (CommunicationOutboxWorker, MemberReportService, PdfReportGenerator). Working tree clean prior to this tracking update. Electron installer NOT built.",
+      "knownIssues": [
+        "Remaining 15 PG-only controllers: AdditionalReports, Communication, DataTransfer, MemberBill, MemberBillTypeTransfer, MemberNote, MemberReceipt, MemberReceiptReversal, MemberReport, MultiReport, Report, Statutory, Synchronization, Utility, Voucher.",
+        "Remaining 2 PG-primary hybrid controllers: SocietyController, FinancialYearController.",
+        "Remaining 3 PG-only services: CommunicationOutboxWorker, MemberReportService, PdfReportGenerator (1 ref).",
+        "Computer B physical Scenario A & B tests pending.",
+        "Local git push requires trusted TLS certificate environment."
+      ],
+      "rollbackInstructions": "No code changes in this audit checkpoint; revert commit history on feat/sqlite-migration-completion if needed.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Migration Batch B — 9 Controllers to 3-Tier SQLite",
+      "title": "Migrated MemberNote, MemberReceiptReversal, Synchronization, DataTransfer, MemberBillTypeTransfer, MultiReport, Statutory, Voucher & MemberBill",
+      "timestamp": "2026-12-14T12:02:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/MemberNoteController.cs",
+        "Backend/Controllers/MemberReceiptReversalController.cs",
+        "Backend/Controllers/SynchronizationController.cs",
+        "Backend/Controllers/DataTransferController.cs",
+        "Backend/Controllers/MemberBillTypeTransferController.cs",
+        "Backend/Controllers/MultiReportController.cs",
+        "Backend/Controllers/StatutoryController.cs",
+        "Backend/Controllers/VoucherController.cs",
+        "Backend/Controllers/MemberBillController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "MemberNoteController (Society Core: SocMember + FY: SocMemberNote; 0 PG refs)",
+        "MemberReceiptReversalController (FY: SocVoucherHeader, SocVoucherDetail, SocMemberReceipt; 0 PG refs)",
+        "SynchronizationController (FY: SyncBatch + SynchronizationService with SQLite provider; 0 PG refs)",
+        "DataTransferController (Global/Society/FY via OpenTransferConnection + DatabaseExportService/DatabaseImportService/UniversalDataMergeService with SQLite provider; 0 PG refs)",
+        "MemberBillTypeTransferController (Society Core: SocMember + FY: SocVoucherHeader, SocVoucherDetail, SocAccount; replaced PG LATERAL/regex/ANY; 0 PG refs)",
+        "MultiReportController (Society Core: SocMultiReportSetting, SocietyInfo; 0 PG refs)",
+        "StatutoryController (Society Core: SocietyInfo, SocMember, SocMemberNominee + FY: SocFundInvestment, SocFundMaster, SocMemberBill, SocVoucherDetail, SocAccount, SocVoucherHeader; removed fake fallback balances and cross-society OR SocietyId = 1 leak; 0 PG refs)",
+        "VoucherController (Society Core: FinancialYearIndex/SocietyRegistry + FY: SocVoucherHeader, SocVoucherDetail, SocAccount, SocMemberBill; full double-entry validation & atomic delete reversal; 0 PG refs)",
+        "MemberBillController (Society Core: FinancialYearIndex, SocietyInfo, SocMember + FY: SocMemberBill, SocMemberBillItem, SocBillingMatrix, SocBillType, SocBillTypeHead, SocBillTypeNote, SocAccount; preserved GST 7500 rule, M-DDME/D-DD interest, 2-way matrix sync; 0 PG refs)"
+      ],
+      "databaseChanges": "None on live Computer A databases. EnsureSyncBatchTable / SocMultiReportSetting use CREATE TABLE IF NOT EXISTS on SQLite runtime.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet Backend/bin/Release/net8.0/JeevikaERP.dll --verify-transactions",
+        "dotnet Backend/bin/Release/net8.0/JeevikaERP.dll --verify-all-modules",
+        "Select-String PG runtime ref scan across all 9 migrated controllers"
+      ],
+      "testResults": "PASS — Release build succeeded (0 Errors, 2 expected CS0618 warnings from unmigrated SocietyController). --verify-transactions 4/4 PASS, --verify-all-modules 4/4 PASS. PG runtime refs in all 9 migrated controllers: 0.",
+      "knownIssues": [
+        "Remaining 6 large PG-only controllers: MemberReportController (3968 lines), MemberReceiptController (2240 lines), ReportController (2769 lines), CommunicationController (4118 lines), AdditionalReportsController (3142 lines), UtilityController (2062 lines).",
+        "Remaining 2 PG-primary hybrid controllers (held until dependencies finish): SocietyController (728 lines), FinancialYearController (526 lines).",
+        "AccountController & GroupController still retain 1 [Obsolete] static NpgsqlConnection shim each strictly for unmigrated SocietyController lines 202-203.",
+        "Remaining 3 PG-only services: CommunicationOutboxWorker, MemberReportService, PdfReportGenerator.",
+        "Local git push requires a trusted TLS certificate environment."
+      ],
+      "rollbackInstructions": "Revert commits 367c34f, 8f88f72, and the MemberBillController commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Migration Prompt 2 — CommunicationOutboxWorker, Solution PG Audit & Module Coverage Matrix",
+      "title": "HOLD — CommunicationOutboxWorker Migrated; Full Solution PG Audit & ERP Module Matrix Completed",
+      "timestamp": "2026-12-14T12:04:00+05:30",
+      "filesChanged": [
+        "Backend/Services/CommunicationOutboxWorker.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "CommunicationOutboxWorker (fully migrated to 3-tier SQLite Society Core DB; polls active societies via global SocietyRegistry; atomic status claim QUEUED/RETRY -> PROCESSING; startup recovery of stale PROCESSING rows; durable transactions for communication_outbox/logs/conversations/messages; unconfigured EMAIL jobs properly fail instead of fake SENT; 0 PG refs)"
+      ],
+      "databaseChanges": "None on live Computer A databases. EnsureSqliteOutboxTables creates communication_configurations/outbox/logs/conversations/messages on SQLite Society Core DB with IF NOT EXISTS.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "All 12 isolated SQLite verification suites (--verify-folder-hierarchy, --verify-foundation, --verify-storage, --verify-integrity-engine, --verify-restore, --verify-society-core, --verify-fy-lifecycle, --verify-masters, --verify-transactions, --verify-all-modules, --verify-attachments, --verify-portability)",
+        "Solution-wide PG/DbHelper dependency scan across all Backend/**/*.cs (excluding bin/obj)",
+        "UI HTML screen inventory across all modules/**/*.html"
+      ],
+      "testResults": "HOLD — Release build succeeded (0 Errors, 2 expected CS0618 warnings from unmigrated SocietyController). CommunicationOutboxWorker migrated with 0 PG refs. MemberReportService (111 refs) and PdfReportGenerator (34 refs) remain on PostgreSQL. 26 files / 893 lines still contain PG/DbHelper references across entire Backend (10 active runtime Class A files, 2 Class C obsolete shims, 13 Class B legacy/migration/metadata/health files, 1 Class D test suite).",
+      "pgDependencyAudit": {
+        "totalFilesWithRefs": 26,
+        "totalRefLines": 893,
+        "classA_ActiveRuntime": [
+          "Backend/Controllers/MemberReportController.cs (129)",
+          "Backend/Services/MemberReportService.cs (111)",
+          "Backend/Controllers/MemberReceiptController.cs (88)",
+          "Backend/Controllers/ReportController.cs (80)",
+          "Backend/Controllers/SocietyController.cs (71)",
+          "Backend/Controllers/CommunicationController.cs (38)",
+          "Backend/Services/PdfReportGenerator.cs (34)",
+          "Backend/Controllers/AdditionalReportsController.cs (31)",
+          "Backend/Controllers/UtilityController.cs (20)",
+          "Backend/Controllers/FinancialYearController.cs (7)"
+        ],
+        "classB_LegacyMigrationMetadataHealth": [
+          "Backend/DbHelper.cs (134)",
+          "Backend/Database/Migrations/PostgresToSqliteMigrationService.cs (62)",
+          "Backend/Database/Foundation/TableOwnershipMatrix.cs (55)",
+          "Backend/Program.cs (6)",
+          "Backend/Database/Web/PostgresConnectionFactory.cs (4)",
+          "Backend/Database/Migrations/MigrationRunner.cs (3)",
+          "Backend/Database/Synchronization/SynchronizationService.cs (3)",
+          "Backend/Controllers/DatabaseManagementController.cs (2)",
+          "Backend/Database/Integrity/DatabaseIntegrityChecker.cs (2)",
+          "Backend/Database/ExportImport/DatabaseImportService.cs (2)",
+          "Backend/Database/ExportImport/DatabaseExportService.cs (1)",
+          "Backend/Controllers/AuthController.cs (1)",
+          "Backend/Database/ExportImport/UniversalDataMergeService.cs (1)"
+        ],
+        "classC_HistoricalCompatibilityShims": [
+          "Backend/Controllers/AccountController.cs (3)",
+          "Backend/Controllers/GroupController.cs (3)"
+        ],
+        "classD_TestOnly": [
+          "Backend/Database/Integrity/ProductionDatabaseVerificationSuite.cs (2)"
+        ]
+      },
+      "moduleCoverageMatrix": [
+        { "module": "DASHBOARD", "submodules": "Dashboard", "ui": "modules/dashboard/dashboard.html", "controller": "DashboardController", "dbScope": "Society + FY", "status": "SQLITE_READY" },
+        { "module": "MASTERS", "submodules": "Society Master", "ui": "modules/master/society-master/society-master.html", "controller": "SocietyController", "dbScope": "Global + Society", "status": "HOLD_PG_HYBRID" },
+        { "module": "MASTERS", "submodules": "Group, Account, Member, Bill Type & Notes, Billing Master, Opening Bank Reco, Opening Balances, Bill Print Setup, GST, Committee, Staff, Vendor, Fixed Asset, Config & Notes", "ui": "modules/master/*", "controller": "Group, Account, Member, BillType, BillingMaster, OpeningBankReco, OpeningBalance, BillPrintSetup, Gst/GstMaster, Committee, Staff, Vendor, FixedAsset, ConfigurationController", "dbScope": "Society + FY", "status": "SQLITE_READY" },
+        { "module": "TRANSACTIONS", "submodules": "Bill/Invoice Generation, Receipt Reversal, Debit/Credit Notes, Bill Type Transfer, Other Receipt (RV), Payment (PV), Contra (CV), Journal (JV), PO, Fixed Deposit, FD Accrued Interest, Bank Reco", "ui": "modules/transaction/*", "controller": "MemberBill, MemberReceiptReversal, MemberNote, MemberBillTypeTransfer, OtherReceipt, PaymentEntry, ContraEntry, Voucher, PurchaseOrder, FixedDeposit, BankReco", "dbScope": "FY (+Society Member lookup)", "status": "SQLITE_READY" },
+        { "module": "TRANSACTIONS", "submodules": "Member Receipt Entry", "ui": "modules/transaction/member-receipt/member-receipt.html", "controller": "MemberReceiptController", "dbScope": "FY", "status": "HOLD_PG_ONLY" },
+        { "module": "MEMBER REPORTS", "submodules": "Bill Format, Receipt, Debit/Credit Note, Reversal Receipts, Outstanding, Member Ledger, Head Wise, Register DR/CR, Control Account, Balance Confirmation, Bank Deposit List, Bill/Receipt/Note/Transfer Registers, Data Sheet", "ui": "modules/member-reports/*", "controller": "MemberReportController + MemberReportService + PdfReportGenerator", "dbScope": "Society + FY", "status": "HOLD_PG_ONLY" },
+        { "module": "ACCOUNT REPORTS", "submodules": "Cash/Bank Book, Account Ledger, Receipt & Payment, Trial Balance, Income & Expenditure, Balance Sheet, Dues/Advance, Receipt/Payment/Contra/Journal/PO/Transfer Registers, Monthly Report", "ui": "modules/account-reports/*", "controller": "ReportController + PdfReportGenerator", "dbScope": "FY", "status": "HOLD_PG_ONLY" },
+        { "module": "ADDITIONAL REPORTS", "submodules": "Multi Report", "ui": "modules/additional-reports/multi-report/multi-report.html", "controller": "MultiReportController", "dbScope": "Society", "status": "SQLITE_READY" },
+        { "module": "ADDITIONAL REPORTS", "submodules": "Voucher Check, Budget, TDS, GST, Fund Reports, Transfer", "ui": "modules/additional-reports/*", "controller": "AdditionalReportsController + DataTransferController", "dbScope": "FY", "status": "HOLD_PG_ONLY (DataTransfer SQLITE_READY)" },
+        { "module": "UTILITIES", "submodules": "Last Year B/F, Rebuild, Check Difference, New Year C/F, Year Extension", "ui": "modules/utilities/*", "controller": "UtilityController + FinancialYearController", "dbScope": "Society + FY", "status": "HOLD_PG_ONLY" },
+        { "module": "COMMUNICATION", "submodules": "Outbox Worker (Background Dispatch)", "ui": "BackgroundService", "controller": "CommunicationOutboxWorker", "dbScope": "Society Core", "status": "SQLITE_READY" },
+        { "module": "COMMUNICATION", "submodules": "Mail/WhatsApp to Member & Committee, Email/WhatsApp Settings, Inbox, Templates, Quick Replies, Logs, API Delivery Dashboard", "ui": "modules/communication/*", "controller": "CommunicationController", "dbScope": "Society Core", "status": "HOLD_PG_ONLY" },
+        { "module": "BILLING UTILITIES", "submodules": "Bill Schedule Master, Bill Calculation Settings, Overdue Interest Calculation", "ui": "modules/billing-utilities/*", "controller": "BillingMasterController, BillTypeController, MemberBillController", "dbScope": "FY", "status": "SQLITE_READY" },
+        { "module": "STATUTORY", "submodules": "Form I Register, Form J Register, Share Certificate / Nomination / Property / Investment / Audit Forms / Sinking Fund", "ui": "modules/statutory/*", "controller": "StatutoryController", "dbScope": "Society + FY", "status": "SQLITE_READY" },
+        { "module": "ADMIN", "submodules": "User & Password Setup, Role Access Permissions, Audit Log, System Settings, Database Manager", "ui": "modules/admin/* + modules/settings/database-manager/*", "controller": "AuthController, DatabaseManagementController", "dbScope": "Global", "status": "SQLITE_READY (Auth retains 1 legacy PG health check)" }
+      ],
+      "knownIssues": [
+        "Prompt 1 & 2 remain HOLD until the 8 remaining PG controllers (MemberReport, MemberReceipt, Report, Communication, AdditionalReports, Utility, Society, FinancialYear) and 2 remaining PG services (MemberReportService, PdfReportGenerator) migrate to 3-tier SQLite.",
+        "Live Email SMTP & Meta WhatsApp Cloud API delivery require real external provider credentials (not sent in automated tests).",
+        "Computer B physical fresh-install & transfer tests pending."
+      ],
+      "rollbackInstructions": "Revert CommunicationOutboxWorker commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Migration Prompt 3 — Final Acceptance Gate & Handover",
+      "title": "HOLD — 37/45 Controllers SQLite-Backed, 12/12 SQLite Suites PASS; 8 PG Controllers & 2 PG Services Remaining",
+      "timestamp": "2026-12-14T12:05:30+05:30",
+      "filesChanged": [
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [],
+      "databaseChanges": "None. Computer A live databases and storage-config.json remained completely untouched.",
+      "testsExecuted": [
+        "Git state, branch, commit history, and tracked-file hygiene check (0 .sqlite/.db/storage-config.json/.env tracked)",
+        "Hardcoded path scan across Backend/**/*.cs and Desktop/src/**/*.js (0 matches)",
+        "Final controller inventory scan (45 *Controller.cs files)",
+        "Electron Desktop/package.json packaging readiness inspection",
+        "Binary freshness comparison (Backend/bin/Release vs Desktop/resources/backend)",
+        "Prior 12/12 isolated SQLite verification suites passed on commit 6c0ae74"
+      ],
+      "testResults": "HOLD — Source is clean, safe, and verified for all 37 SQLite-backed controllers + CommunicationOutboxWorker + all 12 isolated SQLite suites (12/12 PASS, 0 build errors). NOT yet ready for final PG-free cutover because 6 PG-only controllers (MemberReport, MemberReceipt, Report, Communication, AdditionalReports, Utility), 2 PG-primary hybrid controllers (Society, FinancialYear), and 2 PG services (MemberReportService, PdfReportGenerator) still contain active runtime PostgreSQL dependencies. Desktop/resources/backend/JeevikaERP.dll is intentionally stale (2026-12-13) until Electron packaging is authorized on Computer B.",
+      "knownIssues": [
+        "Active PG runtime blockers: MemberReportController, MemberReceiptController, ReportController, CommunicationController, AdditionalReportsController, UtilityController, SocietyController, FinancialYearController, MemberReportService, PdfReportGenerator.",
+        "AccountController & GroupController retain 1 [Obsolete] static NpgsqlConnection shim each strictly for unmigrated SocietyController lines 202-203.",
+        "Desktop/package.json targets Windows x64 NSIS only (macOS/Linux not configured); test candidate name test_electron_Henu_ERP V1 must be applied only during packaging.",
+        "GitHub push blocked by environment TLS trust error (SEC_E_UNTRUSTED_ROOT); push from a trusted TLS terminal without disabling SSL verification.",
+        "Computer B & C physical verification tests pending."
+      ],
+      "rollbackInstructions": "All work is isolated on branch feat/sqlite-migration-completion. No production DB, config, or Electron installation was altered.",
+      "productionApprovalPending": true
+    }
+  ]
+}

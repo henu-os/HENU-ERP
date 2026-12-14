@@ -116,6 +116,86 @@ namespace JeevikaERP.Database.Foundation
             return _fyManager!.EnsureExistingFinancialYearStructure(societyId, fyCode);
         }
 
+        /// <summary>
+        /// Safely reconciles directory structures for all existing SQLite-registered societies and
+        /// financial years without depending on PostgreSQL. Never recreates missing databases,
+        /// never deletes unknown files, and reports invalid/orphan registry entries without altering them.
+        /// </summary>
+        public (int SocietiesChecked, int FinancialYearsChecked, int DirectoriesEnsured, List<string> Conflicts) ReconcileRegisteredStructures()
+        {
+            EnsureReady();
+            int societiesChecked = 0;
+            int fysChecked = 0;
+            int dirsEnsured = 0;
+            var conflicts = new List<string>();
+
+            foreach (var soc in _registry!.ListSocieties())
+            {
+                if (string.IsNullOrWhiteSpace(soc.SocietyCode) || string.IsNullOrWhiteSpace(soc.RelativeFolderPath))
+                {
+                    conflicts.Add($"Invalid SocietyRegistry entry id={soc.SocietyId}: empty SocietyCode or RelativeFolderPath (skipped without modifying registry).");
+                    continue;
+                }
+
+                var socDbFull = _paths.GetSocietyDbFullPath(soc.RelativeFolderPath);
+                if (!File.Exists(socDbFull))
+                {
+                    conflicts.Add($"Orphan SocietyRegistry entry id={soc.SocietyId} ('{soc.SocietyCode}'): missing '{_paths.GetSocietyDbRelativePath(soc.RelativeFolderPath)}' (skipped without recreating DB).");
+                    continue;
+                }
+
+                societiesChecked++;
+                dirsEnsured += EnsureExistingSocietyStructure(soc.SocietyId);
+
+                try
+                {
+                    using var socConn = OpenConnection(new DatabaseOperationContext
+                    {
+                        Tier = DatabaseTier.Society,
+                        SocietyId = soc.SocietyId,
+                        OperationType = "STRUCTURE_RECONCILE"
+                    });
+                    var fyRows = new List<(string FyCode, string RelDbPath)>();
+                    using (var cmd = socConn.CreateCommand())
+                    {
+                        cmd.CommandText = "SELECT FYCode, RelativeDbPath FROM FinancialYearIndex ORDER BY FYStart;";
+                        using var r = cmd.ExecuteReader();
+                        while (r.Read())
+                        {
+                            var fyCode = r.IsDBNull(0) ? string.Empty : r.GetString(0).Trim();
+                            var relPath = r.IsDBNull(1) ? string.Empty : r.GetString(1).Trim();
+                            fyRows.Add((fyCode, relPath));
+                        }
+                    }
+
+                    foreach (var (fyCode, relDbPath) in fyRows)
+                    {
+                        if (string.IsNullOrWhiteSpace(fyCode) || string.IsNullOrWhiteSpace(relDbPath))
+                        {
+                            conflicts.Add($"Invalid FinancialYearIndex entry in society '{soc.SocietyCode}': empty FYCode or RelativeDbPath (skipped).");
+                            continue;
+                        }
+
+                        var fyFull = _paths.ResolveFullPath(relDbPath);
+                        if (!File.Exists(fyFull))
+                        {
+                            conflicts.Add($"Missing FY DB for society '{soc.SocietyCode}', FY '{fyCode}': '{relDbPath}' (skipped without recreating DB).");
+                            continue;
+                        }
+
+                        fysChecked++;
+                        dirsEnsured += EnsureExistingFinancialYearStructure(soc.SocietyId, fyCode);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    conflicts.Add($"Error reconciling society '{soc.SocietyCode}': {ex.Message}");
+                }
+            }
+
+            return (societiesChecked, fysChecked, dirsEnsured, conflicts);
+        }
+
         public void SwitchSociety(int societyId)
         {
             EnsureReady();

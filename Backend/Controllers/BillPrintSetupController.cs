@@ -1,13 +1,15 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — BillPrintSetupController
-// Endpoints for managing Bill Print Layout settings per Society
+// JEEVIKA ERP v2 — BillPrintSetupController (SQLite Financial Year)
+// Bill Print Layout settings stored in FY SocBillPrintSetup + JSON layout metadata
 // Supports 4 Formats: GST_DETAILED, GST_RECEIPT, NON_GST, MARATHI
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Text.Json.Serialization;
-using Npgsql;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -20,6 +22,9 @@ namespace JeevikaERP.Controllers
         {
             [JsonPropertyName("societyId")]
             public int SocietyId { get; set; } = 1;
+
+            [JsonPropertyName("fyCode")]
+            public string? FyCode { get; set; }
 
             [JsonPropertyName("format")]
             public string Format { get; set; } = "GST_DETAILED";
@@ -52,74 +57,56 @@ namespace JeevikaERP.Controllers
             public string Sign { get; set; } = "sig";
         }
 
-        private static void EnsureTable(NpgsqlConnection conn)
-        {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                CREATE TABLE IF NOT EXISTS jeevika_erp.socbillprintsetup (
-                    SetupId SERIAL PRIMARY KEY,
-                    SocietyId INT NOT NULL,
-                    FormatKey VARCHAR(50) NOT NULL DEFAULT 'GST_DETAILED',
-                    Heading VARCHAR(255) DEFAULT 'TAX INVOICE',
-                    PrintBldg BOOLEAN DEFAULT TRUE,
-                    ShowSrNo BOOLEAN DEFAULT TRUE,
-                    NewPage BOOLEAN DEFAULT FALSE,
-                    ShowArrears BOOLEAN DEFAULT TRUE,
-                    ShowReceipt BOOLEAN DEFAULT FALSE,
-                    BlankHead BOOLEAN DEFAULT FALSE,
-                    QrCode VARCHAR(50) DEFAULT 'upi',
-                    SignType VARCHAR(50) DEFAULT 'sig',
-                    UpdatedAt TIMESTAMPTZ DEFAULT NOW(),
-                    CONSTRAINT uidx_socbillprintsetup_soc UNIQUE (SocietyId)
-                );";
-            cmd.ExecuteNonQuery();
-        }
-
         [HttpGet]
-        public IActionResult GetConfig([FromQuery] int? societyId)
+        public IActionResult GetConfig([FromQuery] int? societyId, [FromQuery] string? fyCode = null)
         {
             int sid = societyId ?? 1;
             try
             {
-                using var conn = DbHelper.GetConn();
-                EnsureTable(conn);
-
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "BILL_PRINT_GET");
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT SocietyId, FormatKey, Heading, PrintBldg, ShowSrNo, NewPage, 
-                           ShowArrears, ShowReceipt, BlankHead, QrCode, SignType
-                    FROM jeevika_erp.socbillprintsetup
-                    WHERE SocietyId = @sid";
-                cmd.Parameters.AddWithValue("@sid", sid);
-
+                cmd.CommandText = "SELECT HeaderTitle, FooterNote, ShowQrCode FROM SocBillPrintSetup WHERE BillTypeId IS NULL ORDER BY SetupId DESC LIMIT 1;";
                 using var r = cmd.ExecuteReader();
                 if (r.Read())
                 {
+                    var heading = r.IsDBNull(0) ? "TAX INVOICE" : r.GetString(0);
+                    var footerJson = r.IsDBNull(1) ? "" : r.GetString(1);
+                    var showQr = !r.IsDBNull(2) && r.GetInt32(2) != 0;
+
+                    BillPrintSetupDto? parsed = null;
+                    if (!string.IsNullOrWhiteSpace(footerJson) && footerJson.TrimStart().StartsWith("{"))
+                    {
+                        try { parsed = JsonSerializer.Deserialize<BillPrintSetupDto>(footerJson); } catch { }
+                    }
+
+                    if (parsed != null)
+                    {
+                        parsed.SocietyId = sid;
+                        parsed.FyCode = resolvedFy;
+                        parsed.Heading = string.IsNullOrWhiteSpace(heading) ? parsed.Heading : heading;
+                        return Ok(parsed);
+                    }
+
                     return Ok(new BillPrintSetupDto
                     {
-                        SocietyId = Convert.ToInt32(r["SocietyId"]),
-                        Format = r["FormatKey"]?.ToString() ?? "GST_DETAILED",
-                        Heading = r["Heading"]?.ToString() ?? "TAX INVOICE",
-                        Bldg = Convert.ToBoolean(r["PrintBldg"]),
-                        Srno = Convert.ToBoolean(r["ShowSrNo"]),
-                        Newpage = Convert.ToBoolean(r["NewPage"]),
-                        Arrears = Convert.ToBoolean(r["ShowArrears"]),
-                        Receipt = Convert.ToBoolean(r["ShowReceipt"]),
-                        Blankhead = Convert.ToBoolean(r["BlankHead"]),
-                        Qr = r["QrCode"]?.ToString() ?? "upi",
-                        Sign = r["SignType"]?.ToString() ?? "sig"
+                        SocietyId = sid,
+                        FyCode = resolvedFy,
+                        Heading = heading,
+                        Qr = showQr ? "upi" : "none"
                     });
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[BillPrintSetup] DB read error: {ex.Message}");
+                return StatusCode(500, new { success = false, message = ex.Message });
             }
 
-            // Fallback default
             return Ok(new BillPrintSetupDto
             {
                 SocietyId = sid,
+                FyCode = fyCode,
                 Format = "GST_DETAILED",
                 Heading = "TAX INVOICE",
                 Bldg = true,
@@ -141,49 +128,40 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                EnsureTable(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, dto.SocietyId, dto.FyCode);
+                dto.FyCode = resolvedFy;
+                var payloadJson = JsonSerializer.Serialize(dto);
+                int showQr = string.Equals(dto.Qr, "none", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
 
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    INSERT INTO jeevika_erp.socbillprintsetup
-                        (SocietyId, FormatKey, Heading, PrintBldg, ShowSrNo, NewPage, 
-                         ShowArrears, ShowReceipt, BlankHead, QrCode, SignType, UpdatedAt)
-                    VALUES
-                        (@sid, @fmt, @head, @bldg, @srno, @newpage, 
-                         @arrears, @receipt, @blankhead, @qr, @sign, NOW())
-                    ON CONFLICT (SocietyId) DO UPDATE SET
-                        FormatKey = EXCLUDED.FormatKey,
-                        Heading = EXCLUDED.Heading,
-                        PrintBldg = EXCLUDED.PrintBldg,
-                        ShowSrNo = EXCLUDED.ShowSrNo,
-                        NewPage = EXCLUDED.NewPage,
-                        ShowArrears = EXCLUDED.ShowArrears,
-                        ShowReceipt = EXCLUDED.ShowReceipt,
-                        BlankHead = EXCLUDED.BlankHead,
-                        QrCode = EXCLUDED.QrCode,
-                        SignType = EXCLUDED.SignType,
-                        UpdatedAt = NOW();";
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, dto.SocietyId, resolvedFy, "BILL_PRINT_SAVE"))
+                using (var tx = conn.BeginTransaction())
+                {
+                    using (var del = conn.CreateCommand())
+                    {
+                        del.Transaction = tx;
+                        del.CommandText = "DELETE FROM SocBillPrintSetup WHERE BillTypeId IS NULL;";
+                        del.ExecuteNonQuery();
+                    }
+                    using (var ins = conn.CreateCommand())
+                    {
+                        ins.Transaction = tx;
+                        ins.CommandText = @"
+                            INSERT INTO SocBillPrintSetup (BillTypeId, HeaderTitle, FooterNote, ShowQrCode)
+                            VALUES (NULL, @head, @footer, @qr);";
+                        ins.Parameters.AddWithValue("@head", dto.Heading ?? "MAINTENANCE BILL");
+                        ins.Parameters.AddWithValue("@footer", payloadJson);
+                        ins.Parameters.AddWithValue("@qr", showQr);
+                        ins.ExecuteNonQuery();
+                    }
+                    tx.Commit();
+                }
 
-                cmd.Parameters.AddWithValue("@sid", dto.SocietyId);
-                cmd.Parameters.AddWithValue("@fmt", dto.Format ?? "GST_DETAILED");
-                cmd.Parameters.AddWithValue("@head", dto.Heading ?? "MAINTENANCE BILL");
-                cmd.Parameters.AddWithValue("@bldg", dto.Bldg);
-                cmd.Parameters.AddWithValue("@srno", dto.Srno);
-                cmd.Parameters.AddWithValue("@newpage", dto.Newpage);
-                cmd.Parameters.AddWithValue("@arrears", dto.Arrears);
-                cmd.Parameters.AddWithValue("@receipt", dto.Receipt);
-                cmd.Parameters.AddWithValue("@blankhead", dto.Blankhead);
-                cmd.Parameters.AddWithValue("@qr", dto.Qr ?? "upi");
-                cmd.Parameters.AddWithValue("@sign", dto.Sign ?? "sig");
-
-                cmd.ExecuteNonQuery();
-
+                SqliteScopeHelper.NotifyCommitted(mgr, dto.SocietyId, resolvedFy, "MASTERS", "SocBillPrintSetup", "DEFAULT", "UPDATE");
                 return Ok(new { success = true, message = "Bill print layout configuration saved successfully.", config = dto });
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[BillPrintSetup] DB save error: {ex.Message}");
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }

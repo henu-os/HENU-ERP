@@ -1,15 +1,18 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — GroupController
-// GET    /api/groups?societyId=X  → list groups for society (auto-seeds defaults if empty)
-// GET    /api/groups/{id}         → get single group
-// POST   /api/groups              → create group
-// PUT    /api/groups/{id}         → update group
-// DELETE /api/groups/{id}         → soft-delete group (protects default groups)
+// JEEVIKA ERP v2 — GroupController (SQLite Financial Year)
+// GET    /api/groups?societyId=X&fyCode=FY_YYYY_YY
+// GET    /api/groups/{id}?societyId=X&fyCode=FY_YYYY_YY
+// GET    /api/groups/next-code?societyId=X&mainId=Y&fyCode=FY_YYYY_YY
+// POST   /api/groups
+// PUT    /api/groups/{id}
+// DELETE /api/groups/{id}?societyId=X&fyCode=FY_YYYY_YY
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Npgsql;
+using Microsoft.Data.Sqlite;
 
 namespace JeevikaERP.Controllers
 {
@@ -18,10 +21,8 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class GroupController : ControllerBase
     {
-        // Default 34 system groups for Society Chart of Accounts
         private static readonly (string name, int mainId, string code)[] DefaultGroups = new[]
         {
-            // Assets (MainId = 1)
             ("Cost of Land", 1, "AS-01"),
             ("Cash & Bank Balance", 1, "AS-02"),
             ("Investments", 1, "AS-03"),
@@ -36,7 +37,6 @@ namespace JeevikaERP.Controllers
             ("Advance & Deposit", 1, "AS-12"),
             ("INPUT GST", 1, "AS-13"),
 
-            // Liabilities (MainId = 2)
             ("Current Liabilities & Provisions", 2, "LI-01"),
             ("Advances & Deposits", 2, "LI-02"),
             ("Issued, Sub. & Paid Up Captial", 2, "LI-03"),
@@ -53,56 +53,73 @@ namespace JeevikaERP.Controllers
             ("Advance from Members", 2, "LI-14"),
             ("OUTPUT GST", 2, "LI-15"),
 
-            // Income (MainId = 3)
             ("Maintenance & Service Charges", 3, "IN-01"),
             ("Interest Received From", 3, "IN-02"),
             ("Other Sources", 3, "IN-03"),
             ("Rent & Taxes", 3, "IN-04"),
 
-            // Expenditure (MainId = 4)
             ("Rent, Rates & Taxes", 4, "EX-01"),
             ("Establishment Expenses", 4, "EX-02"),
             ("Maintenance", 4, "EX-03"),
             ("Others", 4, "EX-04")
         };
 
-        // ── GET /api/groups?societyId=X ─────────────────────────
+        private static string MainIdToNature(int mainId) => mainId switch
+        {
+            1 => "ASSET",
+            2 => "LIABILITY",
+            3 => "INCOME",
+            4 => "EXPENSE",
+            _ => "ASSET"
+        };
+
+        private static int NatureToMainId(string? nature, string? mainGroup)
+        {
+            if (int.TryParse(mainGroup, out var parsed) && parsed is >= 1 and <= 4) return parsed;
+            return (nature ?? "").Trim().ToUpperInvariant() switch
+            {
+                "LIABILITY" => 2,
+                "INCOME" => 3,
+                "EXPENSE" or "EXPENDITURE" => 4,
+                _ => 1
+            };
+        }
+
         [HttpGet]
         [AllowAnonymous]
-        public IActionResult GetAll([FromQuery] int societyId = 0)
+        public IActionResult GetAll([FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0)
+                return Ok(new { success = true, data = new List<object>(), count = 0 });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                if (societyId <= 0)
-                    return Ok(new { success = true, data = new List<object>(), count = 0 });
-
-                // Ensure default groups are seeded for this society
-                EnsureDefaultGroups(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "GROUP_LIST");
+                EnsureDefaultGroups(conn);
 
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT GroupId, SocietyId, GrpCode, GrpName, GrpMarName,
-                           GrpMainId, GrpPrimaryId, GrpPrimaryName, GrpType,
-                           GrpSubtotal, IsDeleted, CreatedAt
-                    FROM jeevika_erp.SocGroup
-                    WHERE SocietyId = @sid AND IsDeleted = FALSE
-                    ORDER BY 
-                        CASE GrpMainId 
-                            WHEN 3 THEN 1 -- Income
-                            WHEN 4 THEN 2 -- Expenditure
-                            WHEN 1 THEN 3 -- Asset
-                            WHEN 2 THEN 4 -- Liability
-                            ELSE 5 
-                        END, GrpCode, GrpName";
-                cmd.Parameters.AddWithValue("@sid", societyId);
+                    SELECT GroupId, GroupUid, GroupCode, GroupName, ParentGroupId,
+                           Nature, IsActive, RegionalName, MainGroup, GroupType, SubtotalFlag, IsSystemDefault, UpdatedAtUtc
+                    FROM SocGroup
+                    WHERE IsActive = 1
+                    ORDER BY
+                        CASE UPPER(Nature)
+                            WHEN 'INCOME' THEN 1
+                            WHEN 'EXPENSE' THEN 2
+                            WHEN 'EXPENDITURE' THEN 2
+                            WHEN 'ASSET' THEN 3
+                            WHEN 'LIABILITY' THEN 4
+                            ELSE 5
+                        END, GroupCode, GroupName;";
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
-                while (r.Read()) list.Add(MapGroup(r));
+                while (r.Read()) list.Add(MapGroup(r, societyId));
 
-                return Ok(new { success = true, data = list, count = list.Count });
+                return Ok(new { success = true, data = list, count = list.Count, fyCode = resolvedFy });
             }
             catch (Exception ex)
             {
@@ -110,25 +127,28 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── GET /api/groups/{id} ─────────────────────────────────
         [HttpGet("{id:int}")]
-        public IActionResult GetById(int id)
+        public IActionResult GetById(int id, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "GROUP_GET");
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT * FROM jeevika_erp.SocGroup
-                    WHERE GroupId = @id AND IsDeleted = FALSE
-                    LIMIT 1";
+                    SELECT GroupId, GroupUid, GroupCode, GroupName, ParentGroupId,
+                           Nature, IsActive, RegionalName, MainGroup, GroupType, SubtotalFlag, IsSystemDefault, UpdatedAtUtc
+                    FROM SocGroup
+                    WHERE GroupId = @id AND IsActive = 1 LIMIT 1;";
                 cmd.Parameters.AddWithValue("@id", id);
 
                 using var r = cmd.ExecuteReader();
-                if (!r.Read())
-                    return NotFound(new { success = false, message = "Group not found." });
+                if (!r.Read()) return NotFound(new { success = false, message = "Group not found." });
 
-                return Ok(new { success = true, data = MapGroup(r) });
+                return Ok(new { success = true, data = MapGroup(r, societyId) });
             }
             catch (Exception ex)
             {
@@ -136,18 +156,18 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── GET /api/groups/next-code?societyId=X&mainId=Y ──────
         [HttpGet("next-code")]
-        public IActionResult GetNextCode([FromQuery] int societyId, [FromQuery] int mainId)
+        public IActionResult GetNextCode([FromQuery] int societyId, [FromQuery] int mainId, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0 || mainId <= 0)
                 return BadRequest(new { success = false, message = "societyId and mainId are required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string nextCode = AutoGenerateCode(conn, societyId, mainId);
-                return Ok(new { success = true, nextCode });
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "GROUP_NEXT_CODE");
+                return Ok(new { success = true, nextCode = AutoGenerateCode(conn, mainId) });
             }
             catch (Exception ex)
             {
@@ -155,43 +175,38 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── POST /api/groups ─────────────────────────────────────
         [HttpPost]
         public IActionResult Create([FromBody] GroupModel model)
         {
-            if (string.IsNullOrWhiteSpace(model.GrpName))
-                return BadRequest(new { success = false, message = "GrpName is required." });
+            if (model.SocietyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+            if (string.IsNullOrWhiteSpace(model.GrpName)) return BadRequest(new { success = false, message = "GrpName is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                if (model.SocietyId <= 0)
-                    return BadRequest(new { success = false, message = "societyId is required." });
-                int sid = model.SocietyId;
-
-                // Auto generate code if empty
-                if (string.IsNullOrWhiteSpace(model.GrpCode))
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, model.FyCode);
+                int newId;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "GROUP_CREATE"))
                 {
-                    model.GrpCode = AutoGenerateCode(conn, sid, model.GrpMainId);
+                    var mainId = model.GrpMainId <= 0 ? 1 : model.GrpMainId;
+                    if (string.IsNullOrWhiteSpace(model.GrpCode))
+                        model.GrpCode = AutoGenerateCode(conn, mainId);
+
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = @"
+                        INSERT INTO SocGroup
+                            (GroupUid, GroupCode, GroupName, ParentGroupId, Nature, IsActive, RegionalName, MainGroup, GroupType, SubtotalFlag, IsSystemDefault, UpdatedAtUtc)
+                        VALUES
+                            (@uid, @code, @name, @parentId, @nature, 1, @marname, @mainGrp, @gtype, @sub, @sysDef, datetime('now'));
+                        SELECT last_insert_rowid();";
+                    AddGroupParams(cmd, model, mainId);
+                    newId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    INSERT INTO jeevika_erp.SocGroup
-                        (SocietyId, GrpCode, GrpName, GrpMarName, GrpMainId,
-                         GrpPrimaryId, GrpPrimaryName, GrpType, GrpSubtotal, IsDeleted, CreatedAt)
-                    VALUES
-                        (@sid, @code, @name, @marname, @mainId,
-                         @primId, @primName, @type, @subtotal, FALSE, NOW())
-                    RETURNING GroupId";
-
-                AddGroupParams(cmd, model);
-
-                var newId = Convert.ToInt32(cmd.ExecuteScalar());
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "MASTERS", "SocGroup", newId.ToString(), "CREATE");
                 return Ok(new { success = true, message = "Group created successfully.", groupId = newId, grpCode = model.GrpCode });
             }
-            catch (PostgresException ex) when (ex.SqlState == "23505")
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
             {
                 return Conflict(new { success = false, message = "Group code already exists in this society." });
             }
@@ -201,41 +216,46 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── PUT /api/groups/{id} ─────────────────────────────────
         [HttpPut("{id:int}")]
         public IActionResult Update(int id, [FromBody] GroupModel model)
         {
+            if (model.SocietyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, model.FyCode);
+                int rows;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "GROUP_UPDATE"))
+                {
+                    using (var chk = conn.CreateCommand())
+                    {
+                        chk.CommandText = "SELECT COUNT(*) FROM SocGroup WHERE GroupId = @id AND IsActive = 1;";
+                        chk.Parameters.AddWithValue("@id", id);
+                        if (Convert.ToInt64(chk.ExecuteScalar() ?? 0L) == 0)
+                            return NotFound(new { success = false, message = "Group not found." });
+                    }
 
-                // Verify if it's default group
-                using var checkDefault = conn.CreateCommand();
-                checkDefault.CommandText = "SELECT GrpType FROM jeevika_erp.SocGroup WHERE GroupId = @id AND IsDeleted = FALSE";
-                checkDefault.Parameters.AddWithValue("@id", id);
-                var typeRes = checkDefault.ExecuteScalar();
-                if (typeRes == null)
-                    return NotFound(new { success = false, message = "Group not found." });
+                    var mainId = model.GrpMainId <= 0 ? 1 : model.GrpMainId;
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = @"
+                        UPDATE SocGroup SET
+                            GroupCode     = COALESCE(@code, GroupCode),
+                            GroupName     = @name,
+                            ParentGroupId = @parentId,
+                            Nature        = @nature,
+                            RegionalName  = @marname,
+                            MainGroup     = @mainGrp,
+                            SubtotalFlag  = @sub,
+                            UpdatedAtUtc  = datetime('now')
+                        WHERE GroupId = @id AND IsActive = 1;";
+                    AddGroupParams(cmd, model, mainId);
+                    cmd.Parameters.AddWithValue("@id", id);
+                    rows = cmd.ExecuteNonQuery();
+                }
 
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    UPDATE jeevika_erp.SocGroup SET
-                        GrpCode        = @code,
-                        GrpName        = @name,
-                        GrpMarName     = @marname,
-                        GrpMainId      = @mainId,
-                        GrpPrimaryId   = @primId,
-                        GrpPrimaryName = @primName,
-                        GrpSubtotal    = @subtotal
-                    WHERE GroupId = @id AND IsDeleted = FALSE";
-
-                AddGroupParams(cmd, model);
-                cmd.Parameters.AddWithValue("@id", id);
-
-                var rows = cmd.ExecuteNonQuery();
-                if (rows == 0)
-                    return NotFound(new { success = false, message = "Group not found." });
-
+                if (rows == 0) return NotFound(new { success = false, message = "Group not found." });
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "MASTERS", "SocGroup", id.ToString(), "UPDATE");
                 return Ok(new { success = true, message = "Group updated successfully." });
             }
             catch (Exception ex)
@@ -244,42 +264,45 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── DELETE /api/groups/{id} ──────────────────────────────
         [HttpDelete("{id:int}")]
-        public IActionResult Delete(int id)
+        public IActionResult Delete(int id, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                // Check group type (2 = System default group cannot be deleted)
-                using var checkTypeCmd = conn.CreateCommand();
-                checkTypeCmd.CommandText = "SELECT GrpType FROM jeevika_erp.SocGroup WHERE GroupId = @id AND IsDeleted = FALSE";
-                checkTypeCmd.Parameters.AddWithValue("@id", id);
-                var typeObj = checkTypeCmd.ExecuteScalar();
-                if (typeObj != null && Convert.ToInt32(typeObj) == 2)
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "GROUP_DELETE"))
                 {
-                    return BadRequest(new { success = false, message = "Default system groups cannot be deleted at any cost." });
+                    using (var chkDef = conn.CreateCommand())
+                    {
+                        chkDef.CommandText = "SELECT IsSystemDefault, GroupType FROM SocGroup WHERE GroupId = @id AND IsActive = 1;";
+                        chkDef.Parameters.AddWithValue("@id", id);
+                        using var r = chkDef.ExecuteReader();
+                        if (!r.Read()) return NotFound(new { success = false, message = "Group not found." });
+                        var sysDef = !r.IsDBNull(0) && Convert.ToInt32(r.GetValue(0)) != 0;
+                        var gType = r.IsDBNull(1) ? "" : r.GetValue(1).ToString();
+                        if (sysDef || gType == "2" || string.Equals(gType, "SYSTEM", StringComparison.OrdinalIgnoreCase))
+                            return BadRequest(new { success = false, message = "Default system groups cannot be deleted at any cost." });
+                    }
+
+                    using (var chkAcc = conn.CreateCommand())
+                    {
+                        chkAcc.CommandText = "SELECT COUNT(*) FROM SocAccount WHERE GroupId = @id AND IsDeleted = 0;";
+                        chkAcc.Parameters.AddWithValue("@id", id);
+                        var count = Convert.ToInt64(chkAcc.ExecuteScalar() ?? 0L);
+                        if (count > 0)
+                            return Conflict(new { success = false, message = $"Cannot delete: {count} account ledgers belong to this group." });
+                    }
+
+                    using var delCmd = conn.CreateCommand();
+                    delCmd.CommandText = "DELETE FROM SocGroup WHERE GroupId = @id;";
+                    delCmd.Parameters.AddWithValue("@id", id);
+                    delCmd.ExecuteNonQuery();
                 }
 
-                // Check if accounts exist under this group
-                using var checkCmd = conn.CreateCommand();
-                checkCmd.CommandText = "SELECT COUNT(*) FROM jeevika_erp.SocAccount WHERE GroupId = @id AND IsDeleted = FALSE";
-                checkCmd.Parameters.AddWithValue("@id", id);
-                var count = Convert.ToInt64(checkCmd.ExecuteScalar() ?? 0L);
-
-                if (count > 0)
-                    return Conflict(new { success = false, message = $"Cannot delete: {count} account ledgers belong to this group." });
-
-                // Delete directly from DB
-                using var delCmd = conn.CreateCommand();
-                delCmd.CommandText = "DELETE FROM jeevika_erp.SocGroup WHERE GroupId = @id";
-                delCmd.Parameters.AddWithValue("@id", id);
-                var rows = delCmd.ExecuteNonQuery();
-
-                if (rows == 0)
-                    return NotFound(new { success = false, message = "Group not found." });
-
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "MASTERS", "SocGroup", id.ToString(), "DELETE");
                 return Ok(new { success = true, message = "Group deleted successfully from database." });
             }
             catch (Exception ex)
@@ -288,16 +311,10 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── Helpers ──────────────────────────────────────────────
-        public static void EnsureDefaultGroups(NpgsqlConnection conn, int societyId)
+        [Obsolete("Legacy PostgreSQL shim kept only for unmigrated SocietyController. Remove when SocietyController migrates to SQLite.")]
+        public static void EnsureDefaultGroups(Npgsql.NpgsqlConnection conn, int societyId)
         {
             if (societyId <= 0) return;
-
-            using var chkSoc = conn.CreateCommand();
-            chkSoc.CommandText = "SELECT COUNT(*) FROM jeevika_erp.SocietyInfo WHERE SocietyId = @sid";
-            chkSoc.Parameters.AddWithValue("@sid", societyId);
-            if (Convert.ToInt64(chkSoc.ExecuteScalar() ?? 0L) == 0) return;
-
             foreach (var g in DefaultGroups)
             {
                 using var ins = conn.CreateCommand();
@@ -308,15 +325,7 @@ namespace JeevikaERP.Controllers
                     WHERE NOT EXISTS (
                         SELECT 1 FROM jeevika_erp.SocGroup
                         WHERE SocietyId = @sid AND GrpCode = @code
-                    );
-
-                    UPDATE jeevika_erp.SocGroup
-                    SET GrpType = 2,
-                        GrpName = CASE WHEN GrpCode = 'LI-15' AND GrpName ILIKE '%INPUT GST%' THEN @name ELSE GrpName END,
-                        GrpPrimaryName = CASE WHEN GrpCode = 'LI-15' AND GrpPrimaryName ILIKE '%INPUT GST%' THEN @name ELSE GrpPrimaryName END,
-                        IsDeleted = FALSE
-                    WHERE SocietyId = @sid AND GrpCode = @code;
-                ";
+                    );";
                 ins.Parameters.AddWithValue("@sid", societyId);
                 ins.Parameters.AddWithValue("@code", g.code);
                 ins.Parameters.AddWithValue("@name", g.name);
@@ -325,94 +334,103 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        private static string AutoGenerateCode(NpgsqlConnection conn, int societyId, int mainId)
+        public static void EnsureDefaultGroups(SqliteConnection conn)
         {
-            string pfx = mainId switch
+            using var tx = conn.BeginTransaction();
+            foreach (var g in DefaultGroups)
             {
-                1 => "AS",
-                2 => "LI",
-                3 => "IN",
-                4 => "EX",
-                _ => "AS"
-            };
+                using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = @"
+                    INSERT OR IGNORE INTO SocGroup
+                        (GroupUid, GroupCode, GroupName, Nature, IsActive, MainGroup, GroupType, SubtotalFlag, IsSystemDefault, UpdatedAtUtc)
+                    VALUES
+                        (@uid, @code, @name, @nature, 1, @mainGrp, 'SYSTEM', 0, 1, datetime('now'));";
+                ins.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+                ins.Parameters.AddWithValue("@code", g.code);
+                ins.Parameters.AddWithValue("@name", g.name);
+                ins.Parameters.AddWithValue("@nature", MainIdToNature(g.mainId));
+                ins.Parameters.AddWithValue("@mainGrp", g.mainId.ToString());
+                ins.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
 
+        private static string AutoGenerateCode(SqliteConnection conn, int mainId)
+        {
+            string pfx = mainId switch { 1 => "AS", 2 => "LI", 3 => "IN", 4 => "EX", _ => "AS" };
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                SELECT GrpCode FROM jeevika_erp.SocGroup
-                WHERE SocietyId = @sid AND GrpMainId = @mid AND GrpCode LIKE @pfx AND IsDeleted = FALSE
-                ORDER BY GrpCode DESC";
-            cmd.Parameters.AddWithValue("@sid", societyId);
-            cmd.Parameters.AddWithValue("@mid", mainId);
+            cmd.CommandText = "SELECT GroupCode FROM SocGroup WHERE GroupCode LIKE @pfx AND IsActive = 1 ORDER BY GroupCode DESC;";
             cmd.Parameters.AddWithValue("@pfx", $"{pfx}-%");
-
             int max = 0;
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
-                var codeStr = r.GetString(0);
-                var numPart = codeStr.Replace($"{pfx}-", "").Trim();
+                var numPart = r.GetString(0).Replace($"{pfx}-", "").Trim();
                 if (int.TryParse(numPart, out int n) && n > max) max = n;
             }
-
             int next = max + 1;
             return $"{pfx}-{(next < 10 ? "0" + next : next.ToString())}";
         }
 
-        private static object MapGroup(NpgsqlDataReader r)
+        private static object MapGroup(SqliteDataReader r, int societyId)
         {
-            T? Get<T>(string col)
-            {
-                try { var v = r[col]; return v == DBNull.Value ? default : (T)Convert.ChangeType(v, typeof(T)); }
-                catch { return default; }
-            }
-            string S(string col) => r[col]?.ToString() ?? "";
+            string S(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? "" : r.GetValue(i)?.ToString() ?? ""; }
+            int I(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0 : Convert.ToInt32(r.GetValue(i)); }
+            bool B(string col) { var i = r.GetOrdinal(col); return !r.IsDBNull(i) && Convert.ToInt32(r.GetValue(i)) != 0; }
 
-            int type = Get<int>("GrpType");
-            string code = S("GrpCode");
+            var id = I("GroupId");
+            var code = S("GroupCode");
+            var sysDef = B("IsSystemDefault") || string.Equals(S("GroupType"), "SYSTEM", StringComparison.OrdinalIgnoreCase) || S("GroupType") == "2";
+            var typeInt = sysDef ? 2 : 1;
+            var mainId = NatureToMainId(S("Nature"), S("MainGroup"));
 
             return new
             {
-                socGroupId     = Get<int>("GroupId"),
-                groupId        = Get<int>("GroupId"),
-                societyId      = Get<int>("SocietyId"),
-                grpCode        = code,
-                _code          = type == 2 ? $"{code} (D)" : code,
-                grpName        = S("GrpName"),
-                grpMarName     = S("GrpMarName"),
-                grpMainId      = Get<int>("GrpMainId"),
-                grpPrimaryId   = r["GrpPrimaryId"] == DBNull.Value ? (int?)null : Convert.ToInt32(r["GrpPrimaryId"]),
-                grpPrimaryName = S("GrpPrimaryName"),
-                grpType        = type,
-                grpSubtotal    = Get<bool>("GrpSubtotal") ? "True" : "False",
-                isDeleted      = Get<bool>("IsDeleted"),
-                createdAt      = Get<DateTime>("CreatedAt")
+                socGroupId = id,
+                groupId = id,
+                societyId,
+                grpCode = code,
+                _code = sysDef ? $"{code} (D)" : code,
+                grpName = S("GroupName"),
+                grpMarName = S("RegionalName"),
+                grpMainId = mainId,
+                grpPrimaryId = r.IsDBNull(r.GetOrdinal("ParentGroupId")) ? (int?)null : Convert.ToInt32(r["ParentGroupId"]),
+                grpPrimaryName = S("GroupName"),
+                grpType = typeInt,
+                grpSubtotal = B("SubtotalFlag") ? "True" : "False",
+                isDeleted = !B("IsActive"),
+                createdAt = S("UpdatedAtUtc")
             };
         }
 
-        private static void AddGroupParams(NpgsqlCommand cmd, GroupModel m)
+        private static void AddGroupParams(SqliteCommand cmd, GroupModel m, int mainId)
         {
-            cmd.Parameters.AddWithValue("@sid",      m.SocietyId);
-            cmd.Parameters.AddWithValue("@code",     (object?)m.GrpCode     ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@name",     m.GrpName.Trim());
-            cmd.Parameters.AddWithValue("@marname",  (object?)m.GrpMarName  ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@mainId",   m.GrpMainId <= 0 ? 1 : m.GrpMainId);
-            cmd.Parameters.AddWithValue("@primId",   (object?)m.GrpPrimaryId ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@primName", (object?)m.GrpPrimaryName ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@type",     m.GrpType <= 0 ? 1 : m.GrpType);
-            cmd.Parameters.AddWithValue("@subtotal", m.GrpSubtotal);
+            var isSys = m.GrpType == 2;
+            cmd.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+            cmd.Parameters.AddWithValue("@code", (object?)m.GrpCode ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@name", m.GrpName.Trim());
+            cmd.Parameters.AddWithValue("@parentId", m.GrpPrimaryId.HasValue ? (object)m.GrpPrimaryId.Value : DBNull.Value);
+            cmd.Parameters.AddWithValue("@nature", MainIdToNature(mainId));
+            cmd.Parameters.AddWithValue("@marname", (object?)m.GrpMarName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@mainGrp", mainId.ToString());
+            cmd.Parameters.AddWithValue("@gtype", isSys ? "SYSTEM" : "USER");
+            cmd.Parameters.AddWithValue("@sub", m.GrpSubtotal ? 1 : 0);
+            cmd.Parameters.AddWithValue("@sysDef", isSys ? 1 : 0);
         }
     }
 
     public class GroupModel
     {
-        public int     SocietyId      { get; set; }
-        public string? GrpCode        { get; set; }
-        public string  GrpName        { get; set; } = "";
-        public string? GrpMarName     { get; set; }
-        public int     GrpMainId      { get; set; } = 1; // 1=Asset, 2=Liability, 3=Income, 4=Expense
-        public int?    GrpPrimaryId   { get; set; }
+        public int SocietyId { get; set; }
+        public string? FyCode { get; set; }
+        public string? GrpCode { get; set; }
+        public string GrpName { get; set; } = "";
+        public string? GrpMarName { get; set; }
+        public int GrpMainId { get; set; } = 1;
+        public int? GrpPrimaryId { get; set; }
         public string? GrpPrimaryName { get; set; }
-        public int     GrpType        { get; set; } = 1; // 1=User, 2=Default
-        public bool    GrpSubtotal    { get; set; } = false;
+        public int GrpType { get; set; } = 1;
+        public bool GrpSubtotal { get; set; } = false;
     }
 }

@@ -17,12 +17,23 @@ using JeevikaERP.Database.Storage;
 
 namespace JeevikaERP.Controllers
 {
+    public sealed class StorageStartupStatus
+    {
+        public string State { get; set; } = "PENDING";
+        public string ConfiguredRootPath { get; set; } = string.Empty;
+        public string DefaultRootPath { get; set; } = string.Empty;
+        public bool IsExistingDatabase { get; set; }
+        public string Message { get; set; } = string.Empty;
+        public string CheckedAtUtc { get; set; } = DateTime.UtcNow.ToString("O");
+    }
+
     internal static class DatabaseManagementHost
     {
         private static readonly object _lock = new();
         private static DatabaseManager? _manager;
         private static DatabaseConfigurationService? _configService;
         private static string? _migrationsRoot;
+        public static StorageStartupStatus LastStartupStatus { get; private set; } = new();
 
         public static string ResolveMigrationsRoot()
         {
@@ -50,12 +61,99 @@ namespace JeevikaERP.Controllers
                 var migRoot = ResolveMigrationsRoot();
                 if (_manager == null || _manager.IsShutDown)
                 {
+                    var defaultRoot = DatabaseConfigurationService.GetDefaultDataRootPath();
+                    var hadExistingConfig = System.IO.File.Exists(_configService.ConfigFilePath);
                     var cfg = _configService.LoadOrCreateDefault();
-                    _manager = new DatabaseManager(cfg.DataRootPath, migRoot, _configService);
+                    var fullRoot = Path.GetFullPath(cfg.DataRootPath);
+
+                    // Guard: never silently create a competing empty DB if the configured drive/path is unavailable
+                    var driveRoot = Path.GetPathRoot(fullRoot);
+                    if (!string.IsNullOrEmpty(driveRoot))
+                    {
+                        var drive = new DriveInfo(driveRoot);
+                        if (!drive.IsReady)
+                        {
+                            var msg = $"Configured database drive '{driveRoot}' is unavailable for '{fullRoot}'. Existing configuration preserved; no competing database was created.";
+                            LastStartupStatus = new StorageStartupStatus
+                            {
+                                State = "PATH_UNAVAILABLE",
+                                ConfiguredRootPath = fullRoot,
+                                DefaultRootPath = defaultRoot,
+                                IsExistingDatabase = false,
+                                Message = msg,
+                                CheckedAtUtc = DateTime.UtcNow.ToString("O")
+                            };
+                            throw new IOException(msg);
+                        }
+                    }
+
+                    var globalDbPath = Path.Combine(fullRoot, "_Global", "Database", "global.sqlite");
+                    var isExisting = System.IO.File.Exists(globalDbPath);
+
+                    // If a previously configured non-default directory completely vanished, refuse to silently start empty
+                    if (hadExistingConfig && !isExisting &&
+                        !string.Equals(fullRoot.TrimEnd(Path.DirectorySeparatorChar), defaultRoot.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) &&
+                        !Directory.Exists(fullRoot))
+                    {
+                        var msg = $"Configured database location '{fullRoot}' does not exist or is unreachable. Existing configuration preserved; please reconnect, recover, or choose a new location.";
+                        LastStartupStatus = new StorageStartupStatus
+                        {
+                            State = "PATH_UNAVAILABLE",
+                            ConfiguredRootPath = fullRoot,
+                            DefaultRootPath = defaultRoot,
+                            IsExistingDatabase = false,
+                            Message = msg,
+                            CheckedAtUtc = DateTime.UtcNow.ToString("O")
+                        };
+                        throw new DirectoryNotFoundException(msg);
+                    }
+
+                    _manager = new DatabaseManager(fullRoot, migRoot, _configService);
                     _manager.InitializeSystemDatabase();
                     new RolePermissionService(_manager).EnsureDefaultRolesAndPermissions();
+
+                    LastStartupStatus = new StorageStartupStatus
+                    {
+                        State = isExisting ? "EXISTING_VERIFIED" : "FIRST_RUN_INITIALIZED",
+                        ConfiguredRootPath = fullRoot,
+                        DefaultRootPath = defaultRoot,
+                        IsExistingDatabase = isExisting,
+                        Message = isExisting
+                            ? $"Existing 3-tier SQLite database detected and verified at '{fullRoot}'."
+                            : $"First-run initialization completed at '{fullRoot}'.",
+                        CheckedAtUtc = DateTime.UtcNow.ToString("O")
+                    };
                 }
                 return (_manager, _configService, migRoot);
+            }
+        }
+
+        public static void RecordStartupError(string message)
+        {
+            _configService ??= new DatabaseConfigurationService();
+            var cfgPath = _configService.ConfigFilePath;
+            string configured = string.Empty;
+            try
+            {
+                if (System.IO.File.Exists(cfgPath))
+                {
+                    var cfg = JsonSerializer.Deserialize<StorageConfiguration>(System.IO.File.ReadAllText(cfgPath));
+                    configured = cfg?.DataRootPath ?? string.Empty;
+                }
+            }
+            catch { }
+
+            if (LastStartupStatus.State != "PATH_UNAVAILABLE")
+            {
+                LastStartupStatus = new StorageStartupStatus
+                {
+                    State = "ERROR",
+                    ConfiguredRootPath = configured,
+                    DefaultRootPath = DatabaseConfigurationService.GetDefaultDataRootPath(),
+                    IsExistingDatabase = false,
+                    Message = message,
+                    CheckedAtUtc = DateTime.UtcNow.ToString("O")
+                };
             }
         }
 
@@ -66,6 +164,128 @@ namespace JeevikaERP.Controllers
                 _manager?.ShutdownSafely();
                 _manager = null;
             }
+        }
+
+        /// <summary>
+        /// Idempotently syncs active PostgreSQL societies and their Financial Years into the local 3-tier
+        /// SQLite folder hierarchy so every PC automatically gets missing society, FY, module & sub-module folders.
+        /// Never deletes or overwrites existing data.
+        /// </summary>
+        public static (int SocietiesEnsured, int FinancialYearsEnsured, int Errors) SyncMissingLocalStructuresFromLegacyDb()
+        {
+            int socEnsured = 0;
+            int fyEnsured = 0;
+            int errors = 0;
+
+            var (mgr, _, _) = GetOrInit();
+            using var conn = DbHelper.GetDbConnection();
+            if (conn.State != System.Data.ConnectionState.Open) conn.Open();
+
+            bool isPostgres = conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase);
+            string prefix = isPostgres ? "jeevika_erp." : "";
+            string activeCond = isPostgres ? "IsActive = TRUE" : "IsActive = 1";
+
+            var societies = new List<(int LegacyId, string Code, string Name, string? RegNo)>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = $"SELECT SocietyId, SocietyCode, SocietyName, RegistrationNo FROM {prefix}SocietyInfo WHERE {activeCond} ORDER BY SocietyId";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    var code = r.IsDBNull(1) ? string.Empty : r.GetString(1).Trim();
+                    if (string.IsNullOrWhiteSpace(code)) continue;
+                    societies.Add((
+                        Convert.ToInt32(r.GetValue(0)),
+                        code,
+                        r.IsDBNull(2) ? code : r.GetString(2).Trim(),
+                        r.IsDBNull(3) ? null : r.GetString(3).Trim()
+                    ));
+                }
+            }
+
+            foreach (var soc in societies)
+            {
+                try
+                {
+                    var existing = mgr.Registry.ListSocieties()
+                        .FirstOrDefault(s => string.Equals(s.SocietyCode, soc.Code, StringComparison.OrdinalIgnoreCase));
+                    int sqliteSocId;
+                    if (existing != null)
+                    {
+                        mgr.EnsureExistingSocietyStructure(existing.SocietyId);
+                        sqliteSocId = existing.SocietyId;
+                    }
+                    else
+                    {
+                        var init = mgr.RegisterAndInitializeSociety(soc.Code, soc.Name, soc.RegNo);
+                        sqliteSocId = init.SocietyId;
+                    }
+                    socEnsured++;
+
+                    var fys = new List<(string Label, DateTime Start, DateTime End)>();
+                    using (var fyCmd = conn.CreateCommand())
+                    {
+                        fyCmd.CommandText = $"SELECT FYLabel, FYStart, FYEnd FROM {prefix}FinancialYear WHERE SocietyId = @sid ORDER BY FYStart";
+                        var p = fyCmd.CreateParameter();
+                        p.ParameterName = "@sid";
+                        p.Value = soc.LegacyId;
+                        fyCmd.Parameters.Add(p);
+                        using var r = fyCmd.ExecuteReader();
+                        while (r.Read())
+                        {
+                            var label = r.IsDBNull(0) ? string.Empty : r.GetString(0).Trim();
+                            if (string.IsNullOrWhiteSpace(label)) continue;
+                            var start = r.IsDBNull(1) ? new DateTime(DateTime.Now.Year, 4, 1) : Convert.ToDateTime(r.GetValue(1));
+                            var end = r.IsDBNull(2) ? new DateTime(start.Year + 1, 3, 31) : Convert.ToDateTime(r.GetValue(2));
+                            fys.Add((label, start, end));
+                        }
+                    }
+
+                    foreach (var fy in fys)
+                    {
+                        try
+                        {
+                            var normFy = DatabasePathResolver.NormalizeFyCode($"{fy.Start:yyyy}_{fy.End:yy}");
+                            var existingFy = mgr.Registry.GetDatabaseEntry(DatabaseTier.FinancialYear, sqliteSocId, normFy);
+                            if (existingFy != null)
+                            {
+                                mgr.EnsureExistingFinancialYearStructure(sqliteSocId, normFy);
+                            }
+                            else
+                            {
+                                mgr.CreateFinancialYearDatabase(
+                                    sqliteSocId, normFy, fy.Label,
+                                    fy.Start.ToString("yyyy-MM-dd"),
+                                    fy.End.ToString("yyyy-MM-dd"),
+                                    setActive: false);
+                            }
+                            fyEnsured++;
+                        }
+                        catch (Exception fyEx)
+                        {
+                            errors++;
+                            Console.WriteLine($"[StartupSync] Failed to ensure FY '{fy.Label}' for society '{soc.Code}': {fyEx.Message}");
+                        }
+                    }
+                }
+                catch (Exception socEx)
+                {
+                    errors++;
+                    Console.WriteLine($"[StartupSync] Failed to ensure society '{soc.Code}': {socEx.Message}");
+                }
+            }
+
+            try
+            {
+                new ModuleSnapshotExporter(mgr).ExportAll();
+            }
+            catch (Exception snapEx)
+            {
+                errors++;
+                Console.WriteLine($"[StartupSync] Snapshot export warning: {snapEx.Message}");
+            }
+
+            return (socEnsured, fyEnsured, errors);
         }
     }
 
@@ -155,6 +375,12 @@ namespace JeevikaERP.Controllers
                 {
                     success = true,
                     activeRootDirectory = cfg.DataRootPath,
+                    defaultRootDirectory = DatabaseConfigurationService.GetDefaultDataRootPath(),
+                    configFilePath = cfgSvc.ConfigFilePath,
+                    storageVersion = cfg.StorageVersion,
+                    lastVerifiedAtUtc = cfg.LastVerifiedAtUtc,
+                    previousRootDirectory = cfg.PreviousDataRootPath,
+                    storageMigrationStatus = cfg.MigrationStatus,
                     totalSocieties = societies.Count,
                     totalFinancialYears = totalFys,
                     activeSocietyId = mgr.ActiveSocietyId,
@@ -172,7 +398,10 @@ namespace JeevikaERP.Controllers
                     migrationStatus = $"UP_TO_DATE (v{schemaVer})",
                     encryptionStatus = encStatus.IsDatabaseFileEncrypted ? "ENCRYPTED" : "UNENCRYPTED",
                     encryptionDetails = encStatus.VerificationDetails,
-                    databaseHealth = sysHealth.IsHealthy ? "HEALTHY" : "WARNING"
+                    databaseHealth = sysHealth.IsHealthy ? "HEALTHY" : "WARNING",
+                    globalDbStatus = sysHealth.IsHealthy ? "HEALTHY" : "ERROR",
+                    societyDbStatus = societies.Count == 0 ? "NONE" : (societies.All(s => System.IO.File.Exists(mgr.Paths.GetSocietyDbFullPath(s.RelativeFolderPath))) ? "HEALTHY" : "MISSING_FILES"),
+                    fyDbStatus = totalFys == 0 ? "NONE" : "HEALTHY"
                 });
             }
             catch (Exception ex)
@@ -252,11 +481,40 @@ namespace JeevikaERP.Controllers
         }
 
         // ── 3. LOCATION MANAGEMENT ────────────────────────────────
+        [HttpGet("location/status")]
+        public IActionResult GetLocationStatus()
+        {
+            return Ok(new { success = true, status = DatabaseManagementHost.LastStartupStatus });
+        }
+
+        [HttpGet("location/config")]
+        public IActionResult GetLocationConfig()
+        {
+            var (_, cfgSvc, _) = DatabaseManagementHost.GetOrInit();
+            var cfg = cfgSvc.LoadOrCreateDefault();
+            return Ok(new
+            {
+                success = true,
+                configFilePath = cfgSvc.ConfigFilePath,
+                defaultRootDirectory = DatabaseConfigurationService.GetDefaultDataRootPath(),
+                config = cfg
+            });
+        }
+
         [HttpPost("location/verify")]
         public IActionResult VerifyLocation([FromBody] PathDto dto)
         {
             var (_, cfgSvc, migRoot) = DatabaseManagementHost.GetOrInit();
             var res = new StorageLocationManager(cfgSvc).VerifyRootStorage(dto.Path, migRoot);
+            if (res.IsValid)
+            {
+                var cfg = cfgSvc.LoadOrCreateDefault();
+                if (string.Equals(Path.GetFullPath(cfg.DataRootPath), Path.GetFullPath(dto.Path.Trim()), StringComparison.OrdinalIgnoreCase))
+                {
+                    cfg.LastVerifiedAtUtc = DateTime.UtcNow.ToString("O");
+                    cfgSvc.Save(cfg);
+                }
+            }
             return Ok(new { success = res.IsValid, result = res });
         }
 
@@ -266,8 +524,31 @@ namespace JeevikaERP.Controllers
             if (!IsPrivilegedAdmin()) return Forbid();
             var (mgr, cfgSvc, migRoot) = DatabaseManagementHost.GetOrInit();
             var res = new StorageLocationManager(cfgSvc).MoveDataDirectory(mgr, dto.Path, migRoot);
-            if (res.Success) DatabaseManagementHost.ResetForNewRoot(dto.Path);
-            return Ok(new { success = res.Success, result = res });
+            if (res.Success)
+            {
+                DatabaseManagementHost.ResetForNewRoot(dto.Path);
+                // Reopen connections immediately against the new verified root
+                var (reopenedMgr, _, _) = DatabaseManagementHost.GetOrInit();
+                var societyCount = reopenedMgr.Registry.ListSocieties().Count;
+                try { new ModuleSnapshotExporter(reopenedMgr).ExportAll(); } catch { }
+                return Ok(new { success = true, result = res, reopenedRoot = reopenedMgr.Paths.RootPath, verifiedSocietyCount = societyCount });
+            }
+            return Ok(new { success = false, result = res });
+        }
+
+        [HttpPost("location/restore-previous")]
+        public IActionResult RestorePreviousLocation()
+        {
+            if (!IsPrivilegedAdmin()) return Forbid();
+            var (_, cfgSvc, migRoot) = DatabaseManagementHost.GetOrInit();
+            var res = new StorageLocationManager(cfgSvc).RestorePreviousLocation(migRoot);
+            if (res.IsValid)
+            {
+                DatabaseManagementHost.ResetForNewRoot(res.RootPath);
+                var (reopenedMgr, _, _) = DatabaseManagementHost.GetOrInit();
+                return Ok(new { success = true, result = res, reopenedRoot = reopenedMgr.Paths.RootPath });
+            }
+            return Ok(new { success = false, result = res });
         }
 
         [HttpPost("location/recover")]
@@ -276,7 +557,11 @@ namespace JeevikaERP.Controllers
             if (!IsPrivilegedAdmin()) return Forbid();
             var (_, cfgSvc, migRoot) = DatabaseManagementHost.GetOrInit();
             var res = new StorageLocationManager(cfgSvc).RecoverRootLocation(dto.Path, migRoot);
-            if (res.IsValid) DatabaseManagementHost.ResetForNewRoot(dto.Path);
+            if (res.IsValid)
+            {
+                DatabaseManagementHost.ResetForNewRoot(dto.Path);
+                DatabaseManagementHost.GetOrInit();
+            }
             return Ok(new { success = res.IsValid, result = res });
         }
 
@@ -315,6 +600,7 @@ namespace JeevikaERP.Controllers
                 RecordRef = dto.SocietyCode
             });
             LiveDataChangePublisher.PublishCommitted(res.SocietyId, null, "SOCIETY_CORE", "Society", dto.SocietyCode, "CREATE");
+            try { new ModuleSnapshotExporter(mgr).ExportAll(res.SocietyId, null); } catch { }
             return Ok(new { success = true, societyId = res.SocietyId, societyUid = res.SocietyUid, folder = res.RelativeFolderPath });
         }
 
@@ -335,6 +621,7 @@ namespace JeevikaERP.Controllers
                 RecordRef = res.NormalizedFyCode
             });
             LiveDataChangePublisher.PublishCommitted(dto.SocietyId, res.NormalizedFyCode, "SOCIETY_CORE", "FinancialYear", res.NormalizedFyCode, "CREATE");
+            try { new ModuleSnapshotExporter(mgr).ExportAll(dto.SocietyId, res.NormalizedFyCode); } catch { }
             return Ok(new { success = true, fyId = res.FYId, fyCode = res.NormalizedFyCode, relativePath = res.RelativeDbPath });
         }
 
@@ -854,6 +1141,89 @@ namespace JeevikaERP.Controllers
             }
         }
 
+        [HttpGet("modules/verify-all")]
+        public IActionResult VerifyAllModulesAgainstFilesystem()
+        {
+            var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+            var globalReport = ModuleRegistry.ValidateConsistency();
+            var societyReports = new List<object>();
+
+            foreach (var soc in mgr.Registry.ListSocieties())
+            {
+                var socDbFull = mgr.Paths.GetSocietyDbFullPath(soc.RelativeFolderPath);
+                if (!System.IO.File.Exists(socDbFull))
+                {
+                    societyReports.Add(new
+                    {
+                        societyId = soc.SocietyId,
+                        societyCode = soc.SocietyCode,
+                        status = "MISSING_DB",
+                        societyCore = (object?)null,
+                        financialYears = Array.Empty<object>()
+                    });
+                    continue;
+                }
+
+                var coreReport = ModuleRegistry.ValidateConsistency(mgr.Paths, soc.RelativeFolderPath, null);
+                var fyReports = new List<object>();
+
+                using (var sConn = mgr.OpenConnection(new DatabaseOperationContext
+                {
+                    Tier = DatabaseTier.Society,
+                    SocietyId = soc.SocietyId,
+                    OperationType = "MODULE_VERIFY"
+                }))
+                using (var cmd = sConn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT FYCode FROM FinancialYearIndex ORDER BY FYStart;";
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                    {
+                        var fyCode = r.GetString(0);
+                        fyReports.Add(new
+                        {
+                            fyCode,
+                            report = ModuleRegistry.ValidateConsistency(mgr.Paths, soc.RelativeFolderPath, fyCode)
+                        });
+                    }
+                }
+
+                societyReports.Add(new
+                {
+                    societyId = soc.SocietyId,
+                    societyCode = soc.SocietyCode,
+                    status = "CHECKED",
+                    societyCore = coreReport,
+                    financialYears = fyReports
+                });
+            }
+
+            return Ok(new { success = true, registry = globalReport, societies = societyReports });
+        }
+
+        [HttpPost("storage/reconcile")]
+        public IActionResult ReconcileStructures()
+        {
+            if (!IsPrivilegedAdmin()) return Forbid();
+            try
+            {
+                var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+                var (societiesChecked, fysChecked, dirsEnsured, conflicts) = mgr.ReconcileRegisteredStructures();
+                return Ok(new
+                {
+                    success = true,
+                    societiesChecked,
+                    financialYearsChecked = fysChecked,
+                    directoriesEnsured = dirsEnsured,
+                    conflicts
+                });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
         [HttpPost("storage/export-module-snapshots")]
         public IActionResult ExportModuleSnapshots([FromQuery] int? societyId = null, [FromQuery] string? fyCode = null)
         {
@@ -1095,6 +1465,61 @@ namespace JeevikaERP.Controllers
                 var (ok, updatedRows, message) = svc.SaveChanges(req);
                 if (!ok) return BadRequest(new { success = false, updatedRows, message });
                 return Ok(new { success = true, updatedRows, message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost("easy-data/insert")]
+        public IActionResult EasyDataInsert([FromBody] EasyDataInsertRequest req)
+        {
+            if (!IsPrivilegedAdmin()) return Forbid();
+            try
+            {
+                var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+                var svc = new EasyDataManagementService(mgr);
+                req.RequestedByUserName = User?.Identity?.Name ?? "ADMIN";
+                var (ok, message) = svc.InsertRow(req);
+                if (!ok) return BadRequest(new { success = false, message });
+                return Ok(new { success = true, message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost("easy-data/delete")]
+        public IActionResult EasyDataDelete([FromBody] EasyDataDeleteRequest req)
+        {
+            if (!IsPrivilegedAdmin()) return Forbid();
+            try
+            {
+                var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+                var svc = new EasyDataManagementService(mgr);
+                req.RequestedByUserName = User?.Identity?.Name ?? "ADMIN";
+                var (ok, message) = svc.DeleteRow(req);
+                if (!ok) return BadRequest(new { success = false, message });
+                return Ok(new { success = true, message });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost("easy-data/export")]
+        public IActionResult EasyDataExport([FromBody] EasyDataQueryRequest req)
+        {
+            try
+            {
+                var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+                var svc = new EasyDataManagementService(mgr);
+                var csv = svc.ExportCsv(req);
+                var safeName = string.Join("_", (req.TableName ?? "table").Split(Path.GetInvalidFileNameChars()));
+                return File(System.Text.Encoding.UTF8.GetBytes(csv), "text/csv", $"{safeName}.csv");
             }
             catch (Exception ex)
             {
