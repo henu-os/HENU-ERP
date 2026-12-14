@@ -578,6 +578,51 @@
       ],
       "rollbackInstructions": "No code changes in this audit checkpoint; revert commit history on feat/sqlite-migration-completion if needed.",
       "productionApprovalPending": true
+    },
+    {
+      "phase": "Final Migration Batch B — 9 Controllers to 3-Tier SQLite",
+      "title": "Migrated MemberNote, MemberReceiptReversal, Synchronization, DataTransfer, MemberBillTypeTransfer, MultiReport, Statutory, Voucher & MemberBill",
+      "timestamp": "2026-12-14T12:02:00+05:30",
+      "filesChanged": [
+        "Backend/Controllers/MemberNoteController.cs",
+        "Backend/Controllers/MemberReceiptReversalController.cs",
+        "Backend/Controllers/SynchronizationController.cs",
+        "Backend/Controllers/DataTransferController.cs",
+        "Backend/Controllers/MemberBillTypeTransferController.cs",
+        "Backend/Controllers/MultiReportController.cs",
+        "Backend/Controllers/StatutoryController.cs",
+        "Backend/Controllers/VoucherController.cs",
+        "Backend/Controllers/MemberBillController.cs",
+        "Backend/Database/ImplementationTracking.json"
+      ],
+      "classesAndMethodsChanged": [
+        "MemberNoteController (Society Core: SocMember + FY: SocMemberNote; 0 PG refs)",
+        "MemberReceiptReversalController (FY: SocVoucherHeader, SocVoucherDetail, SocMemberReceipt; 0 PG refs)",
+        "SynchronizationController (FY: SyncBatch + SynchronizationService with SQLite provider; 0 PG refs)",
+        "DataTransferController (Global/Society/FY via OpenTransferConnection + DatabaseExportService/DatabaseImportService/UniversalDataMergeService with SQLite provider; 0 PG refs)",
+        "MemberBillTypeTransferController (Society Core: SocMember + FY: SocVoucherHeader, SocVoucherDetail, SocAccount; replaced PG LATERAL/regex/ANY; 0 PG refs)",
+        "MultiReportController (Society Core: SocMultiReportSetting, SocietyInfo; 0 PG refs)",
+        "StatutoryController (Society Core: SocietyInfo, SocMember, SocMemberNominee + FY: SocFundInvestment, SocFundMaster, SocMemberBill, SocVoucherDetail, SocAccount, SocVoucherHeader; removed fake fallback balances and cross-society OR SocietyId = 1 leak; 0 PG refs)",
+        "VoucherController (Society Core: FinancialYearIndex/SocietyRegistry + FY: SocVoucherHeader, SocVoucherDetail, SocAccount, SocMemberBill; full double-entry validation & atomic delete reversal; 0 PG refs)",
+        "MemberBillController (Society Core: FinancialYearIndex, SocietyInfo, SocMember + FY: SocMemberBill, SocMemberBillItem, SocBillingMatrix, SocBillType, SocBillTypeHead, SocBillTypeNote, SocAccount; preserved GST 7500 rule, M-DDME/D-DD interest, 2-way matrix sync; 0 PG refs)"
+      ],
+      "databaseChanges": "None on live Computer A databases. EnsureSyncBatchTable / SocMultiReportSetting use CREATE TABLE IF NOT EXISTS on SQLite runtime.",
+      "testsExecuted": [
+        "dotnet build Backend/JeevikaERP.csproj -c Release --no-restore",
+        "dotnet Backend/bin/Release/net8.0/JeevikaERP.dll --verify-transactions",
+        "dotnet Backend/bin/Release/net8.0/JeevikaERP.dll --verify-all-modules",
+        "Select-String PG runtime ref scan across all 9 migrated controllers"
+      ],
+      "testResults": "PASS — Release build succeeded (0 Errors, 2 expected CS0618 warnings from unmigrated SocietyController). --verify-transactions 4/4 PASS, --verify-all-modules 4/4 PASS. PG runtime refs in all 9 migrated controllers: 0.",
+      "knownIssues": [
+        "Remaining 6 large PG-only controllers: MemberReportController (3968 lines), MemberReceiptController (2240 lines), ReportController (2769 lines), CommunicationController (4118 lines), AdditionalReportsController (3142 lines), UtilityController (2062 lines).",
+        "Remaining 2 PG-primary hybrid controllers (held until dependencies finish): SocietyController (728 lines), FinancialYearController (526 lines).",
+        "AccountController & GroupController still retain 1 [Obsolete] static NpgsqlConnection shim each strictly for unmigrated SocietyController lines 202-203.",
+        "Remaining 3 PG-only services: CommunicationOutboxWorker, MemberReportService, PdfReportGenerator.",
+        "Local git push requires a trusted TLS certificate environment."
+      ],
+      "rollbackInstructions": "Revert commits 367c34f, 8f88f72, and the MemberBillController commit on feat/sqlite-migration-completion.",
+      "productionApprovalPending": true
     }
   ]
 }
