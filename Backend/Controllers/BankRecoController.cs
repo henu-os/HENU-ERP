@@ -310,6 +310,79 @@ namespace JeevikaERP.Controllers
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }
+
+        [HttpPut("{id:int}")]
+        public IActionResult Update(int id, [FromBody] FixedDepositModel model, [FromQuery] string? fyCode = null)
+        {
+            if (model == null || model.SocietyId <= 0 || string.IsNullOrWhiteSpace(model.FDNo) || model.Principal <= 0)
+                return BadRequest(new { success = false, message = "SocietyId, FDNo and Principal are required." });
+
+            try
+            {
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode ?? model.FyCode);
+                int rows;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "FD_UPDATE"))
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        UPDATE SocFixedDeposit SET
+                            BankName        = @bank,
+                            FdNumber        = @no,
+                            PrincipalAmount = @prin,
+                            InterestRate    = @rate,
+                            StartDate       = @sdate,
+                            MaturityDate    = @mdate,
+                            LinkedAccountId = @accId
+                        WHERE FdId = @id AND UPPER(Status) != 'DELETED';";
+                    cmd.Parameters.AddWithValue("@id", id);
+                    cmd.Parameters.AddWithValue("@bank", (object?)model.BankName ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@no", model.FDNo.Trim());
+                    cmd.Parameters.AddWithValue("@prin", model.Principal);
+                    cmd.Parameters.AddWithValue("@rate", model.InterestRate);
+                    cmd.Parameters.AddWithValue("@sdate", model.StartDate.HasValue ? model.StartDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
+                    cmd.Parameters.AddWithValue("@mdate", model.MaturityDate.HasValue ? model.MaturityDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
+                    cmd.Parameters.AddWithValue("@accId", model.AccountId.HasValue ? (object)model.AccountId.Value : DBNull.Value);
+                    rows = cmd.ExecuteNonQuery();
+                }
+
+                if (rows == 0) return NotFound(new { success = false, message = "Fixed deposit not found." });
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "TRANSACTIONS", "SocFixedDeposit", id.ToString(), "UPDATE");
+                return Ok(new { success = true, message = "Fixed deposit updated.", fDId = id });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpDelete("{id:int}")]
+        public IActionResult Delete(int id, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
+        {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+
+            try
+            {
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                int rows;
+                using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "FD_DELETE"))
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "UPDATE SocFixedDeposit SET Status = 'DELETED' WHERE FdId = @id;";
+                    cmd.Parameters.AddWithValue("@id", id);
+                    rows = cmd.ExecuteNonQuery();
+                }
+
+                if (rows == 0) return NotFound(new { success = false, message = "Fixed deposit not found." });
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocFixedDeposit", id.ToString(), "DELETE");
+                return Ok(new { success = true, message = "Fixed deposit deleted." });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
     }
 
     public class FixedDepositModel

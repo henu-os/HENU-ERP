@@ -792,11 +792,18 @@ var rootPath = (!string.IsNullOrEmpty(envWebRoot) && Directory.Exists(envWebRoot
     : Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, ".."));
 if (Directory.Exists(rootPath))
 {
-    app.UseFileServer(new FileServerOptions
+    var fileServerOpts = new FileServerOptions
     {
         FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(rootPath),
         EnableDefaultFiles = true
-    });
+    };
+    fileServerOpts.StaticFileOptions.OnPrepareResponse = ctx =>
+    {
+        ctx.Context.Response.Headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+        ctx.Context.Response.Headers["Pragma"] = "no-cache";
+        ctx.Context.Response.Headers["Expires"] = "0";
+    };
+    app.UseFileServer(fileServerOpts);
 }
 
 // ── Health Check Endpoint ────────────────────────────────────

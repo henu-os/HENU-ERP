@@ -848,6 +848,7 @@
   <script src="../../../assets/js/api.js"></script>
   <script src="../../../assets/js/auth.js"></script>
   <script src="../../../assets/js/utils.js"></script>
+  <script src="../../../assets/js/workspace-bridge.js"></script>
   <script>
     (function () {
       'use strict';
@@ -907,6 +908,27 @@
 
       function getActiveSocietyId() {
         return (window.Auth && Auth.getSocietyId) ? Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
+      }
+
+      function cnmGetApiBase() {
+        if (window.CONFIG && window.CONFIG.apiBase) return window.CONFIG.apiBase;
+        if (window.APP_CONFIG && window.APP_CONFIG.API_BASE) return window.APP_CONFIG.API_BASE.replace(/\/api\/?$/, '');
+        return 'http://localhost:5002';
+      }
+
+      function cnmGetAuthHeaders(extra) {
+        var headers = Object.assign({}, extra || {});
+        var token = (window.Auth && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('token') || sessionStorage.getItem('jwtToken') || localStorage.getItem('token') || '');
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        return headers;
+      }
+
+      function cnmCheckViewOnly() {
+        if (window.Auth && typeof Auth.isViewOnly === 'function' && Auth.isViewOnly()) {
+          toast('View-Only Mode: Switch to an active society in Society Master to make changes.', false);
+          return true;
+        }
+        return false;
       }
 
       function getFyLabel() {
@@ -1194,9 +1216,23 @@
         document.getElementById('cnm-stamp-remove-btn').style.display = 'none';
       }
 
-      function loadSavedSettings() {
-        var key = 'jeevika_config_notes_' + getActiveSocietyId();
-        var saved = localStorage.getItem(key);
+      async function loadSavedSettings() {
+        var sid = getActiveSocietyId();
+        var key = 'jeevika_config_notes_' + sid;
+        var saved = null;
+        try {
+          var res = await fetch(cnmGetApiBase() + '/api/society-core/' + encodeURIComponent(sid) + '/config-notes', {
+            headers: cnmGetAuthHeaders()
+          });
+          if (res.ok) {
+            var json = await res.json();
+            if (json && json.success && json.data) {
+              saved = JSON.stringify(json.data);
+              localStorage.setItem(key, saved);
+            }
+          }
+        } catch (e) { }
+        if (!saved) saved = localStorage.getItem(key);
         if (!saved) return;
 
         try {
@@ -1315,7 +1351,8 @@
         }
       }
 
-      function cnmSaveSettings() {
+      async function cnmSaveSettings() {
+        if (cnmCheckViewOnly()) return;
         try {
           var genFooters = [];
           var audFooters = [];
@@ -1360,13 +1397,19 @@
           localStorage.setItem('jeevika_config_notes_' + activeSid, cfgStr);
           localStorage.setItem('jeevika_config_notes_global', cfgStr);
 
-          for (var k in localStorage) {
-            if (k.indexOf('jeevika_config_notes_') === 0) {
-              localStorage.setItem(k, cfgStr);
-            }
+          var res = await fetch(cnmGetApiBase() + '/api/society-core/' + encodeURIComponent(activeSid) + '/config-notes', {
+            method: 'PUT',
+            headers: cnmGetAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: cfgStr
+          });
+          if (!res.ok) {
+            toast('Saved locally, but failed to persist to database (HTTP ' + res.status + ').', false);
+            return;
           }
         } catch (e) {
           console.warn('Error in cnmSaveSettings', e);
+          toast('Error saving settings: ' + e.message, false);
+          return;
         }
 
         toast('Configuration & Notes Master saved successfully.', true);
@@ -1404,6 +1447,7 @@
       }
 
       function confirmAddVoucherType() {
+        if (cnmCheckViewOnly()) return;
         var nameInput = document.getElementById('add-vtype-name').value.trim();
         var prefixInput = document.getElementById('add-vtype-prefix').value.trim().toUpperCase();
         var startNoInput = parseInt(document.getElementById('add-vtype-startno').value.trim()) || 1;
@@ -1459,6 +1503,7 @@
       }
 
       function cnmDeleteCustomSub(subId) {
+        if (cnmCheckViewOnly()) return;
         if (!confirm('Are you sure you want to delete this custom Payment Voucher Sub-Type?')) return;
         txModules = txModules.filter(function (m) { return m.id !== subId; });
         renderTxTypesTable();

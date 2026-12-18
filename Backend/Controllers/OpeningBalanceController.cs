@@ -156,6 +156,8 @@ namespace JeevikaERP.Controllers
                         SELECT MemberId, MemberUid, MemberCode, MemberName
                         FROM SocMember
                         WHERE IsDeleted = 0
+                          AND IsActive = 1
+                          AND MemberCode NOT LIKE '%\_del\_%' ESCAPE '\'
                         ORDER BY MemberCode, MemberName;";
                     using var r = socCmd.ExecuteReader();
                     while (r.Read())
@@ -205,7 +207,7 @@ namespace JeevikaERP.Controllers
                 using (var socConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "OPBAL_MEM_UIDS"))
                 using (var socCmd = socConn.CreateCommand())
                 {
-                    socCmd.CommandText = "SELECT MemberId, MemberUid FROM SocMember WHERE IsDeleted = 0;";
+                    socCmd.CommandText = "SELECT MemberId, MemberUid FROM SocMember WHERE IsDeleted = 0 AND IsActive = 1 AND MemberCode NOT LIKE '%\\_del\\_%' ESCAPE '\\';";
                     using var r = socCmd.ExecuteReader();
                     while (r.Read()) idToUid[r.GetInt32(0)] = r.GetString(1);
                 }
@@ -214,14 +216,25 @@ namespace JeevikaERP.Controllers
                 using (var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_MEM_SAVE"))
                 using (var tx = fyConn.BeginTransaction())
                 {
+                    int btId = 0;
+                    using (var btCmd = fyConn.CreateCommand())
+                    {
+                        btCmd.Transaction = tx;
+                        btCmd.CommandText = "SELECT BillTypeId FROM SocBillType WHERE LOWER(TRIM(BillTypeName)) = LOWER(TRIM(@bt)) LIMIT 1;";
+                        btCmd.Parameters.AddWithValue("@bt", bt);
+                        var obj = btCmd.ExecuteScalar();
+                        if (obj != null && obj != DBNull.Value) btId = Convert.ToInt32(obj);
+                    }
+
                     foreach (var item in list)
                     {
                         if (!idToUid.TryGetValue(item.Id, out var memUid)) continue;
 
                         using var del = fyConn.CreateCommand();
                         del.Transaction = tx;
-                        del.CommandText = "DELETE FROM SocMemberOpBalance WHERE MemberUid = @uid AND LOWER(COALESCE(BillType, '')) = LOWER(@bt);";
+                        del.CommandText = "DELETE FROM SocMemberOpBalance WHERE MemberUid = @uid AND (BillTypeId = @btId OR LOWER(COALESCE(BillType, '')) = LOWER(@bt));";
                         del.Parameters.AddWithValue("@uid", memUid);
+                        del.Parameters.AddWithValue("@btId", btId);
                         del.Parameters.AddWithValue("@bt", bt);
                         del.ExecuteNonQuery();
 
@@ -229,9 +242,10 @@ namespace JeevikaERP.Controllers
                         ins.Transaction = tx;
                         ins.CommandText = @"
                             INSERT INTO SocMemberOpBalance (SourceSocietyId, MemberUid, BillTypeId, BillType, OpPrincipal, OpInterest)
-                            VALUES (@sid, @uid, 0, @bt, @prin, @intr);";
+                            VALUES (@sid, @uid, @btId, @bt, @prin, @intr);";
                         ins.Parameters.AddWithValue("@sid", societyId);
                         ins.Parameters.AddWithValue("@uid", memUid);
+                        ins.Parameters.AddWithValue("@btId", btId);
                         ins.Parameters.AddWithValue("@bt", bt);
                         ins.Parameters.AddWithValue("@prin", item.Prin);
                         ins.Parameters.AddWithValue("@intr", item.Int);
@@ -262,50 +276,70 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 int saved = 0;
 
+                bool isIe = string.Equals(category, "IE", StringComparison.OrdinalIgnoreCase);
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OPBAL_LEDGER_SAVE"))
                 using (var tx = conn.BeginTransaction())
                 {
                     foreach (var item in list)
                     {
                         if (item.Id <= 0) continue;
-                        var isCr = item.Cr > item.Dr;
-                        var amt = isCr ? item.Cr : item.Dr;
-                        var drcr = isCr ? "CR" : "DR";
 
-                        using var del = conn.CreateCommand();
-                        del.Transaction = tx;
-                        del.CommandText = "DELETE FROM SocOpeningBalance WHERE AccountId = @accId AND MemberUid IS NULL;";
-                        del.Parameters.AddWithValue("@accId", item.Id);
-                        del.ExecuteNonQuery();
+                        if (isIe)
+                        {
+                            var prevIsCr = item.PCr > item.PDr;
+                            var prevAmt = prevIsCr ? item.PCr : item.PDr;
+                            var prevDrcr = prevIsCr ? "CR" : "DR";
 
-                        using var ins = conn.CreateCommand();
-                        ins.Transaction = tx;
-                        ins.CommandText = @"
-                            INSERT INTO SocOpeningBalance (AccountId, MemberUid, DrAmount, CrAmount, DrCrNature, SourceFYCode, VerificationStatus)
-                            VALUES (@accId, NULL, @dr, @cr, @drcr, @sfy, 'VERIFIED');";
-                        ins.Parameters.AddWithValue("@accId", item.Id);
-                        ins.Parameters.AddWithValue("@dr", item.Dr);
-                        ins.Parameters.AddWithValue("@cr", item.Cr);
-                        ins.Parameters.AddWithValue("@drcr", drcr);
-                        ins.Parameters.AddWithValue("@sfy", resolvedFy);
-                        ins.ExecuteNonQuery();
+                            using var updIe = conn.CreateCommand();
+                            updIe.Transaction = tx;
+                            updIe.CommandText = @"
+                                UPDATE SocAccount SET
+                                    PrevYearBalance = @prevAmt,
+                                    PrevYearDrCr = @prevDrcr,
+                                    UpdatedAtUtc = datetime('now')
+                                WHERE AccountId = @accId;";
+                            updIe.Parameters.AddWithValue("@prevAmt", prevAmt);
+                            updIe.Parameters.AddWithValue("@prevDrcr", prevDrcr);
+                            updIe.Parameters.AddWithValue("@accId", item.Id);
+                            updIe.ExecuteNonQuery();
+                        }
+                        else
+                        {
+                            var isCr = item.Cr > item.Dr;
+                            var amt = isCr ? item.Cr : item.Dr;
+                            var drcr = isCr ? "CR" : "DR";
 
-                        using var upd = conn.CreateCommand();
-                        upd.Transaction = tx;
-                        upd.CommandText = @"
-                            UPDATE SocAccount SET
-                                OpeningBalance = @amt,
-                                DrCrNature = @drcr,
-                                PrevYearBalance = @prevAmt,
-                                PrevYearDrCr = @prevDrcr,
-                                UpdatedAtUtc = datetime('now')
-                            WHERE AccountId = @accId;";
-                        upd.Parameters.AddWithValue("@amt", amt);
-                        upd.Parameters.AddWithValue("@drcr", drcr);
-                        upd.Parameters.AddWithValue("@prevAmt", item.PCr > item.PDr ? item.PCr : item.PDr);
-                        upd.Parameters.AddWithValue("@prevDrcr", item.PCr > item.PDr ? "CR" : "DR");
-                        upd.Parameters.AddWithValue("@accId", item.Id);
-                        upd.ExecuteNonQuery();
+                            using var del = conn.CreateCommand();
+                            del.Transaction = tx;
+                            del.CommandText = "DELETE FROM SocOpeningBalance WHERE AccountId = @accId AND MemberUid IS NULL;";
+                            del.Parameters.AddWithValue("@accId", item.Id);
+                            del.ExecuteNonQuery();
+
+                            using var ins = conn.CreateCommand();
+                            ins.Transaction = tx;
+                            ins.CommandText = @"
+                                INSERT INTO SocOpeningBalance (AccountId, MemberUid, DrAmount, CrAmount, DrCrNature, SourceFYCode, VerificationStatus)
+                                VALUES (@accId, NULL, @dr, @cr, @drcr, @sfy, 'VERIFIED');";
+                            ins.Parameters.AddWithValue("@accId", item.Id);
+                            ins.Parameters.AddWithValue("@dr", item.Dr);
+                            ins.Parameters.AddWithValue("@cr", item.Cr);
+                            ins.Parameters.AddWithValue("@drcr", drcr);
+                            ins.Parameters.AddWithValue("@sfy", resolvedFy);
+                            ins.ExecuteNonQuery();
+
+                            using var updBs = conn.CreateCommand();
+                            updBs.Transaction = tx;
+                            updBs.CommandText = @"
+                                UPDATE SocAccount SET
+                                    OpeningBalance = @amt,
+                                    DrCrNature = @drcr,
+                                    UpdatedAtUtc = datetime('now')
+                                WHERE AccountId = @accId;";
+                            updBs.Parameters.AddWithValue("@amt", amt);
+                            updBs.Parameters.AddWithValue("@drcr", drcr);
+                            updBs.Parameters.AddWithValue("@accId", item.Id);
+                            updBs.ExecuteNonQuery();
+                        }
                         saved++;
                     }
                     tx.Commit();

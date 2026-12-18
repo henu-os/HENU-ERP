@@ -801,6 +801,7 @@
   <script src="../../../assets/js/api.js?v=20260816_30"></script>
   <script src="../../../assets/js/auth.js?v=20260816_30"></script>
   <script src="../../../assets/js/utils.js?v=20260816_30"></script>
+  <script src="../../../assets/js/workspace-bridge.js"></script>
   <script src="./vendor-master.js?v=20260816_30"></script>
   <script>
     (function () {
@@ -838,6 +839,37 @@
 
       function getActiveSocietyId() {
         return (window.Auth && Auth.getSocietyId) ? Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
+      }
+
+      function getActiveFyCode() {
+        var label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+          ? Auth.getFYLabel()
+          : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+        return (label || '').trim();
+      }
+
+      function vendorCheckViewOnly() {
+        var isViewOnly = (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function')
+          ? Auth.isViewOnly()
+          : (function () {
+              var prim = sessionStorage.getItem('primaryActiveSocietyId') || localStorage.getItem('primaryActiveSocietyId');
+              var curr = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+              return !!(prim && curr && String(prim) !== String(curr));
+            })();
+        if (isViewOnly) {
+          var socName = (typeof Auth !== 'undefined' && Auth.getSocietyName)
+            ? Auth.getSocietyName()
+            : (sessionStorage.getItem('activeSocietyName') || 'this society');
+          if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+            WorkspaceBridge.showViewOnlyModal(socName);
+          } else if (window.parent && window.parent.WorkspaceManager && window.parent.WorkspaceManager.showViewOnlyModal) {
+            window.parent.WorkspaceManager.showViewOnlyModal(socName);
+          } else {
+            alert('[READ-ONLY VIEW MODE]\n\nYou are viewing "' + socName + '" in View-Only mode.\nTo make changes, switch to this society from Society Master.');
+          }
+          return true;
+        }
+        return false;
       }
 
       function normalizeVendor(r) {
@@ -924,7 +956,9 @@
       async function load() {
         try {
           var socId = getActiveSocietyId();
-          var res = await fetch(getApiBase() + '/api/vendors?societyId=' + socId, {
+          var fyCode = getActiveFyCode();
+          var fyParam = fyCode ? '&fyCode=' + encodeURIComponent(fyCode) : '';
+          var res = await fetch(getApiBase() + '/api/vendors?societyId=' + socId + fyParam, {
             headers: getAuthHeaders()
           });
           if (res.ok) {
@@ -1119,6 +1153,7 @@
       }
 
       function openAdd() {
+        if (vendorCheckViewOnly()) return;
         isEditMode = true;
         selectedId = null;
         render();
@@ -1176,6 +1211,7 @@
       }
 
       function openAlter() {
+        if (vendorCheckViewOnly()) return;
         if (!selectedId) {
           toast('Please select a vendor record row first.', false);
           return;
@@ -1224,6 +1260,7 @@
       }
 
       async function saveForm() {
+        if (vendorCheckViewOnly()) return;
         var editId = parseInt(document.getElementById('vendor-edit-id').value, 10) || 0;
         var cat = document.getElementById('vendor-category').value;
         var code = document.getElementById('vendor-code').value.trim();
@@ -1257,6 +1294,7 @@
         var payload = {
           VendorId: editId,
           SocietyId: parseInt(getActiveSocietyId(), 10) || 1,
+          FYCode: getActiveFyCode() || null,
           VendorCode: code,
           VendorName: name,
           PANNo: pan,
@@ -1327,6 +1365,7 @@
       }
 
       async function deleteSingle() {
+        if (vendorCheckViewOnly()) return;
         if (!selectedId) {
           toast('Please select a vendor record to delete first.', false);
           return;
@@ -1337,11 +1376,22 @@
         if (!confirm('Are you sure you want to delete vendor record: [' + (r.VendorCode || r.Code) + ' - ' + (r.VendorName || r.Name) + ']?')) return;
 
         try {
-          await fetch(getApiBase() + '/api/vendors/' + selectedId, {
+          var socId = parseInt(getActiveSocietyId(), 10) || 1;
+          var fyCode = getActiveFyCode();
+          var qs = '?societyId=' + socId + (fyCode ? '&fyCode=' + encodeURIComponent(fyCode) : '');
+          var delRes = await fetch(getApiBase() + '/api/vendors/' + selectedId + qs, {
             method: 'DELETE',
             headers: getAuthHeaders()
           });
-        } catch (e) { }
+          var delJson = await delRes.json();
+          if (!delRes.ok || (delJson && delJson.success === false)) {
+            toast((delJson && delJson.message) || 'Delete failed.', false);
+            return;
+          }
+        } catch (e) {
+          toast('Delete error: ' + e.message, false);
+          return;
+        }
 
         records = records.filter(function (item) { return (item.VendorId !== selectedId && item.StaffId !== selectedId); });
         localStorage.setItem('jeevika_vendors_' + getActiveSocietyId(), JSON.stringify(records));
@@ -1361,12 +1411,16 @@
         document.getElementById('vendor-mc-overlay').style.display = 'none';
       }
 
-      function applyBulkRate() {
+      async function applyBulkRate() {
+        if (vendorCheckViewOnly()) return;
         var rateVal = parseFloat(document.getElementById('vendor-mc-rate').value) || 0;
         var tdsVal = parseFloat(document.getElementById('vendor-mc-tds').value) || 0;
+        var socId = parseInt(getActiveSocietyId(), 10) || 1;
+        var fyCode = getActiveFyCode() || null;
 
         var count = 0;
-        records.forEach(function (r) {
+        for (var i = 0; i < records.length; i++) {
+          var r = records[i];
           var id = r.VendorId || r.StaffId;
           if (checked[id]) {
             if (rateVal) {
@@ -1378,18 +1432,26 @@
               r.TDSRate = tdsVal;
               r.TdsRate = tdsVal;
             }
+            try {
+              await fetch(getApiBase() + '/api/vendors/' + id, {
+                method: 'PUT',
+                headers: getAuthHeaders(),
+                body: JSON.stringify(Object.assign({}, r, { SocietyId: socId, FYCode: fyCode }))
+              });
+            } catch (e) { }
             count++;
           }
-        });
+        }
 
         toast('Bulk rate/TDS revisions applied to ' + count + ' vendors.', true);
-        localStorage.setItem('jeevika_vendors_' + getActiveSocietyId(), JSON.stringify(records));
+        localStorage.setItem('jeevika_vendors_' + socId, JSON.stringify(records));
         closeBulkRate();
         render();
         if (selectedId) selectRow(selectedId);
       }
 
       function openImport() {
+        if (vendorCheckViewOnly()) return;
         document.getElementById('vendor-import-overlay').style.display = 'flex';
       }
 
@@ -1397,38 +1459,80 @@
         document.getElementById('vendor-import-overlay').style.display = 'none';
       }
 
-      function processImport() {
+      async function processImport() {
+        if (vendorCheckViewOnly()) return;
         var fInput = document.getElementById('vendor-import-file');
         if (!fInput.files.length) {
-          toast('Please select a file to import first.', false);
+          toast('Please select a CSV file to import first.', false);
           return;
         }
-
-        toast('Import complete: 1 Vendor entry added.', true);
-        records.push({
-          StaffId: records.length + 10,
-          Code: 'VND-' + String(records.length + 10).padStart(3, '0'),
-          StaffCode: 'VND-' + String(records.length + 10).padStart(3, '0'),
-          Type: 'Vendor',
-          Category: 'Lift Maintenance',
-          Designation: 'Lift Maintenance',
-          Name: 'Schindler Elevator India Pvt Ltd',
-          StaffName: 'Schindler Elevator India Pvt Ltd',
-          Phone: '9820011223',
-          ContactNo: '9820011223',
-          Cost: 28000,
-          MonthlyCost: 28000,
-          TdsSection: '194C',
-          TdsRate: 2.0,
-          Status: 'Active'
-        });
-        localStorage.setItem('jeevika_vendors_' + getActiveSocietyId(), JSON.stringify(records));
-        closeImport();
-        render();
+        try {
+          var text = (await fInput.files[0].text()).replace(/^\uFEFF/, '');
+          var lines = text.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
+          if (lines.length < 2) { toast('CSV needs header and data rows.', false); return; }
+          function parseRow(line) {
+            var res = [], cur = '', q = false;
+            for (var i = 0; i < line.length; i++) {
+              var ch = line[i];
+              if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+              else if (ch === ',' && !q) { res.push(cur.trim()); cur = ''; }
+              else cur += ch;
+            }
+            res.push(cur.trim());
+            return res;
+          }
+          var hdr = parseRow(lines[0]).map(function (h) { return h.toLowerCase().replace(/[^a-z0-9]/g, ''); });
+          var col = function (row, names) { var idx = hdr.findIndex(function (h) { return names.includes(h); }); return idx >= 0 && idx < row.length ? row[idx] : ''; };
+          var socId = parseInt(getActiveSocietyId(), 10) || 1;
+          var fyCode = getActiveFyCode() || null;
+          var created = 0, failed = 0;
+          for (var i = 1; i < lines.length; i++) {
+            var row = parseRow(lines[i]);
+            var code = col(row, ['vendorcode', 'code']);
+            var name = col(row, ['vendorname', 'contractorname', 'name']);
+            if (!code || !name) { failed++; continue; }
+            var payload = {
+              SocietyId: socId,
+              FYCode: fyCode,
+              VendorCode: code,
+              VendorName: name,
+              Category: col(row, ['category', 'contractno']) || 'Vendor',
+              ContractNo: col(row, ['category', 'contractno']) || 'Vendor',
+              ContactNo: col(row, ['contactno', 'phone']),
+              Email: col(row, ['email']),
+              ContractValue: parseFloat(col(row, ['contractvalue', 'monthlycost', 'cost'])) || 0,
+              PANNo: col(row, ['panno', 'pan']),
+              GSTIN: col(row, ['gstin', 'gst']),
+              TDSSection: col(row, ['tdssection', 'tdssec']) || 'None',
+              TDSRate: parseFloat(col(row, ['tdsrate'])) || 0,
+              Status: col(row, ['status']) || 'Active'
+            };
+            var res = await fetch(getApiBase() + '/api/vendors', { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(payload) });
+            if (res.ok) created++; else failed++;
+          }
+          toast('Import complete: ' + created + ' added' + (failed ? ', ' + failed + ' skipped.' : '.'), created > 0);
+          closeImport();
+          await load();
+        } catch (err) {
+          toast('Import error: ' + err.message, false);
+        }
       }
 
       function exportCSV() {
-        toast('Downloading Vendor_Roster_Register.csv...', true);
+        var esc = function (v) { return '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"'; };
+        var csv = 'VendorCode,Category,VendorName,Phone,Email,ContractValue,PANNo,GSTIN,TdsSection,TDSRate,Status\r\n';
+        records.forEach(function (r) {
+          csv += [r.VendorCode || r.Code || '', r.Category || '', r.VendorName || r.Name || '', r.ContactNo || r.Phone || '', r.Email || '', Number(r.ContractValue || r.MonthlyCost || r.Cost || 0).toFixed(2), r.PANNo || r.PanNo || '', r.GSTIN || r.Gstin || '', r.TdsSection || r.TDSSection || 'None', r.TdsRate || r.TDSRate || 0, r.Status || 'Active'].map(esc).join(',') + '\r\n';
+        });
+        var blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'Vendor_Roster_Register_' + getActiveSocietyId() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(a.href);
+        toast('Vendor CSV exported successfully.', true);
       }
 
       function printSummary() {

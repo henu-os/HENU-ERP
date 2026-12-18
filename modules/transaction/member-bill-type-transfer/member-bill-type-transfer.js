@@ -36,7 +36,7 @@
   }
 
   function getActiveSocietyId() {
-    return (window.Auth && window.Auth.getSocietyId) ? window.Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '4');
+    return (window.Auth && window.Auth.getSocietyId) ? window.Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
   }
 
   function getFyId() {
@@ -63,7 +63,7 @@
     var token = (typeof Auth !== 'undefined' && Auth.getToken) 
       ? Auth.getToken() 
       : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-    var societyId = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '4';
+    var societyId = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1';
     var fyId = sessionStorage.getItem('activeFYId') || localStorage.getItem('activeFYId') || '1';
 
     var headers = { 'Content-Type': 'application/json' };
@@ -84,7 +84,7 @@
     }
 
     var headers = getAuthHeaders();
-    var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+    var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
     var path = endpoint.startsWith('/api/') ? endpoint : ('/api' + (endpoint.startsWith('/') ? endpoint : '/' + endpoint));
     var fullUrl = baseHost + path;
 
@@ -849,7 +849,7 @@
       isSaving = true;
       if (saveBtn) { saveBtn.disabled = true; saveBtn.style.opacity = '0.6'; }
 
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       var resp = await fetch(baseHost + '/api/member-bill-type-transfers' + (wasEditMode ? '/' + encodeURIComponent(selectedTransferId) : ''), {
         method: wasEditMode ? 'PUT' : 'POST',
         headers: getAuthHeaders(),
@@ -905,7 +905,7 @@
 
     if (!ok) return;
 
-    var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+    var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
     for (var i = 0; i < targetIds.length; i++) {
       var id = targetIds[i];
       var trf = transfers.find(function (r) {

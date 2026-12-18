@@ -37,10 +37,9 @@ async function smLoadList() {
     <i class="bi bi-hourglass-split"></i> Loading...</td></tr>`;
 
   try {
-    const res = await fetch(`${smApiBase()}/api/societies`);
-    const json = await res.json();
-
-    if (!res.ok) throw new Error(json.message || 'API error');
+    const json = (typeof API !== 'undefined' && API.get)
+      ? await API.get('/societies')
+      : await (await fetch(`${smApiBase()}/api/societies`, { headers: getAuthHeaders() })).json();
 
     smList = Array.isArray(json.data) ? json.data : [];
     smRenderList(smList);
@@ -48,6 +47,15 @@ async function smLoadList() {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:30px;color:#8B0000;">
       <i class="bi bi-exclamation-triangle"></i> Connection Error: ${e.message}</td></tr>`;
   }
+}
+
+function smEscHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // ── Render List ───────────────────────────────────────────
@@ -63,13 +71,13 @@ function smRenderList(list) {
 
   tbody.innerHTML = list.map(s => {
     const id = s.societyId || s.SocietyId || 0;
-    const code = s.societyCode || s.SocietyCode || '';
-    const name = s.societyName || s.SocietyName || '';
-    const regno = s.registrationNo || s.RegistrationNo || '';
-    const city = s.city || s.City || '';
-    const pan = s.panNumber || s.PANNumber || '—';
-    const tan = s.tan || s.TAN || '—';
-    const gst = s.gstNumber || s.GSTNumber || '—';
+    const code = smEscHtml(s.societyCode || s.SocietyCode || '');
+    const name = smEscHtml(s.societyName || s.SocietyName || '');
+    const regno = smEscHtml(s.registrationNo || s.RegistrationNo || '');
+    const city = smEscHtml(s.city || s.City || '');
+    const pan = smEscHtml(s.panNumber || s.PANNumber || '—');
+    const tan = smEscHtml(s.tan || s.TAN || '—');
+    const gst = smEscHtml(s.gstNumber || s.GSTNumber || '—');
     const sel = smEditId === id ? 'selected' : '';
 
     return `<tr class="${sel}" onclick="smSelectRow(this, ${id})" style="cursor:pointer;">
@@ -80,7 +88,7 @@ function smRenderList(list) {
       <td>${pan} / ${tan}</td>
       <td>${gst}</td>
       <td>
-        <button onclick="event.stopPropagation(); smOpenWorkspace('${code}','${name}')"
+        <button onclick="event.stopPropagation(); smOpenWorkspaceById(${id})"
           class="sm-btn" style="font-size:10px;padding:1px 6px;">
           OPEN ➔
         </button>
@@ -142,8 +150,22 @@ function hide(...ids) {
   });
 }
 
+function smGuardViewOnly() {
+  if (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function' && Auth.isViewOnly()) {
+    const socName = (typeof Auth.getSocietyName === 'function') ? Auth.getSocietyName() : 'this society';
+    if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+      WorkspaceBridge.showViewOnlyModal(socName);
+    } else {
+      smAlert(`View-Only Mode: Switch to "${socName}" using OPEN ➔ before making changes.`, true);
+    }
+    return true;
+  }
+  return false;
+}
+
 // ── ADD ───────────────────────────────────────────────────
 function smAdd() {
+  if (smGuardViewOnly()) return;
   smEditId = 0;
   smClearForm();
   smShowForm();
@@ -152,6 +174,7 @@ function smAdd() {
 
 // ── ALTER ─────────────────────────────────────────────────
 function smAlter() {
+  if (smGuardViewOnly()) return;
   if (!smEditId) {
     smAlert('Select a society from the list first.', true);
     return;
@@ -173,6 +196,7 @@ function getAuthHeaders() {
 
 // ── DELETE ────────────────────────────────────────────────
 function smDelete() {
+  if (smGuardViewOnly()) return;
   if (!smEditId) {
     smAlert('Select a society from the list first.', true);
     return;
@@ -180,12 +204,18 @@ function smDelete() {
   smConfirm('Are you sure you want to delete this society?', async (ok) => {
     if (!ok) return;
     try {
-      const res = await fetch(`${smApiBase()}/api/societies/${smEditId}`, {
-        method: 'DELETE',
-        headers: getAuthHeaders()
-      });
-      const json = await res.json();
-      if (res.ok && json.success) {
+      const json = (typeof API !== 'undefined' && API.delete)
+        ? await API.delete(`/societies/${smEditId}`)
+        : await (async () => {
+            const res = await fetch(`${smApiBase()}/api/societies/${smEditId}`, {
+              method: 'DELETE',
+              headers: getAuthHeaders()
+            });
+            const d = await res.json();
+            if (!res.ok) throw new Error(d.message || 'Unknown');
+            return d;
+          })();
+      if (json.success) {
         smAlert('Society deleted successfully.');
         smEditId = 0;
         smLoadList();
@@ -200,6 +230,7 @@ function smDelete() {
 
 // ── SAVE (Create or Update) ───────────────────────────────
 async function smSave() {
+  if (smGuardViewOnly()) return;
   const code = (document.getElementById('sm-code').value || '').trim();
   const name = (document.getElementById('sm-name').value || '').trim();
 
@@ -247,18 +278,24 @@ async function smSave() {
     CommNotification: chk('sm-cnotif') ? 'Y' : 'N'
   };
 
-  const url = smEditId ? `${smApiBase()}/api/societies/${smEditId}` : `${smApiBase()}/api/societies`;
+  const endpoint = smEditId ? `/societies/${smEditId}` : '/societies';
   const method = smEditId ? 'PUT' : 'POST';
 
   try {
-    const res = await fetch(url, {
-      method,
-      headers: getAuthHeaders(),
-      body: JSON.stringify(payload)
-    });
-    const json = await res.json();
+    const json = (typeof API !== 'undefined' && API.put && API.post)
+      ? (smEditId ? await API.put(endpoint, payload) : await API.post(endpoint, payload))
+      : await (async () => {
+          const res = await fetch(`${smApiBase()}/api${endpoint}`, {
+            method,
+            headers: getAuthHeaders(),
+            body: JSON.stringify(payload)
+          });
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.message || 'Unknown');
+          return d;
+        })();
 
-    if (res.ok && json.success) {
+    if (json.success) {
       smAlert('Society saved successfully!');
 
       if (json.activeFY && json.activeFY.fYLabel) {
@@ -278,8 +315,16 @@ async function smSave() {
         }
       }
 
+      const currentId = localStorage.getItem('activeSocietyId') || sessionStorage.getItem('activeSocietyId');
       const currentCode = localStorage.getItem('activeSocietyCode') || sessionStorage.getItem('activeSocietyCode');
-      if (payload.SocietyCode === currentCode || payload.societyCode === currentCode) {
+      const savedId = smEditId || json.societyId;
+      const isCurrentActive = (currentId && savedId && String(savedId) === String(currentId)) ||
+                              (currentCode && payload.SocietyCode === currentCode);
+      if (isCurrentActive) {
+        localStorage.setItem('activeSocietyCode', payload.SocietyCode);
+        sessionStorage.setItem('activeSocietyCode', payload.SocietyCode);
+        localStorage.setItem('activeSocietyName', payload.SocietyName);
+        sessionStorage.setItem('activeSocietyName', payload.SocietyName);
         localStorage.setItem('activeSocietyGSTApplicable', gstOn ? 'Y' : 'N');
         sessionStorage.setItem('activeSocietyGSTApplicable', gstOn ? 'Y' : 'N');
         if (typeof WorkspaceBridge !== 'undefined') {
@@ -374,6 +419,10 @@ function smToggleGST() {
     if (thumb) thumb.style.transform = 'translateX(20px)';
     if (status) { status.textContent = 'ON'; status.style.color = '#000080'; }
     if (fields) fields.style.display = 'flex';
+    const cgstEl = document.getElementById('sm-cgstcode');
+    const sgstEl = document.getElementById('sm-sgstcode');
+    if (cgstEl && !cgstEl.value) cgstEl.value = 'LIA-1032';
+    if (sgstEl && !sgstEl.value) sgstEl.value = 'LIA-1033';
   } else {
     if (track) track.style.background = '#999';
     if (thumb) thumb.style.transform = 'translateX(0)';
@@ -410,6 +459,12 @@ function smRemoveSearchStrip() {
 }
 
 // ── Open Workspace ────────────────────────────────────────
+function smOpenWorkspaceById(id) {
+  const s = smList.find(x => (x.societyId || x.SocietyId) === id);
+  if (!s) { smAlert('Society not found.', true); return; }
+  smOpenWorkspace(s.societyCode || s.SocietyCode || '', s.societyName || s.SocietyName || '');
+}
+
 function smOpenWorkspace(code, name) {
   const current = localStorage.getItem('activeSocietyCode') || '';
   const s = smList.find(x => (x.societyCode || x.SocietyCode) === code);
@@ -468,13 +523,147 @@ function smOpenWorkspace(code, name) {
   }
 }
 
-// ── Import / Export ───────────────────────────────────────
+// ── Import / Export (CSV/Excel) ───────────────────────────
+function smParseCsvRow(line) {
+  const result = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
 function smImportExcel() {
-  smAlert('Excel import coming soon.', false);
+  if (smGuardViewOnly()) return;
+  let input = document.getElementById('sm-import-file');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file';
+    input.id = 'sm-import-file';
+    input.accept = '.csv';
+    input.style.display = 'none';
+    document.body.appendChild(input);
+  }
+  input.value = '';
+  input.onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim().length > 0);
+      if (lines.length < 2) {
+        smAlert('CSV file must have a header row and at least one data row.', true);
+        return;
+      }
+      const headers = smParseCsvRow(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const idx = (names) => headers.findIndex(h => names.includes(h));
+      const cCode = idx(['societycode', 'code']);
+      const cName = idx(['societyname', 'name']);
+      if (cCode === -1 || cName === -1) {
+        smAlert('CSV must include SocietyCode and SocietyName columns.', true);
+        return;
+      }
+
+      const getCol = (row, names) => {
+        const i = idx(names);
+        return i >= 0 && i < row.length ? row[i] : '';
+      };
+
+      let created = 0;
+      let failed = 0;
+      for (let r = 1; r < lines.length; r++) {
+        const row = smParseCsvRow(lines[r]);
+        const code = row[cCode] || '';
+        const name = row[cName] || '';
+        if (!code || !name) { failed++; continue; }
+
+        const gstRaw = getCol(row, ['gstapplicable', 'gst']).toLowerCase();
+        const gstNo = getCol(row, ['gstnumber', 'gstin', 'gstno']);
+        const payload = {
+          SocietyCode: code,
+          SocietyName: name,
+          StartingYear: getCol(row, ['startingyear', 'startyear']) || '2025-2026',
+          RegistrationNo: getCol(row, ['registrationno', 'regno']),
+          Address: getCol(row, ['address', 'regaddress']),
+          City: getCol(row, ['city']),
+          Email: getCol(row, ['email', 'emailid']),
+          PANNumber: getCol(row, ['pannumber', 'pan']),
+          TAN: getCol(row, ['tan', 'tanno']),
+          GSTApplicable: gstRaw === 'true' || gstRaw === 'yes' || gstRaw === 'y' || gstRaw === '1' || !!gstNo,
+          GSTNumber: gstNo
+        };
+        try {
+          if (typeof API !== 'undefined' && API.post) {
+            await API.post('/societies', payload);
+          } else {
+            const res = await fetch(`${smApiBase()}/api/societies`, {
+              method: 'POST',
+              headers: getAuthHeaders(),
+              body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+          }
+          created++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      smAlert(`Import complete: ${created} created, ${failed} skipped/failed.`, failed > 0 && created === 0);
+      smLoadList();
+    } catch (err) {
+      smAlert('Import error: ' + err.message, true);
+    }
+  };
+  input.click();
 }
 
 function smExportExcel() {
-  smAlert('Excel export coming soon.', false);
+  if (!smList || smList.length === 0) {
+    smAlert('No societies to export.', true);
+    return;
+  }
+  const cols = [
+    ['SocietyCode', s => s.societyCode || s.SocietyCode || ''],
+    ['SocietyName', s => s.societyName || s.SocietyName || ''],
+    ['StartingYear', s => s.startingYear || s.StartingYear || ''],
+    ['RegistrationNo', s => s.registrationNo || s.RegistrationNo || ''],
+    ['Address', s => s.address || s.Address || ''],
+    ['City', s => s.city || s.City || ''],
+    ['Email', s => s.email || s.Email || ''],
+    ['PANNumber', s => s.panNumber || s.PANNumber || ''],
+    ['TAN', s => s.tan || s.TAN || ''],
+    ['GSTApplicable', s => (s.gstApplicable || s.GSTApplicable) ? 'Yes' : 'No'],
+    ['GSTNumber', s => s.gstNumber || s.GSTNumber || '']
+  ];
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [
+    cols.map(c => esc(c[0])).join(','),
+    ...smList.map(s => cols.map(c => esc(c[1](s))).join(','))
+  ].join('\r\n');
+
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `Societies_Export_${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
 }
 
 // ── Exit ──────────────────────────────────────────────────
@@ -555,6 +744,7 @@ window.smToggleGST = smToggleGST;
 window.smCloseAlert = smCloseAlert;
 window.smCloseConfirm = smCloseConfirm;
 window.smOpenWorkspace = smOpenWorkspace;
+window.smOpenWorkspaceById = smOpenWorkspaceById;
 window.smFilter = smFilter;
 window.smImportExcel = smImportExcel;
 window.smExportExcel = smExportExcel;

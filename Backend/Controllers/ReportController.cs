@@ -16,11 +16,29 @@ namespace JeevikaERP.Controllers
         // ── GET /api/reports/trial-balance?societyId=X&fyId=Y&fromDate=Z&toDate=W&mainGroupId=A ───
         [HttpGet("trial-balance")]
         public IActionResult GetTrialBalance(
-            [FromQuery] int societyId, 
+            [FromQuery] int societyId,
             [FromQuery] int fyId,
             [FromQuery] DateTime? fromDate = null,
             [FromQuery] DateTime? toDate = null,
-            [FromQuery] int? mainGroupId = null)
+            [FromQuery] int? mainGroupId = null,
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FinancialReportSqliteService.GetTrialBalance(societyId, fyCode, fromDate, toDate));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetTrialBalanceLegacy(
+            int societyId,
+            int fyId,
+            DateTime? fromDate = null,
+            DateTime? toDate = null,
+            int? mainGroupId = null)
         {
             if (societyId <= 0 || fyId <= 0)
                 return BadRequest(new { success = false, message = "societyId and fyId are required." });
@@ -195,7 +213,25 @@ namespace JeevikaERP.Controllers
             [FromQuery] int fyId,
             [FromQuery] DateTime? asOnDate = null,
             [FromQuery] bool comparePrevFY = true,
-            [FromQuery] bool includeMemberBreakup = true)
+            [FromQuery] bool includeMemberBreakup = true,
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FinancialReportSqliteService.GetBalanceSheet(societyId, fyId, fyCode, asOnDate));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetBalanceSheetLegacy(
+            int societyId,
+            int fyId,
+            DateTime? asOnDate = null,
+            bool comparePrevFY = true,
+            bool includeMemberBreakup = true)
         {
             if (societyId <= 0 || fyId <= 0)
                 return BadRequest(new { success = false, message = "societyId and fyId are required." });
@@ -851,7 +887,25 @@ namespace JeevikaERP.Controllers
             [FromQuery] int fyId,
             [FromQuery] DateTime? fromDate = null,
             [FromQuery] DateTime? toDate = null,
-            [FromQuery] bool comparePrevFY = true)
+            [FromQuery] bool comparePrevFY = true,
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FinancialReportSqliteService.GetIncomeExpenditure(societyId, fyCode, fromDate, toDate));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetIncomeExpenditureLegacy(
+            int societyId,
+            int fyId,
+            DateTime? fromDate = null,
+            DateTime? toDate = null,
+            bool comparePrevFY = true)
         {
             if (societyId <= 0 || fyId <= 0)
                 return BadRequest(new { success = false, message = "societyId and fyId are required." });
@@ -2018,7 +2072,24 @@ namespace JeevikaERP.Controllers
             [FromQuery] int societyId,
             [FromQuery] int fyId,
             [FromQuery] DateTime? fromDate = null,
-            [FromQuery] DateTime? toDate = null)
+            [FromQuery] DateTime? toDate = null,
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FinancialReportSqliteService.GetReceiptPayment(societyId, fyCode, fromDate, toDate));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetReceiptPaymentLegacy(
+            int societyId,
+            int fyId,
+            DateTime? fromDate = null,
+            DateTime? toDate = null)
         {
             if (societyId <= 0 || fyId <= 0)
                 return BadRequest(new { success = false, message = "societyId and fyId are required." });
@@ -2404,7 +2475,31 @@ namespace JeevikaERP.Controllers
             [FromQuery] int fyId,
             [FromQuery] string reportType = "EXPENDITURE",
             [FromQuery] int? groupId = null,
-            [FromQuery] DateTime? asOnDate = null)
+            [FromQuery] DateTime? asOnDate = null,
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                int? effMain = null;
+                var rt = (reportType ?? "").ToLowerInvariant();
+                if (rt.Contains("asset")) effMain = 1;
+                else if (rt.Contains("liab")) effMain = 2;
+                else if (rt.Contains("inc")) effMain = 3;
+                else if (rt.Contains("exp")) effMain = 4;
+                return Ok(Services.FinancialReportSqliteService.GetMonthlyAccountSummary(societyId, fyCode, effMain, false));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetMonthlyAccountSummaryLegacy(
+            int societyId,
+            int fyId,
+            string reportType = "EXPENDITURE",
+            int? groupId = null,
+            DateTime? asOnDate = null)
         {
             if (societyId <= 0 || fyId <= 0)
                 return BadRequest(new { success = false, message = "societyId and fyId are required." });

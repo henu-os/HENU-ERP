@@ -42,7 +42,7 @@
   }
 
   function getActiveSocietyId() {
-    return (window.Auth && window.Auth.getSocietyId) ? window.Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '4');
+    return (window.Auth && window.Auth.getSocietyId) ? window.Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
   }
 
   function getFyId() {
@@ -1521,12 +1521,13 @@
 
     try {
       var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var resp = await fetch(baseHost + '/api/member-receipt-reversals/' + encodeURIComponent(delId), {
+      var sid = getActiveSocietyId();
+      var resp = await fetch(baseHost + '/api/member-receipt-reversals/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(sid), {
         method: 'DELETE',
         headers: getAuthHeaders()
       });
       if (!resp.ok) {
-        resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId), {
+        resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(sid), {
           method: 'DELETE',
           headers: getAuthHeaders()
         });
@@ -1551,7 +1552,7 @@
     document.getElementById('modal-multi-delete').style.display = 'flex';
   };
 
-  window.runMultiDelete = function () {
+  window.runMultiDelete = async function () {
     var fromNo = (document.getElementById('md-from').value || '').trim().toLowerCase();
     var toNo = (document.getElementById('md-to').value || '').trim().toLowerCase();
 
@@ -1560,17 +1561,28 @@
       return;
     }
 
-    var initialCount = reversals.length;
-    reversals = reversals.filter(function (r) {
+    var toDelete = reversals.filter(function (r) {
       var no = (r.reversalNo || '').toLowerCase();
-      return !(no >= fromNo && no <= toNo);
+      return (no >= fromNo && no <= toNo);
     });
 
-    var deletedCount = initialCount - reversals.length;
-    localStorage.setItem('jeevika_receipt_reversals_' + getActiveSocietyId(), JSON.stringify(reversals));
+    var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+    var sid = getActiveSocietyId();
+    var deletedCount = 0;
+    for (var i = 0; i < toDelete.length; i++) {
+      var delId = toDelete[i].voucherId || toDelete[i].reversalId || toDelete[i].reversalNo;
+      try {
+        var resp = await fetch(baseHost + '/api/member-receipt-reversals/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(sid), {
+          method: 'DELETE',
+          headers: getAuthHeaders()
+        });
+        if (resp.ok) deletedCount++;
+      } catch (e) { }
+    }
+
     closeModal('modal-multi-delete');
-    toast('Multi-deleted ' + deletedCount + ' reversal(s).', true);
-    renderReversalsTable();
+    toast('Multi-deleted ' + deletedCount + ' reversal(s).', deletedCount > 0);
+    await loadReversals();
   };
 
   window.openMultiChangeModal = function () {

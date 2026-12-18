@@ -196,6 +196,39 @@ function mmGetActiveSocietyId() {
   return 1;
 }
 
+function mmGetActiveFyCode() {
+  const label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+    ? Auth.getFYLabel()
+    : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+  return (label || '').trim();
+}
+
+function mmCheckViewOnly() {
+  const isViewOnly = (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function')
+    ? Auth.isViewOnly()
+    : (() => {
+        const prim = sessionStorage.getItem('primaryActiveSocietyId') || localStorage.getItem('primaryActiveSocietyId');
+        const curr = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+        return !!(prim && curr && String(prim) !== String(curr));
+      })();
+
+  if (isViewOnly) {
+    const socName = (typeof Auth !== 'undefined' && Auth.getSocietyName)
+      ? Auth.getSocietyName()
+      : (sessionStorage.getItem('activeSocietyName') || 'this society');
+
+    if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+      WorkspaceBridge.showViewOnlyModal(socName);
+    } else if (window.parent && window.parent.WorkspaceManager && window.parent.WorkspaceManager.showViewOnlyModal) {
+      window.parent.WorkspaceManager.showViewOnlyModal(socName);
+    } else {
+      alert(`[READ-ONLY VIEW MODE]\n\nYou are viewing "${socName}" in View-Only mode.\nTo make changes or create entries, please switch to this society from Society Master.`);
+    }
+    return true;
+  }
+  return false;
+}
+
 // ── Load Members List ─────────────────────────────────────
 async function mmLoadList() {
   const tbody = document.getElementById('mm-tbody');
@@ -206,7 +239,11 @@ async function mmLoadList() {
 
   try {
     const socId = mmGetActiveSocietyId();
-    const url = socId > 0 ? `${mmApiBase()}/api/members?societyId=${socId}` : `${mmApiBase()}/api/members`;
+    const fyCode = mmGetActiveFyCode();
+    const qs = new URLSearchParams();
+    if (socId > 0) qs.set('societyId', String(socId));
+    if (fyCode) qs.set('fyCode', fyCode);
+    const url = `${mmApiBase()}/api/members${qs.toString() ? '?' + qs.toString() : ''}`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     const json = await res.json();
 
@@ -630,6 +667,7 @@ function hide(...ids) {
 
 // ── ADD ───────────────────────────────────────────────────
 function mmAdd() {
+  if (mmCheckViewOnly()) return;
   mmSelectedId = 0;
   setVal('mm-edit-id', '0');
   setVal('mm-code', '');
@@ -730,6 +768,7 @@ function mmAdd() {
 
 // ── ALTER ─────────────────────────────────────────────────
 function mmAlter() {
+  if (mmCheckViewOnly()) return;
   if (!mmSelectedId) {
     mmAlert('Select a member from the list first.', true);
     return;
@@ -738,6 +777,7 @@ function mmAlter() {
 }
 
 function mmAlterById(id, code, name) {
+  if (mmCheckViewOnly()) return;
   const targetId = String(id || '').trim();
   const targetCode = String(code || '').trim().toLowerCase();
   const targetName = String(name || '').trim().toLowerCase();
@@ -1007,6 +1047,7 @@ function mmAlterById(id, code, name) {
 
 // ── DELETE ────────────────────────────────────────────────
 async function mmDelete() {
+  if (mmCheckViewOnly()) return;
   if (mmMultiMode) {
     mmExecuteMultiDelete();
     return;
@@ -1024,7 +1065,11 @@ async function mmDelete() {
   mmConfirm(`Are you sure you want to delete member: <b>${memName}</b> (${memCode})?`, async (ok) => {
     if (!ok) return;
     try {
-      const res = await fetch(`${mmApiBase()}/api/members/${mmSelectedId}`, {
+      const socId = mmGetActiveSocietyId();
+      const fyCode = mmGetActiveFyCode();
+      const qs = new URLSearchParams({ societyId: String(socId) });
+      if (fyCode) qs.set('fyCode', fyCode);
+      const res = await fetch(`${mmApiBase()}/api/members/${mmSelectedId}?${qs.toString()}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
       });
@@ -1044,6 +1089,7 @@ async function mmDelete() {
 
 // ── SAVE (Create or Update) ───────────────────────────────
 async function mmSave() {
+  if (mmCheckViewOnly()) return;
   const code = val('mm-code').trim();
   const name = val('mm-name1').trim();
   const flat = val('mm-flatno').trim();
@@ -1097,6 +1143,7 @@ async function mmSave() {
 
   const payload = {
     SocietyId: mmGetActiveSocietyId(),
+    FyCode: mmGetActiveFyCode() || null,
     MemCode: code,
     MemName: name,
     MemName2: val('mm-name2').trim(),
@@ -1285,7 +1332,8 @@ async function mmExecuteMemberTransfer() {
         RegistrationFees: parseFloat(val('mm-tr-reg-fees')) || 0
       };
 
-      const res = await fetch(`${mmApiBase()}/api/members/${memberId}/transfer`, {
+      const socId = mmGetActiveSocietyId();
+      const res = await fetch(`${mmApiBase()}/api/members/${memberId}/transfer?societyId=${socId}`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(payload)
@@ -1359,6 +1407,7 @@ function mmToggleAll(checked) {
 }
 
 async function mmExecuteMultiDelete() {
+  if (mmCheckViewOnly()) return;
   const ids = Object.keys(mmChecked).filter(k => mmChecked[k]);
   if (ids.length === 0) {
     mmAlert('No rows selected in grid.', true);
@@ -1370,21 +1419,30 @@ async function mmExecuteMultiDelete() {
 
     let successCount = 0;
     let failCount = 0;
+    const failedMsgs = [];
+    const socId = mmGetActiveSocietyId();
+    const fyCode = mmGetActiveFyCode();
+    const qs = new URLSearchParams({ societyId: String(socId) });
+    if (fyCode) qs.set('fyCode', fyCode);
 
     for (const id of ids) {
       try {
-        const res = await fetch(`${mmApiBase()}/api/members/${id}`, {
+        const res = await fetch(`${mmApiBase()}/api/members/${id}?${qs.toString()}`, {
           method: 'DELETE',
           headers: getAuthHeaders()
         });
         if (res.ok) successCount++;
-        else failCount++;
+        else {
+          failCount++;
+          try { const j = await res.json(); if (j && j.message) failedMsgs.push(j.message); } catch (_) {}
+        }
       } catch {
         failCount++;
       }
     }
 
-    mmAlert(`${successCount} member(s) deleted successfully.${failCount ? ` (${failCount} failed)` : ''}`);
+    const extra = failedMsgs.length ? `<br><small>${failedMsgs[0]}</small>` : '';
+    mmAlert(`${successCount} member(s) deleted successfully.${failCount ? ` (${failCount} failed)` : ''}${extra}`, failCount > 0 && successCount === 0);
     mmMultiMode = false;
     mmChecked = {};
     const delBtn = document.getElementById('mm-btn-delete');
@@ -1453,21 +1511,27 @@ function mmPrint() {
 
 // ── Export Excel ──────────────────────────────────────────
 function mmExportExcel() {
-  let csv = 'Code,Flat No,Wing,Building,Member Name,Area Sqft,Mobile,Email\n';
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  let csv = 'Code,Flat No,Wing,Building,Member Name,Area Sqft,Mobile,Email\r\n';
   mmList.forEach(m => {
-    csv += `"${m.memCode || m.MemCode || ''}","${m.flatNo || m.FlatNo || ''}","${m.wing || m.Wing || ''}","${m.building || m.Building || ''}","${m.memName || m.MemName || ''}","${m.areaSqft || m.sqft || 0}","${m.contactNo || m.memMobile || ''}","${m.email || m.memEmail || ''}"\n`;
+    csv += `${esc(m.memCode || m.MemCode || '')},${esc(m.flatNo || m.FlatNo || '')},${esc(m.wing || m.Wing || '')},${esc(m.building || m.Building || '')},${esc(m.memName || m.MemName || '')},${esc(m.areaSqft || m.sqft || 0)},${esc(m.contactNo || m.memMobile || '')},${esc(m.email || m.memEmail || '')}\r\n`;
   });
-  const blob = new Blob([csv], { type: 'application/vnd.ms-excel' });
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'member-directory.xls';
+  a.download = `member-directory-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
   a.click();
-  mmAlert('Excel spreadsheet exported successfully.');
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  mmAlert('Member directory exported successfully.');
 }
 
 // ── Exit ──────────────────────────────────────────────────
 function mmExit() {
-  if (typeof WorkspaceManager !== 'undefined' && WorkspaceManager.closeTab) {
+  if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.closeTab) {
+    WorkspaceBridge.closeTab('member-master');
+  } else if (typeof WorkspaceManager !== 'undefined' && WorkspaceManager.closeTab) {
     WorkspaceManager.closeTab('member-master');
   }
 }
@@ -1705,7 +1769,11 @@ async function mmShowStatement() {
   overlay.style.display = 'flex';
 
   try {
-    const res = await fetch(`${mmApiBase()}/api/members/${mmSelectedId}/statement`);
+    const socId = mmGetActiveSocietyId();
+    const fyCode = mmGetActiveFyCode();
+    const qs = new URLSearchParams({ societyId: String(socId) });
+    if (fyCode) qs.set('fyCode', fyCode);
+    const res = await fetch(`${mmApiBase()}/api/members/${mmSelectedId}/statement?${qs.toString()}`, { headers: getAuthHeaders() });
     const json = await res.json();
 
     if (!res.ok || !json.success) throw new Error(json.message || 'Failed to load statement');
@@ -1796,7 +1864,8 @@ async function mmApplyBulkReassign() {
   }
 
   try {
-    const res = await fetch(`${mmApiBase()}/api/members/bulk-reassign`, {
+    const socId = mmGetActiveSocietyId();
+    const res = await fetch(`${mmApiBase()}/api/members/bulk-reassign?societyId=${socId}`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ memberIds: ids, wing, building: bldg })
@@ -3092,7 +3161,7 @@ async function mmCheckNocConfiguredInBillTypes() {
       const list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
       for (const bt of list) {
         if (!bt.billTypeId) continue;
-        const dtRes = await fetch(`${mmApiBase()}/api/bill-types/${bt.billTypeId}`, { headers: getAuthHeaders() });
+        const dtRes = await fetch(`${mmApiBase()}/api/bill-types/${bt.billTypeId}?societyId=${socId}`, { headers: getAuthHeaders() });
         if (dtRes.ok) {
           const dtJson = await dtRes.json();
           const heads = dtJson.heads || (dtJson.data && dtJson.data.heads) || [];
@@ -3178,7 +3247,7 @@ async function mmCheckParkingConfiguredInBillTypes(wheelerType) {
       const list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
       for (const bt of list) {
         if (!bt.billTypeId) continue;
-        const dtRes = await fetch(`${mmApiBase()}/api/bill-types/${bt.billTypeId}`, { headers: getAuthHeaders() });
+        const dtRes = await fetch(`${mmApiBase()}/api/bill-types/${bt.billTypeId}?societyId=${socId}`, { headers: getAuthHeaders() });
         if (dtRes.ok) {
           const dtJson = await dtRes.json();
           const heads = dtJson.heads || (dtJson.data && dtJson.data.heads) || [];
@@ -3974,7 +4043,8 @@ async function mmLoadTransferHistoryLog(memberId) {
     <i class="bi bi-hourglass-split"></i> Loading transfer logs...</td></tr>`;
 
   try {
-    const res = await fetch(`${mmApiBase()}/api/members/${memberId}/transfers`, { headers: getAuthHeaders() });
+    const socId = mmGetActiveSocietyId();
+    const res = await fetch(`${mmApiBase()}/api/members/${memberId}/transfers?societyId=${socId}`, { headers: getAuthHeaders() });
     if (!res.ok) throw new Error('Failed to load transfers');
     const json = await res.json();
     mmTransferLogs = (json && json.success && Array.isArray(json.data)) ? json.data : [];
@@ -4469,7 +4539,8 @@ async function mmLoadMemberBillBreakup(memberId, billTypeId) {
     // 2. If not found in local config, fetch from API
     if (!foundInConfig) {
       try {
-        const btRes = await fetch(`${mmApiBase()}/api/bill-types/${billTypeId}`, { headers: getAuthHeaders() });
+        const socId = mmGetActiveSocietyId();
+        const btRes = await fetch(`${mmApiBase()}/api/bill-types/${billTypeId}?societyId=${socId}`, { headers: getAuthHeaders() });
         if (btRes.ok) {
           const btJson = await btRes.json();
           const rawHeads = btJson.heads || (btJson.data && btJson.data.heads) || [];

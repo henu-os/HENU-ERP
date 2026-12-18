@@ -17,6 +17,9 @@ const API = (() => {
     const fyId = (typeof Auth !== 'undefined' && Auth.getFYId)
       ? Auth.getFYId()
       : (sessionStorage.getItem('activeFYId') || localStorage.getItem('activeFYId'));
+    const fyLabel = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+      ? Auth.getFYLabel()
+      : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
 
     const headers = {
       'Content-Type': 'application/json',
@@ -26,6 +29,7 @@ const API = (() => {
     if (token) headers['Authorization'] = 'Bearer ' + token;
     if (societyId && String(societyId) !== 'false') headers['X-Society-Id'] = societyId;
     if (fyId && String(fyId) !== 'false') headers['X-FY-Id'] = fyId;
+    if (fyLabel && fyLabel !== '—' && String(fyLabel) !== 'false') headers['X-FY-Code'] = fyLabel;
 
     return headers;
   }
@@ -36,6 +40,13 @@ const API = (() => {
     if (!endpoint.startsWith('/')) endpoint = '/' + endpoint;
     if (base.endsWith('/api') && endpoint.startsWith('/api/')) {
       endpoint = endpoint.substring(4);
+    }
+    const fyLabel = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+      ? Auth.getFYLabel()
+      : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+    const epLower = endpoint.toLowerCase();
+    if (fyLabel && fyLabel !== '—' && !epLower.includes('/auth') && !epLower.includes('/login') && !/[?&]fyCode=/i.test(endpoint)) {
+      endpoint += (endpoint.includes('?') ? '&' : '?') + 'fyCode=' + encodeURIComponent(fyLabel);
     }
     return base + endpoint;
   }
@@ -210,6 +221,17 @@ if (typeof window !== 'undefined' && window.fetch && !window._jeevikaFetchPatche
           err.isViewOnlyBlocked = true;
           return Promise.reject(err);
         }
+      }
+    }
+
+    if (typeof resource === 'string' && resource.toLowerCase().includes('/api/')) {
+      const fyLabel = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+        ? Auth.getFYLabel()
+        : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+      const epLower = resource.toLowerCase();
+      if (fyLabel && fyLabel !== '—' && !epLower.includes('/auth') && !epLower.includes('/login') && !/[?&]fyCode=/i.test(resource)) {
+        resource += (resource.includes('?') ? '&' : '?') + 'fyCode=' + encodeURIComponent(fyLabel);
+        arguments[0] = resource;
       }
     }
 

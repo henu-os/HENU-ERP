@@ -38,9 +38,67 @@
     }
   }
 
+  function getActiveSocietyId() {
+    if (window.Auth && typeof window.Auth.getSocietyId === 'function') {
+      const s = window.Auth.getSocietyId();
+      if (s && parseInt(s, 10) > 0) return parseInt(s, 10);
+    }
+    const raw = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+    return (raw && parseInt(raw, 10) > 0) ? parseInt(raw, 10) : 1;
+  }
+
+  function getActiveFyCode() {
+    const label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+      ? Auth.getFYLabel()
+      : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+    return (label || '').trim();
+  }
+
+  function obrQuery() {
+    const qs = new URLSearchParams({ societyId: String(getActiveSocietyId()) });
+    const fy = getActiveFyCode();
+    if (fy) qs.set('fyCode', fy);
+    return qs.toString();
+  }
+
+  function obrEscHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function obrCheckViewOnly() {
+    const isViewOnly = (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function')
+      ? Auth.isViewOnly()
+      : (() => {
+          const prim = sessionStorage.getItem('primaryActiveSocietyId') || localStorage.getItem('primaryActiveSocietyId');
+          const curr = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+          return !!(prim && curr && String(prim) !== String(curr));
+        })();
+
+    if (isViewOnly) {
+      const socName = (typeof Auth !== 'undefined' && Auth.getSocietyName)
+        ? Auth.getSocietyName()
+        : (sessionStorage.getItem('activeSocietyName') || 'this society');
+
+      if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+        WorkspaceBridge.showViewOnlyModal(socName);
+      } else if (window.parent && window.parent.WorkspaceManager && window.parent.WorkspaceManager.showViewOnlyModal) {
+        window.parent.WorkspaceManager.showViewOnlyModal(socName);
+      } else {
+        alert(`[READ-ONLY VIEW MODE]\n\nYou are viewing "${socName}" in View-Only mode.\nTo make changes, switch to this society from Society Master.`);
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function loadBankAccounts() {
     try {
-      const res = await fetch(`${obrApiBase()}/api/opening-bank-reco/banks`);
+      const res = await fetch(`${obrApiBase()}/api/opening-bank-reco/banks?${obrQuery()}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
@@ -55,7 +113,7 @@
 
   async function loadFromServer() {
     try {
-      const res = await fetch(`${obrApiBase()}/api/opening-bank-reco`);
+      const res = await fetch(`${obrApiBase()}/api/opening-bank-reco?${obrQuery()}`, { headers: getAuthHeaders() });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
@@ -114,16 +172,16 @@
           } else {
             tr += `<td style="display:none;"></td>`;
           }
-          tr += `<td style="font-family:monospace; font-weight:bold; color:#1565C0;">${v.vchNo}</td>`;
-          tr += `<td style="font-family:monospace;">${v.vchDate || ''}</td>`;
-          tr += `<td style="font-family:monospace; font-weight:bold; color:#1565C0;">${v.bank || ''}</td>`;
+          tr += `<td style="font-family:monospace; font-weight:bold; color:#1565C0;">${obrEscHtml(v.vchNo)}</td>`;
+          tr += `<td style="font-family:monospace;">${obrEscHtml(v.vchDate || '')}</td>`;
+          tr += `<td style="font-family:monospace; font-weight:bold; color:#1565C0;">${obrEscHtml(v.bank || '')}</td>`;
           tr += `<td style="text-align:right; font-family:monospace; font-weight:bold; color:#1565C0;">${parseFloat(v.amount || 0).toFixed(2)}</td>`;
-          tr += `<td style="font-family:monospace;">${v.chqNo || ''}</td>`;
-          tr += `<td style="font-family:monospace;">${v.chqDate || ''}</td>`;
-          tr += `<td style="font-family:monospace;">${v.billNo || ''}</td>`;
-          tr += `<td style="font-family:monospace;">${v.paidTo || ''}</td>`;
-          tr += `<td style="font-family:monospace; color:#616161;">${v.part1 || ''}</td>`;
-          tr += `<td style="font-family:monospace; color:#616161;">${v.part2 || ''}</td>`;
+          tr += `<td style="font-family:monospace;">${obrEscHtml(v.chqNo || '')}</td>`;
+          tr += `<td style="font-family:monospace;">${obrEscHtml(v.chqDate || '')}</td>`;
+          tr += `<td style="font-family:monospace;">${obrEscHtml(v.billNo || '')}</td>`;
+          tr += `<td style="font-family:monospace;">${obrEscHtml(v.paidTo || '')}</td>`;
+          tr += `<td style="font-family:monospace; color:#616161;">${obrEscHtml(v.part1 || '')}</td>`;
+          tr += `<td style="font-family:monospace; color:#616161;">${obrEscHtml(v.part2 || '')}</td>`;
           tr += `</tr>`;
           html += tr;
         });
@@ -161,10 +219,10 @@
       let html = '';
       if (bankAccounts.length > 0) {
         bankAccounts.forEach(b => {
-          html += `<option value="${b.accName}">${b.accCode ? '[' + b.accCode + '] ' : ''}${b.accName}</option>`;
+          html += `<option value="${obrEscHtml(b.accName)}" data-acc-id="${b.accountId || ''}">${b.accCode ? '[' + obrEscHtml(b.accCode) + '] ' : ''}${obrEscHtml(b.accName)}</option>`;
         });
       } else {
-        html = '<option value="HDFC Bank">HDFC Bank</option><option value="ICICI Bank">ICICI Bank</option><option value="SBI Bank">SBI Bank</option><option value="Cash In Hand">Cash In Hand</option>';
+        html = '<option value="">-- No Bank Accounts Found --</option>';
       }
 
       selForm.innerHTML = html;
@@ -172,6 +230,7 @@
     },
 
     openAdd: function () {
+      if (obrCheckViewOnly()) return;
       document.getElementById('obr-f-id').value = '0';
 
       // Auto-sequence next voucher number while keeping input fully editable (BOTH Auto & Manual)
@@ -199,6 +258,7 @@
     },
 
     openAlter: function () {
+      if (obrCheckViewOnly()) return;
       if (!OBR.currentFiltered || OBR.currentFiltered.length === 0) return;
       const v = OBR.currentFiltered[selectedIdx];
       if (!v) return;
@@ -221,11 +281,21 @@
     },
 
     saveVoucher: async function () {
+      if (obrCheckViewOnly()) return;
       const id = parseInt(document.getElementById('obr-f-id').value) || 0;
+      const bankSel = document.getElementById('obr-f-bank');
+      const bankName = bankSel ? bankSel.value : '';
+      const selOpt = bankSel && bankSel.selectedOptions && bankSel.selectedOptions[0];
+      const optAccId = selOpt && selOpt.dataset && selOpt.dataset.accId ? parseInt(selOpt.dataset.accId, 10) : 0;
+      const matchedBank = bankAccounts.find(b => b.accName === bankName);
+      const accountId = optAccId || (matchedBank ? matchedBank.accountId : 0) || null;
+
       const newV = {
+        fyCode: getActiveFyCode() || null,
+        accountId: accountId,
         vchNo: document.getElementById('obr-f-vchno').value,
         vchDate: document.getElementById('obr-f-vchdate').value,
-        bank: document.getElementById('obr-f-bank').value,
+        bank: bankName,
         amount: parseFloat(document.getElementById('obr-f-amt').value) || 0,
         chqNo: document.getElementById('obr-f-chqno').value,
         chqDate: document.getElementById('obr-f-chqdate').value,
@@ -243,6 +313,7 @@
         url += '/' + id;
         method = 'PUT';
       }
+      url += '?' + obrQuery();
 
       try {
         const res = await fetch(url, {
@@ -264,13 +335,15 @@
     },
 
     deleteSingle: async function () {
+      if (obrCheckViewOnly()) return;
       if (multiMode) {
         const toDel = vouchers.filter(v => v.checked);
         if (toDel.length === 0) { toast('No vouchers checked.', false); return; }
         if (!confirm('Delete ' + toDel.length + ' selected vouchers permanently?')) return;
 
         try {
-          const promises = toDel.map(v => fetch(`${obrApiBase()}/api/opening-bank-reco/${v.id}`, { method: 'DELETE', headers: getAuthHeaders() }));
+          const q = obrQuery();
+          const promises = toDel.map(v => fetch(`${obrApiBase()}/api/opening-bank-reco/${v.id}?${q}`, { method: 'DELETE', headers: getAuthHeaders() }));
           await Promise.all(promises);
           multiMode = false;
           toast(toDel.length + ' vouchers deleted.', true);
@@ -285,7 +358,7 @@
         if (!confirm('Delete voucher ' + v.vchNo + ' permanently?')) return;
 
         try {
-          const res = await fetch(`${obrApiBase()}/api/opening-bank-reco/${v.id}`, { method: 'DELETE', headers: getAuthHeaders() });
+          const res = await fetch(`${obrApiBase()}/api/opening-bank-reco/${v.id}?${obrQuery()}`, { method: 'DELETE', headers: getAuthHeaders() });
           const json = await res.json();
           if (res.ok && json.success) {
             toast('Voucher deleted from reconciliation list.', true);
@@ -319,6 +392,7 @@
     },
 
     multiDeleteMode: function () {
+      if (obrCheckViewOnly()) return;
       multiMode = !multiMode;
       vouchers.forEach(v => v.checked = false);
       OBR.renderGrid();
@@ -326,6 +400,7 @@
     },
 
     multiChangeMode: function () {
+      if (obrCheckViewOnly()) return;
       const checked = vouchers.filter(v => v.checked);
       if (!multiMode || checked.length === 0) {
         multiMode = true;
@@ -337,19 +412,26 @@
     },
 
     applyMultiChange: async function () {
+      if (obrCheckViewOnly()) return;
       const nb = document.getElementById('obr-mc-bank').value;
       const nd = document.getElementById('obr-mc-date').value;
       const st = document.getElementById('obr-mc-status').value;
 
       const checked = vouchers.filter(v => v.checked);
+      const q = obrQuery();
+      const nbAcc = nb ? bankAccounts.find(b => b.accName === nb) : null;
       try {
         const promises = checked.map(v => {
           const updated = Object.assign({}, v);
-          if (nb) updated.bank = nb;
+          if (nb) {
+            updated.bank = nb;
+            if (nbAcc && nbAcc.accountId) updated.accountId = nbAcc.accountId;
+          }
           if (nd) updated.chqDate = nd;
           if (st === 'cleared') updated.isCleared = true;
           if (st === 'uncleared') updated.isCleared = false;
-          return fetch(`${obrApiBase()}/api/opening-bank-reco/${v.id}`, {
+          updated.fyCode = getActiveFyCode() || null;
+          return fetch(`${obrApiBase()}/api/opening-bank-reco/${v.id}?${q}`, {
             method: 'PUT',
             headers: getAuthHeaders(),
             body: JSON.stringify(updated)
@@ -366,8 +448,95 @@
       }
     },
 
-    importData: function () { toast('Import Excel started...', true); },
-    exportData: function (fmt) { toast('Exporting data as ' + fmt.toUpperCase(), true); },
+    importData: function () {
+      if (obrCheckViewOnly()) return;
+      let inp = document.getElementById('obr-import-file');
+      if (!inp) {
+        inp = document.createElement('input');
+        inp.type = 'file';
+        inp.id = 'obr-import-file';
+        inp.accept = '.csv';
+        inp.style.display = 'none';
+        document.body.appendChild(inp);
+      }
+      inp.value = '';
+      inp.onchange = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          const text = (await file.text()).replace(/^\uFEFF/, '');
+          const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+          if (lines.length < 2) { toast('CSV needs header and data rows.', false); return; }
+          const parseRow = (line) => {
+            const res = []; let cur = '', q = false;
+            for (let i = 0; i < line.length; i++) {
+              const ch = line[i];
+              if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+              else if (ch === ',' && !q) { res.push(cur.trim()); cur = ''; }
+              else cur += ch;
+            }
+            res.push(cur.trim());
+            return res;
+          };
+          const hdr = parseRow(lines[0]).map(h => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+          const col = (r, names) => { const i = hdr.findIndex(h => names.includes(h)); return i >= 0 && i < r.length ? r[i] : ''; };
+          const q = obrQuery();
+          let okCount = 0, failCount = 0;
+          for (let i = 1; i < lines.length; i++) {
+            const row = parseRow(lines[i]);
+            const bankName = col(row, ['bank', 'bankledger', 'accountname']);
+            const matched = bankAccounts.find(b => b.accName.toLowerCase() === bankName.toLowerCase()) || bankAccounts[0];
+            if (!matched) { failCount++; continue; }
+            const payload = {
+              fyCode: getActiveFyCode() || null,
+              accountId: matched.accountId,
+              bank: matched.accName,
+              vchNo: col(row, ['vchno', 'voucherno']) || ('OBR-' + (1000 + i)),
+              vchDate: col(row, ['vchdate', 'date', 'voucherdate']) || new Date().toISOString().slice(0, 10),
+              amount: parseFloat(col(row, ['amount'])) || 0,
+              chqNo: col(row, ['chqno', 'chequeno']),
+              chqDate: col(row, ['chqdate', 'chequedate']),
+              billNo: col(row, ['billno']),
+              paidTo: col(row, ['paidto']),
+              part1: col(row, ['part1', 'particular1']),
+              part2: col(row, ['part2', 'particular2']),
+              narration: col(row, ['narration']),
+              isCleared: false
+            };
+            const res = await fetch(`${obrApiBase()}/api/opening-bank-reco?${q}`, {
+              method: 'POST',
+              headers: getAuthHeaders(),
+              body: JSON.stringify(payload)
+            });
+            if (res.ok) okCount++; else failCount++;
+          }
+          toast(`Imported ${okCount} voucher(s)${failCount ? `, ${failCount} skipped` : ''}.`, okCount > 0);
+          loadFromServer();
+        } catch (err) {
+          toast('Import error: ' + err.message, false);
+        }
+      };
+      inp.click();
+    },
+
+    exportData: function () {
+      const list = OBR.currentFiltered || vouchers;
+      if (!list || list.length === 0) { toast('No vouchers to export.', false); return; }
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      let csv = 'Voucher No,Date,Bank,Amount,Chq No,Chq Date,Bill No,Paid To,Part 1,Part 2,Narration,Cleared\r\n';
+      list.forEach(v => {
+        csv += [v.vchNo, v.vchDate, v.bank, parseFloat(v.amount || 0).toFixed(2), v.chqNo, v.chqDate, v.billNo, v.paidTo, v.part1, v.part2, v.narration, v.isCleared ? 'Yes' : 'No'].map(esc).join(',') + '\r\n';
+      });
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `opening-bank-reco-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(a.href);
+      toast('Opening Bank Reco exported.', true);
+    },
 
     exit: function () {
       if (typeof window.WorkspaceBridge !== 'undefined') {

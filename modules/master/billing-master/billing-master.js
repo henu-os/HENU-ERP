@@ -54,14 +54,34 @@
         const json = await res.json();
         if (json && json.success && json.data) {
           currentGstSettings = Object.assign(currentGstSettings, json.data);
-          if (currentGstSettings.gstApplicable !== undefined) {
-            window._billingMasterGstOn = !!currentGstSettings.gstApplicable;
-            sessionStorage.setItem('activeSocietyGSTApplicable', currentGstSettings.gstApplicable ? 'Y' : 'N');
+          if (currentGstSettings.gstApplicable) {
+            window._billingMasterGstOn = true;
+            sessionStorage.setItem('activeSocietyGSTApplicable', 'Y');
           }
         }
       }
     } catch (e) {
       console.warn('Could not load GST master settings:', e);
+    }
+
+    // Fallback: if SocConfig has gstApplicable=false, check Society Master record so GST CALC stays visible when enabled there
+    if (!currentGstSettings.gstApplicable) {
+      try {
+        const sRes = await fetch(`${bmApiBase()}/api/societies/${socId}`, { headers: getAuthHeaders() });
+        if (sRes.ok) {
+          const sJson = await sRes.json();
+          const sData = sJson && sJson.data;
+          if (sData && (sData.gstApplicable === true || sData.GSTApplicable === true || sData.gstApplicable === 'Y' || sData.gstApplicable === 'Yes')) {
+            currentGstSettings.gstApplicable = true;
+            if (sData.cgstPct !== undefined && sData.cgstPct > 0) currentGstSettings.cgstPct = sData.cgstPct;
+            if (sData.sgstPct !== undefined && sData.sgstPct > 0) currentGstSettings.sgstPct = sData.sgstPct;
+            if (sData.exemptLimit !== undefined && sData.exemptLimit > 0) currentGstSettings.exemptLimit = sData.exemptLimit;
+            if (sData.intDuesGST) currentGstSettings.intDuesGST = sData.intDuesGST;
+            window._billingMasterGstOn = true;
+            sessionStorage.setItem('activeSocietyGSTApplicable', 'Y');
+          }
+        }
+      } catch (e) { }
     }
   }
 
@@ -138,12 +158,8 @@
 
     let baseHeads = [];
     if (typeData && Array.isArray(typeData.heads)) {
-      const activeHeads = typeData.heads.filter(h => h && h.accName && h.accName.trim() !== '');
-      baseHeads = activeHeads
-        .filter(h => {
-          const name = (h.accName || '').toLowerCase().trim();
-          return name !== '' && name !== 'interest' && name !== 'cgst' && name !== 'sgst' && name !== 'principal' && name !== 'total heads';
-        })
+      baseHeads = typeData.heads
+        .filter(h => !isReservedSystemHead(h))
         .map(h => h.accName.trim());
     }
 
@@ -159,6 +175,18 @@
     shortNames = cols.map(c => c.substring(0, 14).toUpperCase());
   }
 
+  function isReservedSystemHead(h) {
+    if (!h) return true;
+    const name = (h.accName || '').trim().toLowerCase();
+    if (!name) return true;
+    const code = (h.accCode || '').trim().toUpperCase();
+    if (code === 'INC-1008' || code === 'LIA-1032' || code === 'LIA-1033') return true;
+    return name === 'interest' || name === 'interest from member' ||
+      name === 'cgst' || name === 'cgst 9%' ||
+      name === 'sgst' || name === 'sgst 9%' ||
+      name === 'principal' || name === 'total heads';
+  }
+
   function getActiveSocietyId() {
     if (window.Auth && typeof window.Auth.getSocietyId === 'function') {
       const s = window.Auth.getSocietyId();
@@ -171,6 +199,13 @@
     return 1;
   }
 
+  function getActiveFyCode() {
+    const label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+      ? Auth.getFYLabel()
+      : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+    return (label || '').trim();
+  }
+
   async function loadMatrixData(forceReload) {
     try {
       if (forceReload) {
@@ -178,6 +213,8 @@
       }
 
       const socId = getActiveSocietyId();
+      const fyCode = getActiveFyCode();
+      const fyParam = fyCode ? `&fyCode=${encodeURIComponent(fyCode)}` : '';
       await loadGstMasterSettings(socId);
       await BM.loadToggles();
       billTypes = {};
@@ -191,11 +228,7 @@
             Object.keys(parsed).forEach(k => {
               const item = parsed[k];
               const rawHeads = Array.isArray(item.heads) ? item.heads : [];
-              const cleanHeads = rawHeads.filter(h => {
-                if (!h || !h.accName || !h.accName.trim()) return false;
-                const n = h.accName.trim().toLowerCase();
-                return n !== 'interest' && n !== 'cgst' && n !== 'sgst' && n !== 'principal';
-              });
+              const cleanHeads = rawHeads.filter(h => !isReservedSystemHead(h));
               billTypes[k] = {
                 id: item.id || 1,
                 heads: cleanHeads
@@ -208,23 +241,20 @@
       // Fetch default society heads for fallback
       defaultHeads = [];
       try {
-        const accRes = await fetch(`${bmApiBase()}/api/accounts?societyId=${socId}`, { headers: getAuthHeaders() });
+        const accRes = await fetch(`${bmApiBase()}/api/accounts?societyId=${socId}${fyParam}`, { headers: getAuthHeaders() });
         if (accRes.ok) {
           const accJson = await accRes.json();
           const accList = Array.isArray(accJson) ? accJson : (accJson.data || []);
           defaultHeads = accList
             .filter(a => ((a.grpMainId === 3 || a.grpmainid === 3 || (a.grpName && a.grpName.toLowerCase().includes('income')) || (a.groupName && a.groupName.toLowerCase().includes('income'))) && a.accName))
             .map(a => ({ accName: a.accName.trim(), accCode: a.accCode || '' }))
-            .filter(h => {
-              const n = h.accName.toLowerCase();
-              return n !== 'interest' && n !== 'cgst' && n !== 'sgst' && n !== 'principal';
-            });
+            .filter(h => !isReservedSystemHead(h));
         }
       } catch (e) { }
 
       // 2. Fetch Bill Types from API (overrides with database state)
       try {
-        const btUrl = `${bmApiBase()}/api/bill-types?societyId=${socId}`;
+        const btUrl = `${bmApiBase()}/api/bill-types?societyId=${socId}${fyParam}`;
         const btRes = await fetch(btUrl, { headers: getAuthHeaders() });
         if (btRes.ok) {
           const btData = await btRes.json();
@@ -235,16 +265,13 @@
             if (Array.isArray(btData.data) && btData.data.length > 0) {
               for (const t of btData.data) {
                 try {
-                  const detailRes = await fetch(`${bmApiBase()}/api/bill-types/${t.billTypeId}`, { headers: getAuthHeaders() });
+                  const detailRes = await fetch(`${bmApiBase()}/api/bill-types/${t.billTypeId}?societyId=${socId}${fyParam}`, { headers: getAuthHeaders() });
                   if (detailRes.ok) {
                     const detailJson = await detailRes.json();
                     if (detailJson.success) {
-                      const rawHeads = Array.isArray(detailJson.heads) ? detailJson.heads : [];
-                      let cleanHeads = rawHeads.filter(h => {
-                        if (!h || !h.accName || !h.accName.trim()) return false;
-                        const n = h.accName.trim().toLowerCase();
-                        return n !== 'interest' && n !== 'cgst' && n !== 'sgst' && n !== 'principal';
-                      });
+                      const detailData = detailJson.data || detailJson;
+                      const rawHeads = Array.isArray(detailData.heads) ? detailData.heads : (Array.isArray(detailJson.heads) ? detailJson.heads : []);
+                      let cleanHeads = rawHeads.filter(h => !isReservedSystemHead(h));
                       if (cleanHeads.length === 0 && defaultHeads.length > 0) {
                         cleanHeads = defaultHeads;
                       }
@@ -287,7 +314,7 @@
       let savedMatrix = [];
       const currentTypeId = billTypes[currentBillType] ? (billTypes[currentBillType].id || 0) : 0;
       try {
-        const matrixRes = await fetch(`${bmApiBase()}/api/billing-master?billTypeId=${currentTypeId}&billType=${encodeURIComponent(currentBillType)}&societyId=${socId}`, { headers: getAuthHeaders() });
+        const matrixRes = await fetch(`${bmApiBase()}/api/billing-master?billTypeId=${currentTypeId}&billType=${encodeURIComponent(currentBillType)}&societyId=${socId}${fyParam}`, { headers: getAuthHeaders() });
         if (matrixRes.ok) {
           const matrixResult = await matrixRes.json();
           if (matrixResult.success && Array.isArray(matrixResult.data)) {
@@ -791,7 +818,9 @@
 
         try {
           const currentTypeId = typeData ? (typeData.id || 0) : 0;
-          const res = await fetch(`${bmApiBase()}/api/billing-master?billTypeId=${currentTypeId}&billType=${encodeURIComponent(currentBillType)}&societyId=${socId}`, {
+          const fyCode = getActiveFyCode();
+          const fyParam = fyCode ? `&fyCode=${encodeURIComponent(fyCode)}` : '';
+          const res = await fetch(`${bmApiBase()}/api/billing-master?billTypeId=${currentTypeId}&billType=${encodeURIComponent(currentBillType)}&societyId=${socId}${fyParam}`, {
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify(payload)
@@ -929,16 +958,18 @@
 
       if (btId) {
         try {
-          const res = await fetch(`${bmApiBase()}/api/bill-types/${btId}`, { headers: getAuthHeaders() });
+          const socId = (typeof bmGetActiveSocietyId === 'function' ? bmGetActiveSocietyId() : 0) || (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
+          const res = await fetch(`${bmApiBase()}/api/bill-types/${btId}?societyId=${socId}`, { headers: getAuthHeaders() });
           if (res.ok) {
             const json = await res.json();
-            if (json && json.notes) {
-              if (json.notes.interestMethod) intConfig.interestMethod = json.notes.interestMethod;
-              if (json.notes.interestRate) intConfig.interestRate = json.notes.interestRate;
-              if (json.notes.interestType) intConfig.interestType = json.notes.interestType;
-              if (json.notes.grossDays !== undefined) intConfig.grossDate = json.notes.grossDays;
-              if (json.notes.billDue !== undefined) intConfig.billDue = parseInt(json.notes.billDue, 10) || 15;
-              if (json.notes.interestPriority) intConfig.interestPriority = json.notes.interestPriority;
+            const notes = (json && json.data && json.data.notes) || (json && json.notes) || null;
+            if (notes) {
+              if (notes.interestMethod) intConfig.interestMethod = notes.interestMethod;
+              if (notes.interestRate) intConfig.interestRate = notes.interestRate;
+              if (notes.interestType) intConfig.interestType = notes.interestType;
+              if (notes.grossDays !== undefined) intConfig.grossDate = notes.grossDays;
+              if (notes.billDue !== undefined) intConfig.billDue = parseInt(notes.billDue, 10) || 15;
+              if (notes.interestPriority) intConfig.interestPriority = notes.interestPriority;
             }
           }
         } catch (e) { }
@@ -1355,11 +1386,15 @@
       // Fetch fresh bill type heads configuration to ensure latest gstApp & gstExm flags
       if (currentTypeId > 0) {
         try {
-          const detailRes = await fetch(`${bmApiBase()}/api/bill-types/${currentTypeId}`, { headers: getAuthHeaders() });
+          const fyCode = getActiveFyCode();
+          const fyParam = fyCode ? `&fyCode=${encodeURIComponent(fyCode)}` : '';
+          const detailRes = await fetch(`${bmApiBase()}/api/bill-types/${currentTypeId}?societyId=${socId}${fyParam}`, { headers: getAuthHeaders() });
           if (detailRes.ok) {
             const detailJson = await detailRes.json();
-            if (detailJson && detailJson.success && Array.isArray(detailJson.heads)) {
-              allHeads = detailJson.heads;
+            const detailData = detailJson && (detailJson.data || detailJson);
+            const freshHeads = detailData && (detailData.heads || detailJson.heads);
+            if (detailJson && detailJson.success && Array.isArray(freshHeads)) {
+              allHeads = freshHeads;
             }
           }
         } catch (e) { }
@@ -1413,9 +1448,13 @@
           );
 
           if (hMatch) {
-            const isApp = !!(hMatch.gstApp === true || hMatch.gstApp === 1 || hMatch.gstApp === 'true' || hMatch.GSTApplicable === true || hMatch.GSTApplicable === 1 || hMatch.GSTApplicable === 'true');
-            const isExm = !!(hMatch.gstExm === true || hMatch.gstExm === 1 || hMatch.gstExm === 'true' || hMatch.GSTExempted === true || hMatch.GSTExempted === 1 || hMatch.GSTExempted === 'true');
-            if (isApp) {
+            const cat = (hMatch.gstCategory || '').trim();
+            const isApp = !!(hMatch.gstApp === true || hMatch.gstApp === 1 || hMatch.gstApp === 'true' || hMatch.GSTApplicable === true || hMatch.GSTApplicable === 1 || hMatch.GSTApplicable === 'true' || cat === 'GST Applicable' || cat === 'Both (Exempt & Applicable)' || cat === 'Both');
+            const isExm = !!(hMatch.gstExm === true || hMatch.gstExm === 1 || hMatch.gstExm === 'true' || hMatch.GSTExempted === true || hMatch.GSTExempted === 1 || hMatch.GSTExempted === 'true' || cat === 'Exempt' || cat === 'Both (Exempt & Applicable)' || cat === 'Both');
+            if (isApp && isExm) {
+              gstAppTotal += v;
+              gstExmTotal += v;
+            } else if (isApp) {
               gstAppTotal += v;
             } else if (isExm) {
               gstExmTotal += v;
@@ -1442,14 +1481,16 @@
         // 2. If it exceeds 7500 -> both GST Applicable & GST Exempted + Interest are taxed
         // 3. If it does NOT exceed 7500 -> GST is counted on GST Applicable + Interest
         const rowInterest = Math.round(parseFloat(m.amounts['Interest']) || 0);
+        const isIntTaxable = String(currentGstSettings.intDuesGST || 'No').trim().toLowerCase() === 'yes';
+        const taxableInt = isIntTaxable ? rowInterest : 0;
         const basePrinc = accPrinc > 0 ? accPrinc : (gstAppTotal + gstExmTotal);
-        const totalToCheck = basePrinc + rowInterest;
+        const totalToCheck = basePrinc + taxableInt;
 
         let taxableBase = 0;
         if (totalToCheck > limit) {
-          taxableBase = basePrinc + rowInterest;
+          taxableBase = basePrinc + taxableInt;
         } else {
-          taxableBase = gstAppTotal + rowInterest;
+          taxableBase = gstAppTotal + taxableInt;
         }
 
         const cgstVal = Math.round((taxableBase * cgstRate) / 100);
@@ -2520,7 +2561,9 @@
         }];
 
         const currentTypeId = typeData ? (typeData.id || 0) : 0;
-        await fetch(`${bmApiBase()}/api/billing-master?billTypeId=${currentTypeId}&billType=${encodeURIComponent(currentBillType)}&societyId=${socId}`, {
+        const fyCode = getActiveFyCode();
+        const fyParam = fyCode ? `&fyCode=${encodeURIComponent(fyCode)}` : '';
+        await fetch(`${bmApiBase()}/api/billing-master?billTypeId=${currentTypeId}&billType=${encodeURIComponent(currentBillType)}&societyId=${socId}${fyParam}`, {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(payload)

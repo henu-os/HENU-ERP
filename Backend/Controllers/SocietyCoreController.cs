@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using JeevikaERP.Database.SocietyCore;
@@ -67,6 +68,57 @@ namespace JeevikaERP.Controllers
             var (allowed, reason) = new SocietyCoreService(mgr).ProtectDeleteSociety(societyId);
             if (!allowed) return BadRequest(new { success = false, message = reason });
             return Ok(new { success = true, message = reason });
+        }
+
+        [HttpGet("{societyId}/config-notes")]
+        public IActionResult GetConfigNotes(int societyId)
+        {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+            try
+            {
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "CONFIG_NOTES_GET");
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT ConfigValue FROM SocConfig WHERE ConfigKey = 'CONFIG_NOTES_JSON' LIMIT 1;";
+                var raw = cmd.ExecuteScalar()?.ToString();
+                if (string.IsNullOrWhiteSpace(raw))
+                    return Ok(new { success = true, data = (object?)null });
+                var parsed = JsonSerializer.Deserialize<JsonElement>(raw);
+                return Ok(new { success = true, data = parsed });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpPut("{societyId}/config-notes")]
+        public IActionResult SaveConfigNotes(int societyId, [FromBody] JsonElement body)
+        {
+            if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
+            try
+            {
+                var mgr = SqliteScopeHelper.GetManager();
+                var json = body.GetRawText();
+                using (var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "CONFIG_NOTES_SAVE"))
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"
+                        INSERT INTO SocConfig (ConfigKey, ConfigValue, UpdatedAtUtc)
+                        VALUES ('CONFIG_NOTES_JSON', @val, datetime('now'))
+                        ON CONFLICT(ConfigKey) DO UPDATE SET
+                            ConfigValue = excluded.ConfigValue,
+                            UpdatedAtUtc = datetime('now');";
+                    cmd.Parameters.AddWithValue("@val", json);
+                    cmd.ExecuteNonQuery();
+                }
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, null, "SOCIETY_CORE", "SocConfig", "CONFIG_NOTES_JSON", "UPDATE");
+                return Ok(new { success = true, message = "Configuration & Notes Master saved." });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
         }
 
         public sealed class TransferDto

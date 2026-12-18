@@ -337,6 +337,9 @@ namespace JeevikaERP.Database.Foundation
             var cleaned = Regex.Replace((fyCode ?? "").Trim(), @"[^A-Za-z0-9_]+", "_").Trim('_');
             if (!cleaned.StartsWith("FY_", StringComparison.OrdinalIgnoreCase))
                 cleaned = "FY_" + cleaned;
+            var m = Regex.Match(cleaned, @"^FY_(\d{4})_(\d{4})$", RegexOptions.IgnoreCase);
+            if (m.Success)
+                cleaned = $"FY_{m.Groups[1].Value}_{m.Groups[2].Value.Substring(2, 2)}";
             return cleaned;
         }
     }

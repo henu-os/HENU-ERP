@@ -42,13 +42,30 @@ function gmGetActiveSocietyId() {
   return id ? parseInt(id, 10) : 0;
 }
 
+function gmGetActiveFyCode() {
+  const label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+    ? Auth.getFYLabel()
+    : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+  return (label || '').trim();
+}
+
+function gmEscHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function gmInitWorkspaceLabel() {
   const socCode = gmGetActiveSocietyCode();
   const socName = localStorage.getItem('activeSocietyName') || sessionStorage.getItem('activeSocietyName') || '—';
+  const fyLabel = gmGetActiveFyCode() || '—';
   const socSpan = document.querySelector('.gm-soc-span');
   const fySpan  = document.querySelector('.gm-fy-span');
   if (socSpan) socSpan.textContent = socName ? `${socName} (${socCode || '—'})` : '—';
-  if (fySpan)  fySpan.textContent  = '2025-26';
+  if (fySpan)  fySpan.textContent  = fyLabel;
 }
 
 // ── Load List ─────────────────────────────────────────────
@@ -61,7 +78,11 @@ async function gmLoadList() {
 
   try {
     const socId = gmGetActiveSocietyId();
-    const url = socId > 0 ? `${gmApiBase()}/api/groups?societyId=${socId}` : `${gmApiBase()}/api/groups`;
+    const fyCode = gmGetActiveFyCode();
+    const qs = new URLSearchParams();
+    if (socId > 0) qs.set('societyId', String(socId));
+    if (fyCode) qs.set('fyCode', fyCode);
+    const url = `${gmApiBase()}/api/groups${qs.toString() ? '?' + qs.toString() : ''}`;
     const res  = await fetch(url, { headers: getAuthHeaders() });
     const json = await res.json();
 
@@ -136,10 +157,10 @@ function gmRenderList() {
 
   tbody.innerHTML = filtered.map(g => {
     const id        = g.socGroupId || g.groupId || g.SocGroupId;
-    const code      = g._code || g.grpCode || '';
-    const name      = g.grpName || g.GrpName || '';
+    const code      = gmEscHtml(g._code || g.grpCode || '');
+    const name      = gmEscHtml(g.grpName || g.GrpName || '');
     const mainId    = g.grpMainId || g.GrpMainId;
-    const mainLabel = mainGroupNames[mainId] || '—';
+    const mainLabel = gmEscHtml(mainGroupNames[mainId] || '—');
     const sel       = id === gmSelectedId ? 'class="selected"' : '';
     const isChecked = gmChecked[id] ? 'checked' : '';
 
@@ -229,7 +250,10 @@ async function gmFetchNextCode(mainId) {
   const socId = gmGetActiveSocietyId();
   if (!socId) return;
   try {
-    const res = await fetch(`${gmApiBase()}/api/groups/next-code?societyId=${socId}&mainId=${mainId}`, {
+    const fyCode = gmGetActiveFyCode();
+    const qs = new URLSearchParams({ societyId: String(socId), mainId: String(mainId) });
+    if (fyCode) qs.set('fyCode', fyCode);
+    const res = await fetch(`${gmApiBase()}/api/groups/next-code?${qs.toString()}`, {
       headers: getAuthHeaders()
     });
     if (res.ok) {
@@ -316,6 +340,7 @@ function gmAlter() {
 }
 
 function gmAlterById(id) {
+  if (gmCheckViewOnly()) return;
   const g = gmList.find(x => (x.socGroupId || x.groupId || x.SocGroupId) === id);
   if (!g) { gmAlert('Group not found.', true); return; }
 
@@ -329,11 +354,20 @@ function gmAlterById(id) {
   setVal('gm-name', g.grpName || g.GrpName || '');
   setVal('gm-mainid', g.grpMainId || g.GrpMainId || '');
   setChk('gm-subtotal', (g.grpSubtotal === 'True' || g.grpSubtotal === true));
-  setText('gm-frame-title', `Update Group — ${g.grpName || g.GrpName}`);
+  const isDefault = !!(g._isDefault || g.grpType === 2 || g.GrpType === 2);
+  setText('gm-frame-title', isDefault ? `Default Group (Sub-total Only) — ${g.grpName || g.GrpName}` : `Update Group — ${g.grpName || g.GrpName}`);
 
   gmRenderLinkedAccounts(id);
   gmShowForm();
-  setTimeout(() => document.getElementById('gm-name').focus(), 100);
+  if (isDefault) {
+    ['gm-code', 'gm-name', 'gm-mainid'].forEach(fid => {
+      const el = document.getElementById(fid);
+      if (el) el.disabled = true;
+    });
+    setTimeout(() => document.getElementById('gm-subtotal').focus(), 100);
+  } else {
+    setTimeout(() => document.getElementById('gm-name').focus(), 100);
+  }
 }
 
 function getAuthHeaders() {
@@ -365,10 +399,14 @@ async function gmDelete() {
     return;
   }
 
-  gmConfirm(`Are you sure you want to delete group: <b>${g ? (g.grpName || g.GrpName) : ''}</b>?`, async (ok) => {
+  gmConfirm(`Are you sure you want to delete group: <b>${gmEscHtml(g ? (g.grpName || g.GrpName) : '')}</b>?`, async (ok) => {
     if (!ok) return;
     try {
-      const res  = await fetch(`${gmApiBase()}/api/groups/${gmSelectedId}`, {
+      const socId = gmGetActiveSocietyId();
+      const fyCode = gmGetActiveFyCode();
+      const qs = new URLSearchParams({ societyId: String(socId) });
+      if (fyCode) qs.set('fyCode', fyCode);
+      const res  = await fetch(`${gmApiBase()}/api/groups/${gmSelectedId}?${qs.toString()}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
       });
@@ -427,6 +465,7 @@ async function gmSave() {
   const payload = {
     GroupId: id || 0,
     SocietyId: gmGetActiveSocietyId(),
+    FyCode: gmGetActiveFyCode() || null,
     GrpCode: code, // If empty, server database assigns next code atomically
     GrpName: name,
     GrpMainId: mainId,
@@ -460,6 +499,7 @@ async function gmSave() {
 
 // ── Multi Delete Mode ─────────────────────────────────────
 function gmToggleMultiDelete() {
+  if (gmCheckViewOnly()) return;
   gmMultiMode = !gmMultiMode;
   gmChecked   = {};
   gmRenderList();
@@ -478,8 +518,23 @@ function gmChk(id, checked) {
 }
 
 function gmToggleAll(checked) {
+  const searchInp = document.getElementById('gm-search-inp');
+  const filterSel = document.getElementById('gm-filter-sel');
+  const search = (searchInp ? searchInp.value : '').toLowerCase().trim();
+  const filter = filterSel ? filterSel.value : '';
+
   gmList.forEach(g => {
     const id = g.socGroupId || g.groupId || g.SocGroupId;
+    const isDefault = !!(g._isDefault || g.grpType === 2 || g.GrpType === 2);
+    if (isDefault) return;
+    const mainId = g.grpMainId || g.GrpMainId;
+    if (filter && String(mainId) !== filter) return;
+    if (search) {
+      const code = (g._code || g.grpCode || '').toLowerCase();
+      const name = (g.grpName || g.GrpName || '').toLowerCase();
+      const main = (mainGroupNames[mainId] || '').toLowerCase();
+      if (!code.includes(search) && !name.includes(search) && !main.includes(search)) return;
+    }
     gmChecked[id] = checked;
   });
   gmRenderList();
@@ -508,9 +563,14 @@ async function gmExecuteMultiDelete() {
     let successCount = 0;
     let failCount = 0;
 
+    const socId = gmGetActiveSocietyId();
+    const fyCode = gmGetActiveFyCode();
+    const qs = new URLSearchParams({ societyId: String(socId) });
+    if (fyCode) qs.set('fyCode', fyCode);
+
     for (const id of ids) {
       try {
-        const res = await fetch(`${gmApiBase()}/api/groups/${id}`, {
+        const res = await fetch(`${gmApiBase()}/api/groups/${id}?${qs.toString()}`, {
           method: 'DELETE',
           headers: getAuthHeaders()
         });
@@ -596,22 +656,28 @@ function gmPrint() {
 
 // ── Export Excel ──────────────────────────────────────────
 function gmExportExcel() {
-  let csv = 'Code,Group Name,Main Group\n';
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  let csv = 'Code,Group Name,Main Group\r\n';
   gmList.forEach(g => {
     const mainLabel = mainGroupNames[g.grpMainId || g.GrpMainId] || '';
-    csv += `"${g._code || g.grpCode || ''}","${g.grpName || g.GrpName || ''}","${mainLabel}"\n`;
+    csv += `${esc(g._code || g.grpCode || '')},${esc(g.grpName || g.GrpName || '')},${esc(mainLabel)}\r\n`;
   });
-  const blob = new Blob([csv], { type: 'application/vnd.ms-excel' });
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const a    = document.createElement('a');
   a.href     = URL.createObjectURL(blob);
-  a.download = 'group-master.xls';
+  a.download = `group-master-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
   a.click();
-  gmAlert('Excel spreadsheet exported successfully.');
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  gmAlert('Group Master exported successfully.');
 }
 
 // ── Exit ──────────────────────────────────────────────────
 function gmExit() {
-  if (typeof WorkspaceManager !== 'undefined' && WorkspaceManager.closeTab) {
+  if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.closeTab) {
+    WorkspaceBridge.closeTab('group-master');
+  } else if (typeof WorkspaceManager !== 'undefined' && WorkspaceManager.closeTab) {
     WorkspaceManager.closeTab('group-master');
   }
 }
@@ -738,7 +804,11 @@ function gmUpdateToggleStatus() {
 async function gmLoadAccounts() {
   try {
     const socId = gmGetActiveSocietyId();
-    const url = socId > 0 ? `${gmApiBase()}/api/accounts?societyId=${socId}` : `${gmApiBase()}/api/accounts`;
+    const fyCode = gmGetActiveFyCode();
+    const qs = new URLSearchParams();
+    if (socId > 0) qs.set('societyId', String(socId));
+    if (fyCode) qs.set('fyCode', fyCode);
+    const url = `${gmApiBase()}/api/accounts${qs.toString() ? '?' + qs.toString() : ''}`;
     const res  = await fetch(url, { headers: getAuthHeaders() });
     const json = await res.json();
     if (res.ok && Array.isArray(json.data)) {
@@ -861,18 +931,18 @@ function gmRenderLinkedAccountsTable(list) {
 
     return `
       <tr>
-        <td style="width:90px;"><span class="gm-acc-code-tag">${code}</span></td>
+        <td style="width:90px;"><span class="gm-acc-code-tag">${gmEscHtml(code)}</span></td>
         <td>
           <div class="gm-acc-name-box">
-            <span class="gm-acc-name-main">${name}${isDef ? '<span class="gm-badge-default-acc">DEFAULT</span>' : ''}</span>
-            ${bsName && bsName !== name ? `<span class="gm-acc-name-sub">${bsName}</span>` : ''}
+            <span class="gm-acc-name-main">${gmEscHtml(name)}${isDef ? '<span class="gm-badge-default-acc">DEFAULT</span>' : ''}</span>
+            ${bsName && bsName !== name ? `<span class="gm-acc-name-sub">${gmEscHtml(bsName)}</span>` : ''}
           </div>
         </td>
         <td style="text-align:right;font-weight:600;font-variant-numeric:tabular-nums;width:120px;">
           ${formattedBal}
         </td>
         <td style="text-align:center;width:60px;">
-          <span class="${badgeClass}">${dc}</span>
+          <span class="${badgeClass}">${gmEscHtml(dc)}</span>
         </td>
       </tr>
     `;

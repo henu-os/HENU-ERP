@@ -37,10 +37,17 @@ namespace JeevikaERP.Controllers
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 using var conn = OpenSociety(mgr, societyId, "STAFF_LIST");
+                EnsureStaffColumns(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT StaffId, StaffUid, StaffCode, StaffName, Role, Designation,
-                           Phone, Email, Salary, StartDate, RelievingDate, Address, IsActive, CreatedAtUtc
+                           Phone, Email, Salary, StartDate, RelievingDate, Address, IsActive, CreatedAtUtc,
+                           COALESCE(PanNo, '') AS PanNo, COALESCE(TdsSection, 'None') AS TdsSection,
+                           COALESCE(TdsRate, 0) AS TdsRate, COALESCE(Phone2, '') AS Phone2,
+                           COALESCE(BankHolder, '') AS BankHolder, COALESCE(BankAccount, '') AS BankAccount,
+                           COALESCE(BankName, '') AS BankName, COALESCE(BankIfsc, '') AS BankIfsc,
+                           COALESCE(BankBranch, '') AS BankBranch, COALESCE(PfNo, '') AS PfNo,
+                           COALESCE(EsicNo, '') AS EsicNo, COALESCE(IsAuthorized, 0) AS IsAuthorized
                     FROM SocStaff
                     WHERE IsActive = 1
                     ORDER BY StaffName;";
@@ -68,13 +75,16 @@ namespace JeevikaERP.Controllers
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 int newId;
                 using (var conn = OpenSociety(mgr, model.SocietyId, "STAFF_CREATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureStaffColumns(conn);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         INSERT INTO SocStaff
-                            (StaffUid, StaffCode, StaffName, Role, Designation, Phone, Email, Salary, StartDate, RelievingDate, Address, IsActive)
+                            (StaffUid, StaffCode, StaffName, Role, Designation, Phone, Email, Salary, StartDate, RelievingDate, Address, IsActive,
+                             PanNo, TdsSection, TdsRate, Phone2, BankHolder, BankAccount, BankName, BankIfsc, BankBranch, PfNo, EsicNo, IsAuthorized)
                         VALUES
-                            (@uid, @code, @name, @role, @desig, @phone, @email, @salary, @sdate, @rdate, @addr, @active);
+                            (@uid, @code, @name, @role, @desig, @phone, @email, @salary, @sdate, @rdate, @addr, @active,
+                             @pan, @tdsSec, @tdsRate, @phone2, @bHolder, @bAcc, @bName, @bIfsc, @bBranch, @pf, @esic, @isAuth);
                         SELECT last_insert_rowid();";
                     cmd.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
                     cmd.Parameters.AddWithValue("@code", model.StaffCode.Trim());
@@ -88,6 +98,18 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@rdate", model.EndDate.HasValue ? model.EndDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
                     cmd.Parameters.AddWithValue("@addr", (object?)model.Notes ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@active", string.Equals(model.Status, "Inactive", StringComparison.OrdinalIgnoreCase) ? 0 : 1);
+                    cmd.Parameters.AddWithValue("@pan", (object?)model.PANNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@tdsSec", (object?)model.TdsSection ?? "None");
+                    cmd.Parameters.AddWithValue("@tdsRate", model.TDSRate);
+                    cmd.Parameters.AddWithValue("@phone2", (object?)model.Phone2 ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bHolder", (object?)model.BankHolder ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bAcc", (object?)model.BankAccount ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bName", (object?)model.BankName ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bIfsc", (object?)model.BankIfsc ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bBranch", (object?)model.BankBranch ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@pf", (object?)model.PfNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@esic", (object?)model.EsicNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@isAuth", model.IsAuthorized ? 1 : 0);
                     newId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
@@ -116,8 +138,9 @@ namespace JeevikaERP.Controllers
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 int rows;
                 using (var conn = OpenSociety(mgr, model.SocietyId, "STAFF_UPDATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureStaffColumns(conn);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         UPDATE SocStaff SET
                             StaffCode     = @code,
@@ -131,6 +154,18 @@ namespace JeevikaERP.Controllers
                             RelievingDate = @rdate,
                             Address       = @addr,
                             IsActive      = @active,
+                            PanNo         = @pan,
+                            TdsSection    = @tdsSec,
+                            TdsRate       = @tdsRate,
+                            Phone2        = @phone2,
+                            BankHolder    = @bHolder,
+                            BankAccount   = @bAcc,
+                            BankName      = @bName,
+                            BankIfsc      = @bIfsc,
+                            BankBranch    = @bBranch,
+                            PfNo          = @pf,
+                            EsicNo        = @esic,
+                            IsAuthorized  = @isAuth,
                             UpdatedAtUtc  = datetime('now')
                         WHERE StaffId = @id;";
                     cmd.Parameters.AddWithValue("@code", model.StaffCode.Trim());
@@ -144,6 +179,18 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@rdate", model.EndDate.HasValue ? model.EndDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
                     cmd.Parameters.AddWithValue("@addr", (object?)model.Notes ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@active", string.Equals(model.Status, "Inactive", StringComparison.OrdinalIgnoreCase) ? 0 : 1);
+                    cmd.Parameters.AddWithValue("@pan", (object?)model.PANNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@tdsSec", (object?)model.TdsSection ?? "None");
+                    cmd.Parameters.AddWithValue("@tdsRate", model.TDSRate);
+                    cmd.Parameters.AddWithValue("@phone2", (object?)model.Phone2 ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bHolder", (object?)model.BankHolder ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bAcc", (object?)model.BankAccount ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bName", (object?)model.BankName ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bIfsc", (object?)model.BankIfsc ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@bBranch", (object?)model.BankBranch ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@pf", (object?)model.PfNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@esic", (object?)model.EsicNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@isAuth", model.IsAuthorized ? 1 : 0);
                     cmd.Parameters.AddWithValue("@id", id);
                     rows = cmd.ExecuteNonQuery();
                 }
@@ -205,28 +252,58 @@ namespace JeevikaERP.Controllers
                 staffCode = S("StaffCode"),
                 staffName = S("StaffName"),
                 designation = string.IsNullOrWhiteSpace(S("Designation")) ? S("Role") : S("Designation"),
-                panNo = "",
-                tdsRate = 0m,
+                panNo = S("PanNo"),
+                tdsRate = D("TdsRate"),
                 contactNo = S("Phone"),
-                phone2 = "",
+                phone2 = S("Phone2"),
                 email = S("Email"),
                 joiningDate = string.IsNullOrWhiteSpace(S("StartDate")) ? null : S("StartDate"),
                 endDate = string.IsNullOrWhiteSpace(S("RelievingDate")) ? null : S("RelievingDate"),
                 monthlyCost = D("Salary"),
                 status = active ? "Active" : "Inactive",
-                bankHolder = "",
-                bankAccount = "",
-                bankName = "",
-                bankIfsc = "",
-                bankBranch = "",
-                tdsSection = "None",
-                pfNo = "",
-                esicNo = "",
-                isAuthorized = false,
+                bankHolder = S("BankHolder"),
+                bankAccount = S("BankAccount"),
+                bankName = S("BankName"),
+                bankIfsc = S("BankIfsc"),
+                bankBranch = S("BankBranch"),
+                tdsSection = string.IsNullOrWhiteSpace(S("TdsSection")) ? "None" : S("TdsSection"),
+                pfNo = S("PfNo"),
+                esicNo = S("EsicNo"),
+                isAuthorized = B("IsAuthorized"),
                 notes = S("Address"),
                 isDeleted = !active,
                 createdAt = S("CreatedAtUtc")
             };
+        }
+
+        private static void EnsureStaffColumns(SqliteConnection conn)
+        {
+            try
+            {
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var pragma = conn.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA table_info(SocStaff);";
+                    using var r = pragma.ExecuteReader();
+                    while (r.Read()) if (!r.IsDBNull(1)) existing.Add(r.GetString(1));
+                }
+                foreach (var (col, def) in new[]
+                {
+                    ("PanNo", "TEXT"), ("TdsSection", "TEXT"), ("TdsRate", "NUMERIC(10,2) DEFAULT 0"),
+                    ("Phone2", "TEXT"), ("BankHolder", "TEXT"), ("BankAccount", "TEXT"),
+                    ("BankName", "TEXT"), ("BankIfsc", "TEXT"), ("BankBranch", "TEXT"),
+                    ("PfNo", "TEXT"), ("EsicNo", "TEXT"), ("IsAuthorized", "INTEGER DEFAULT 0")
+                })
+                {
+                    if (!existing.Contains(col))
+                    {
+                        using var alt = conn.CreateCommand();
+                        alt.CommandText = $"ALTER TABLE SocStaff ADD COLUMN {col} {def};";
+                        alt.ExecuteNonQuery();
+                    }
+                }
+            }
+            catch { }
         }
     }
 

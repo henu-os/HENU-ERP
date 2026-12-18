@@ -46,7 +46,7 @@ namespace JeevikaERP.Controllers
 
         [HttpGet]
         [AllowAnonymous]
-        public IActionResult GetAll([FromQuery] int societyId = 0)
+        public IActionResult GetAll([FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0)
                 return Ok(new { success = true, data = new List<object>(), count = 0 });
@@ -54,19 +54,33 @@ namespace JeevikaERP.Controllers
             try
             {
                 var mgr = SqliteScopeHelper.GetManager();
+                var opBalByUid = LoadOpBalancesByMemberUid(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_LIST");
+                EnsurePropertyUnitColumns(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT MemberId, MemberUid, UnitId, MemberCode, MemberName, Email, Mobile,
-                           OccupancyType, MembershipDate, IsActive, IsDeleted, CreatedAtUtc,
-                           PreviousName, MemberType, MembershipStatus, PanNo, Address, Shareholding, UpdatedAtUtc
-                    FROM SocMember
-                    WHERE IsDeleted = 0
-                    ORDER BY MemberCode, MemberName;";
+                    SELECT m.MemberId, m.MemberUid, m.UnitId, m.MemberCode, m.MemberName, m.Email, m.Mobile,
+                           m.OccupancyType, m.MembershipDate, m.IsActive, m.IsDeleted, m.CreatedAtUtc,
+                           m.PreviousName, m.MemberType, m.MembershipStatus, m.PanNo, m.Address, m.Shareholding, m.UpdatedAtUtc,
+                           COALESCE(u.Wing, '') AS UnitWing, COALESCE(u.Building, '') AS UnitBuilding,
+                           COALESCE(u.Floor, '') AS UnitFloor, COALESCE(u.UnitNo, '') AS UnitNo,
+                           COALESCE(u.UnitType, '') AS UnitType, COALESCE(u.FlatType, '') AS UnitFlatType,
+                           COALESCE(u.AreaSqFt, 0) AS UnitAreaSqFt
+                    FROM SocMember m
+                    LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                    WHERE m.IsDeleted = 0
+                      AND m.IsActive = 1
+                      AND m.MemberCode NOT LIKE '%\_del\_%' ESCAPE '\'
+                    ORDER BY m.MemberCode, m.MemberName;";
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
-                while (r.Read()) list.Add(MapMember(r, societyId));
+                while (r.Read())
+                {
+                    var uid = r.IsDBNull(1) ? "" : r.GetString(1);
+                    opBalByUid.TryGetValue(uid, out var opMap);
+                    list.Add(MapMember(r, societyId, opMap));
+                }
 
                 return Ok(new { success = true, data = list, count = list.Count });
             }
@@ -77,27 +91,40 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpGet("{id:int}")]
-        public IActionResult GetById(int id, [FromQuery] int societyId = 1)
+        public IActionResult GetById(int id, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0) societyId = 1;
 
             try
             {
                 var mgr = SqliteScopeHelper.GetManager();
+                var opBalByUid = LoadOpBalancesByMemberUid(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_GET");
+                EnsurePropertyUnitColumns(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT MemberId, MemberUid, UnitId, MemberCode, MemberName, Email, Mobile,
-                           OccupancyType, MembershipDate, IsActive, IsDeleted, CreatedAtUtc,
-                           PreviousName, MemberType, MembershipStatus, PanNo, Address, Shareholding, UpdatedAtUtc
-                    FROM SocMember
-                    WHERE MemberId = @id AND IsDeleted = 0 LIMIT 1;";
+                    SELECT m.MemberId, m.MemberUid, m.UnitId, m.MemberCode, m.MemberName, m.Email, m.Mobile,
+                           m.OccupancyType, m.MembershipDate, m.IsActive, m.IsDeleted, m.CreatedAtUtc,
+                           m.PreviousName, m.MemberType, m.MembershipStatus, m.PanNo, m.Address, m.Shareholding, m.UpdatedAtUtc,
+                           COALESCE(u.Wing, '') AS UnitWing, COALESCE(u.Building, '') AS UnitBuilding,
+                           COALESCE(u.Floor, '') AS UnitFloor, COALESCE(u.UnitNo, '') AS UnitNo,
+                           COALESCE(u.UnitType, '') AS UnitType, COALESCE(u.FlatType, '') AS UnitFlatType,
+                           COALESCE(u.AreaSqFt, 0) AS UnitAreaSqFt
+                    FROM SocMember m
+                    LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                    WHERE m.MemberId = @id
+                      AND m.IsDeleted = 0
+                      AND m.IsActive = 1
+                      AND m.MemberCode NOT LIKE '%\_del\_%' ESCAPE '\'
+                    LIMIT 1;";
                 cmd.Parameters.AddWithValue("@id", id);
 
                 using var r = cmd.ExecuteReader();
                 if (!r.Read()) return NotFound(new { success = false, message = "Member not found." });
 
-                return Ok(new { success = true, data = MapMember(r, societyId) });
+                var uid = r.IsDBNull(1) ? "" : r.GetString(1);
+                opBalByUid.TryGetValue(uid, out var opMap);
+                return Ok(new { success = true, data = MapMember(r, societyId, opMap) });
             }
             catch (Exception ex)
             {
@@ -121,17 +148,20 @@ namespace JeevikaERP.Controllers
                 string newUid = Guid.NewGuid().ToString("D");
 
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, model.SocietyId, "MEMBER_CREATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsurePropertyUnitColumns(conn);
+                    int? unitId = UpsertPropertyUnit(conn, null, model, code);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         INSERT INTO SocMember
-                            (MemberUid, MemberCode, MemberName, Email, Mobile, OccupancyType, MembershipDate,
+                            (MemberUid, UnitId, MemberCode, MemberName, Email, Mobile, OccupancyType, MembershipDate,
                              IsActive, IsDeleted, MemberType, MembershipStatus, PanNo, Address, Shareholding, UpdatedAtUtc)
                         VALUES
-                            (@uid, @code, @name, @email, @mobile, @occ, @mdate,
+                            (@uid, @unitId, @code, @name, @email, @mobile, @occ, @mdate,
                              1, 0, @mtype, 'ACTIVE', @pan, @addr, @shares, datetime('now'));
                         SELECT last_insert_rowid();";
                     cmd.Parameters.AddWithValue("@uid", newUid);
+                    cmd.Parameters.AddWithValue("@unitId", unitId.HasValue ? (object)unitId.Value : DBNull.Value);
                     cmd.Parameters.AddWithValue("@code", code);
                     cmd.Parameters.AddWithValue("@name", model.MemName.Trim());
                     cmd.Parameters.AddWithValue("@email", (object?)model.Email ?? DBNull.Value);
@@ -146,6 +176,7 @@ namespace JeevikaERP.Controllers
                     newId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
+                SaveMemberOpBalances(mgr, model.SocietyId, model.FyCode, newUid, model);
                 SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, null, "SOCIETY_CORE", "SocMember", newId.ToString(), "CREATE");
                 return Ok(new { success = true, message = "Member created successfully.", memberId = newId, memberUid = newUid });
             }
@@ -169,12 +200,30 @@ namespace JeevikaERP.Controllers
             {
                 var mgr = SqliteScopeHelper.GetManager();
                 int rows;
+                string existingUid = "";
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, model.SocietyId, "MEMBER_UPDATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsurePropertyUnitColumns(conn);
+                    int? existingUnitId = null;
+                    string existingCode = "";
+                    using (var getU = conn.CreateCommand())
+                    {
+                        getU.CommandText = "SELECT UnitId, MemberCode, MemberUid FROM SocMember WHERE MemberId = @id AND IsDeleted = 0 LIMIT 1;";
+                        getU.Parameters.AddWithValue("@id", id);
+                        using var ur = getU.ExecuteReader();
+                        if (!ur.Read()) return NotFound(new { success = false, message = "Member not found." });
+                        if (!ur.IsDBNull(0)) existingUnitId = Convert.ToInt32(ur.GetValue(0));
+                        existingCode = ur.IsDBNull(1) ? "" : ur.GetString(1);
+                        existingUid = ur.IsDBNull(2) ? "" : ur.GetString(2);
+                    }
+
+                    var unitId = UpsertPropertyUnit(conn, existingUnitId, model, string.IsNullOrWhiteSpace(model.MemCode) ? existingCode : model.MemCode.Trim());
+
+                    using var cmd = conn.CreateCommand();
                     var addr = string.Join(" ", new[] { model.Building, model.Wing, model.FlatNo }.Where(s => !string.IsNullOrWhiteSpace(s)));
                     cmd.CommandText = @"
                         UPDATE SocMember SET
+                            UnitId        = COALESCE(@unitId, UnitId),
                             MemberCode    = COALESCE(@code, MemberCode),
                             MemberName    = @name,
                             Email         = @email,
@@ -188,6 +237,7 @@ namespace JeevikaERP.Controllers
                             UpdatedAtUtc  = datetime('now')
                         WHERE MemberId = @id AND IsDeleted = 0;";
                     cmd.Parameters.AddWithValue("@id", id);
+                    cmd.Parameters.AddWithValue("@unitId", unitId.HasValue ? (object)unitId.Value : DBNull.Value);
                     cmd.Parameters.AddWithValue("@code", string.IsNullOrWhiteSpace(model.MemCode) ? (object)DBNull.Value : model.MemCode.Trim());
                     cmd.Parameters.AddWithValue("@name", model.MemName.Trim());
                     cmd.Parameters.AddWithValue("@email", (object?)model.Email ?? DBNull.Value);
@@ -202,6 +252,8 @@ namespace JeevikaERP.Controllers
                 }
 
                 if (rows == 0) return NotFound(new { success = false, message = "Member not found." });
+                if (!string.IsNullOrWhiteSpace(existingUid))
+                    SaveMemberOpBalances(mgr, model.SocietyId, model.FyCode, existingUid, model);
                 SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, null, "SOCIETY_CORE", "SocMember", id.ToString(), "UPDATE");
                 return Ok(new { success = true, message = "Member updated successfully." });
             }
@@ -212,19 +264,77 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpDelete("{id:int}")]
-        public IActionResult Delete(int id, [FromQuery] int societyId = 1)
+        public IActionResult Delete(int id, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0) societyId = 1;
 
             try
             {
                 var mgr = SqliteScopeHelper.GetManager();
+                string memUid = "", memCode = "", memName = "";
+                using (var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_DELETE_CHK"))
+                using (var getCmd = conn.CreateCommand())
+                {
+                    getCmd.CommandText = "SELECT MemberUid, MemberCode, MemberName FROM SocMember WHERE MemberId = @id AND IsDeleted = 0 AND IsActive = 1 LIMIT 1;";
+                    getCmd.Parameters.AddWithValue("@id", id);
+                    using var r = getCmd.ExecuteReader();
+                    if (!r.Read())
+                        return NotFound(new { success = false, message = "Member not found." });
+                    memUid = r.IsDBNull(0) ? "" : r.GetString(0);
+                    memCode = r.IsDBNull(1) ? "" : r.GetString(1);
+                    memName = r.IsDBNull(2) ? "" : r.GetString(2);
+                }
+
+                // Check FY financial dependencies (bills or opening balance) before allowing delete
+                try
+                {
+                    var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                    using var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_DELETE_FY_CHK");
+                    decimal opBalSum = 0m;
+                    long billCount = 0;
+                    using (var obCmd = fyConn.CreateCommand())
+                    {
+                        obCmd.CommandText = "SELECT COALESCE(SUM(ABS(OpPrincipal) + ABS(OpInterest)), 0) FROM SocMemberOpBalance WHERE MemberUid = @uid;";
+                        obCmd.Parameters.AddWithValue("@uid", memUid);
+                        opBalSum = Convert.ToDecimal(obCmd.ExecuteScalar() ?? 0m);
+                    }
+                    using (var bCmd = fyConn.CreateCommand())
+                    {
+                        bCmd.CommandText = "SELECT COUNT(*) FROM SocMemberBill WHERE (MemberUid = @uid OR MemberId = @mid) AND COALESCE(IsDeleted, 0) = 0 AND UPPER(COALESCE(Status, '')) != 'DELETED';";
+                        bCmd.Parameters.AddWithValue("@uid", memUid);
+                        bCmd.Parameters.AddWithValue("@mid", id);
+                        billCount = Convert.ToInt64(bCmd.ExecuteScalar() ?? 0L);
+                    }
+
+                    if (billCount > 0 || opBalSum > 0m)
+                    {
+                        var reason = billCount > 0
+                            ? $"{billCount} generated bill(s)"
+                            : $"non-zero opening balance (₹ {opBalSum:N2})";
+                        return Conflict(new
+                        {
+                            success = false,
+                            message = $"Cannot delete member '{memName}' ({memCode}): member has {reason} in {resolvedFy}."
+                        });
+                    }
+                }
+                catch { /* If no FY exists yet, allow delete */ }
+
+                var delCode = memCode.Contains("_del_", StringComparison.OrdinalIgnoreCase) ? memCode : $"{memCode}_del_{id}";
                 int rows;
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_DELETE"))
                 using (var cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = "UPDATE SocMember SET IsDeleted = 1, IsActive = 0, DeletedAtUtc = datetime('now'), UpdatedAtUtc = datetime('now') WHERE MemberId = @id AND IsDeleted = 0;";
+                    cmd.CommandText = @"
+                        UPDATE SocMember
+                        SET MemberCode = @delCode,
+                            IsDeleted = 1,
+                            IsActive = 0,
+                            DeletedAtUtc = datetime('now'),
+                            UpdatedAtUtc = datetime('now')
+                        WHERE MemberId = @id AND IsDeleted = 0;";
                     cmd.Parameters.AddWithValue("@id", id);
+                    cmd.Parameters.AddWithValue("@delCode", delCode);
                     rows = cmd.ExecuteNonQuery();
                 }
 
@@ -559,7 +669,7 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpPost("bulk-import")]
-        public IActionResult BulkImport([FromBody] BulkImportRequestDto req)
+        public IActionResult BulkImport([FromBody] BulkImportRequestDto req, [FromQuery] string? fyCode = null)
         {
             if (req == null || req.SocietyId <= 0 || req.Members == null)
                 return BadRequest(new { success = false, message = "SocietyId and Members list are required." });
@@ -570,14 +680,14 @@ namespace JeevikaERP.Controllers
                 int inserted = 0;
                 var skipped = new List<object>();
                 var details = new List<object>();
+                var opBalQueue = new List<(string MemberUid, MemberModel Model)>();
 
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, req.SocietyId, "MEMBER_BULK_IMPORT"))
-                using (var tx = conn.BeginTransaction())
                 {
+                    EnsurePropertyUnitColumns(conn);
                     var existingCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     using (var ec = conn.CreateCommand())
                     {
-                        ec.Transaction = tx;
                         ec.CommandText = "SELECT MemberCode FROM SocMember WHERE IsDeleted = 0;";
                         using var r = ec.ExecuteReader();
                         while (r.Read()) if (!r.IsDBNull(0)) existingCodes.Add(r.GetString(0).Trim());
@@ -600,15 +710,52 @@ namespace JeevikaERP.Controllers
                             continue;
                         }
 
+                        var opDict = new Dictionary<string, MemberOpBalItemDto>(StringComparer.OrdinalIgnoreCase);
+                        if (m.OpeningBalances != null && m.OpeningBalances.Count > 0)
+                        {
+                            foreach (var ob in m.OpeningBalances)
+                            {
+                                var bt = string.IsNullOrWhiteSpace(ob.BillTypeName) ? "Maintenance" : ob.BillTypeName.Trim();
+                                if (ob.Principal != 0m || ob.Interest != 0m)
+                                    opDict[bt] = new MemberOpBalItemDto { Principal = ob.Principal, Interest = ob.Interest };
+                            }
+                        }
+                        else if ((m.OpPrincipal ?? 0m) != 0m || (m.OpInterest ?? 0m) != 0m)
+                        {
+                            var bt = string.IsNullOrWhiteSpace(m.BillType) ? "Maintenance" : m.BillType.Trim();
+                            opDict[bt] = new MemberOpBalItemDto { Principal = m.OpPrincipal ?? 0m, Interest = m.OpInterest ?? 0m };
+                        }
+
+                        var memModel = new MemberModel
+                        {
+                            SocietyId = req.SocietyId,
+                            FyCode = fyCode ?? req.FyCode,
+                            MemCode = code,
+                            MemName = name,
+                            FlatNo = m.FlatNo,
+                            Wing = m.Wing,
+                            Floor = m.Floor,
+                            UnitType = !string.IsNullOrWhiteSpace(m.UnitType) ? m.UnitType : m.Type,
+                            FlatType = m.FlatType,
+                            Building = m.Building,
+                            AreaSqft = m.AreaValue ?? 0m,
+                            OpPrincipal = m.OpPrincipal ?? 0m,
+                            OpInterest = m.OpInterest ?? 0m,
+                            OpBalances = opDict
+                        };
+
+                        int? unitId = UpsertPropertyUnit(conn, null, memModel, code);
+                        var newUid = Guid.NewGuid().ToString("D");
+
                         using var ins = conn.CreateCommand();
-                        ins.Transaction = tx;
                         ins.CommandText = @"
                             INSERT INTO SocMember
-                                (MemberUid, MemberCode, MemberName, Email, Mobile, MemberType, MembershipStatus, PanNo, Address, IsActive, IsDeleted, UpdatedAtUtc)
+                                (MemberUid, UnitId, MemberCode, MemberName, Email, Mobile, MemberType, MembershipStatus, PanNo, Address, IsActive, IsDeleted, UpdatedAtUtc)
                             VALUES
-                                (@uid, @code, @name, @email, @mob, @mtype, 'ACTIVE', @pan, @addr, 1, 0, datetime('now'));
+                                (@uid, @unitId, @code, @name, @email, @mob, @mtype, 'ACTIVE', @pan, @addr, 1, 0, datetime('now'));
                             SELECT last_insert_rowid();";
-                        ins.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+                        ins.Parameters.AddWithValue("@uid", newUid);
+                        ins.Parameters.AddWithValue("@unitId", unitId.HasValue ? (object)unitId.Value : DBNull.Value);
                         ins.Parameters.AddWithValue("@code", code);
                         ins.Parameters.AddWithValue("@name", name);
                         ins.Parameters.AddWithValue("@email", (object?)m.Email ?? DBNull.Value);
@@ -619,12 +766,17 @@ namespace JeevikaERP.Controllers
                         ins.Parameters.AddWithValue("@addr", string.IsNullOrWhiteSpace(addr) ? (object)DBNull.Value : addr);
                         var newId = Convert.ToInt32(ins.ExecuteScalar());
 
+                        if (opDict.Count > 0)
+                            opBalQueue.Add((newUid, memModel));
+
                         existingCodes.Add(code);
                         inserted++;
                         details.Add(new { row = rowNum, action = "INSERTED", memberCode = code, memberName = name, memberId = newId });
                     }
-                    tx.Commit();
                 }
+
+                foreach (var (uid, memModel) in opBalQueue)
+                    SaveMemberOpBalances(mgr, req.SocietyId, fyCode ?? req.FyCode, uid, memModel);
 
                 SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, null, "SOCIETY_CORE", "SocMember", "BULK_IMPORT", "IMPORT");
                 return Ok(new
@@ -642,25 +794,68 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        private static object MapMember(SqliteDataReader r, int societyId)
+        private static object MapMember(SqliteDataReader r, int societyId, Dictionary<string, MemberOpBalItemDto>? opBalances = null)
         {
-            string S(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? "" : r.GetValue(i)?.ToString() ?? ""; }
-            int I(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0 : Convert.ToInt32(r.GetValue(i)); }
-            bool B(string col) { var i = r.GetOrdinal(col); return !r.IsDBNull(i) && Convert.ToInt32(r.GetValue(i)) != 0; }
+            string S(string col)
+            {
+                try { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? "" : r.GetValue(i)?.ToString() ?? ""; }
+                catch { return ""; }
+            }
+            int I(string col)
+            {
+                try { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0 : Convert.ToInt32(r.GetValue(i)); }
+                catch { return 0; }
+            }
+            decimal D(string col)
+            {
+                try { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0m : Convert.ToDecimal(r.GetValue(i)); }
+                catch { return 0m; }
+            }
+            bool B(string col)
+            {
+                try { var i = r.GetOrdinal(col); return !r.IsDBNull(i) && Convert.ToInt32(r.GetValue(i)) != 0; }
+                catch { return false; }
+            }
 
             var id = I("MemberId");
             var code = S("MemberCode");
+            var unitNo = S("UnitNo");
+            decimal mainPrin = 0m, mainInt = 0m;
+            if (opBalances != null && opBalances.Count > 0)
+            {
+                if (opBalances.TryGetValue("Maintenance", out var mBal))
+                {
+                    mainPrin = mBal.Principal;
+                    mainInt = mBal.Interest;
+                }
+                else
+                {
+                    foreach (var kv in opBalances.Values)
+                    {
+                        mainPrin += kv.Principal;
+                        mainInt += kv.Interest;
+                    }
+                }
+            }
             return new
             {
                 memberId = id,
                 memberUid = S("MemberUid"),
                 societyId,
                 memCode = code,
-                flatNo = code,
+                flatNo = string.IsNullOrWhiteSpace(unitNo) ? code : unitNo,
                 memName = S("MemberName"),
                 memMarName = "",
-                building = "",
-                wing = "",
+                building = S("UnitBuilding"),
+                wing = S("UnitWing"),
+                floor = S("UnitFloor"),
+                unitType = S("UnitType"),
+                flatType = S("UnitFlatType"),
+                areaSqft = D("UnitAreaSqFt"),
+                sqft = D("UnitAreaSqFt"),
+                opPrincipal = mainPrin,
+                opInterest = mainInt,
+                opBalances = opBalances ?? new Dictionary<string, MemberOpBalItemDto>(StringComparer.OrdinalIgnoreCase),
                 address = S("Address"),
                 contactNo = S("Mobile"),
                 email = S("Email"),
@@ -675,6 +870,207 @@ namespace JeevikaERP.Controllers
                 isDeleted = B("IsDeleted"),
                 createdAt = S("CreatedAtUtc")
             };
+        }
+
+        private static void EnsurePropertyUnitColumns(SqliteConnection conn)
+        {
+            try
+            {
+                bool hasFlatType = false;
+                using (var pragma = conn.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA table_info(SocPropertyUnit);";
+                    using var r = pragma.ExecuteReader();
+                    while (r.Read())
+                    {
+                        var col = r.IsDBNull(1) ? "" : r.GetString(1);
+                        if (string.Equals(col, "FlatType", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasFlatType = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasFlatType)
+                {
+                    using var alt = conn.CreateCommand();
+                    alt.CommandText = "ALTER TABLE SocPropertyUnit ADD COLUMN FlatType TEXT;";
+                    alt.ExecuteNonQuery();
+                }
+            }
+            catch { }
+        }
+
+        private static int? UpsertPropertyUnit(SqliteConnection conn, int? existingUnitId, MemberModel model, string fallbackCode)
+        {
+            var unitNo = !string.IsNullOrWhiteSpace(model.FlatNo)
+                ? model.FlatNo.Trim()
+                : (!string.IsNullOrWhiteSpace(model.UnitNo) ? model.UnitNo.Trim() : fallbackCode);
+            if (string.IsNullOrWhiteSpace(unitNo)) return existingUnitId;
+
+            var wing = (model.Wing ?? "").Trim();
+            var building = (model.Building ?? "").Trim();
+            var floor = (model.Floor ?? "").Trim();
+            var unitType = string.IsNullOrWhiteSpace(model.UnitType) ? "Residential" : model.UnitType.Trim();
+            var flatType = (model.FlatType ?? "").Trim();
+            var area = model.AreaSqft;
+
+            if (existingUnitId.HasValue && existingUnitId.Value > 0)
+            {
+                using var upd = conn.CreateCommand();
+                upd.CommandText = @"
+                    UPDATE SocPropertyUnit
+                    SET Wing = @wing,
+                        Building = @bldg,
+                        Floor = @floor,
+                        UnitNo = @unitNo,
+                        UnitType = @utype,
+                        FlatType = @ftype,
+                        AreaSqFt = @area,
+                        ShareCount = @shares,
+                        UpdatedAtUtc = datetime('now')
+                    WHERE UnitId = @uid;";
+                upd.Parameters.AddWithValue("@wing", string.IsNullOrEmpty(wing) ? (object)DBNull.Value : wing);
+                upd.Parameters.AddWithValue("@bldg", string.IsNullOrEmpty(building) ? (object)DBNull.Value : building);
+                upd.Parameters.AddWithValue("@floor", string.IsNullOrEmpty(floor) ? (object)DBNull.Value : floor);
+                upd.Parameters.AddWithValue("@unitNo", unitNo);
+                upd.Parameters.AddWithValue("@utype", unitType);
+                upd.Parameters.AddWithValue("@ftype", string.IsNullOrEmpty(flatType) ? (object)DBNull.Value : flatType);
+                upd.Parameters.AddWithValue("@area", area);
+                upd.Parameters.AddWithValue("@shares", model.Shares);
+                upd.Parameters.AddWithValue("@uid", existingUnitId.Value);
+                upd.ExecuteNonQuery();
+                return existingUnitId.Value;
+            }
+
+            using (var chk = conn.CreateCommand())
+            {
+                chk.CommandText = "SELECT UnitId FROM SocPropertyUnit WHERE COALESCE(Wing, '') = @wing AND UnitNo = @unitNo LIMIT 1;";
+                chk.Parameters.AddWithValue("@wing", wing);
+                chk.Parameters.AddWithValue("@unitNo", unitNo);
+                var found = chk.ExecuteScalar();
+                if (found != null && found != DBNull.Value)
+                {
+                    var foundId = Convert.ToInt32(found);
+                    return UpsertPropertyUnit(conn, foundId, model, fallbackCode);
+                }
+            }
+
+            using (var ins = conn.CreateCommand())
+            {
+                ins.CommandText = @"
+                    INSERT INTO SocPropertyUnit
+                        (UnitUid, Wing, Building, Floor, UnitNo, UnitType, FlatType, AreaSqFt, ShareCount, IsActive, UpdatedAtUtc)
+                    VALUES
+                        (@uuid, @wing, @bldg, @floor, @unitNo, @utype, @ftype, @area, @shares, 1, datetime('now'));
+                    SELECT last_insert_rowid();";
+                ins.Parameters.AddWithValue("@uuid", Guid.NewGuid().ToString("D"));
+                ins.Parameters.AddWithValue("@wing", string.IsNullOrEmpty(wing) ? (object)DBNull.Value : wing);
+                ins.Parameters.AddWithValue("@bldg", string.IsNullOrEmpty(building) ? (object)DBNull.Value : building);
+                ins.Parameters.AddWithValue("@floor", string.IsNullOrEmpty(floor) ? (object)DBNull.Value : floor);
+                ins.Parameters.AddWithValue("@unitNo", unitNo);
+                ins.Parameters.AddWithValue("@utype", unitType);
+                ins.Parameters.AddWithValue("@ftype", string.IsNullOrEmpty(flatType) ? (object)DBNull.Value : flatType);
+                ins.Parameters.AddWithValue("@area", area);
+                ins.Parameters.AddWithValue("@shares", model.Shares);
+                return Convert.ToInt32(ins.ExecuteScalar());
+            }
+        }
+
+        private static Dictionary<string, Dictionary<string, MemberOpBalItemDto>> LoadOpBalancesByMemberUid(
+            JeevikaERP.Database.Foundation.DatabaseManager mgr, int societyId, string? fyCode)
+        {
+            var map = new Dictionary<string, Dictionary<string, MemberOpBalItemDto>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_OPBAL_LIST");
+                using var cmd = fyConn.CreateCommand();
+                cmd.CommandText = "SELECT MemberUid, COALESCE(NULLIF(TRIM(BillType), ''), 'Maintenance') AS BT, OpPrincipal, OpInterest FROM SocMemberOpBalance WHERE MemberUid IS NOT NULL;";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    var uid = r.GetString(0);
+                    var bt = r.GetString(1);
+                    var prin = r.IsDBNull(2) ? 0m : Convert.ToDecimal(r.GetValue(2));
+                    var intr = r.IsDBNull(3) ? 0m : Convert.ToDecimal(r.GetValue(3));
+                    if (!map.TryGetValue(uid, out var inner))
+                    {
+                        inner = new Dictionary<string, MemberOpBalItemDto>(StringComparer.OrdinalIgnoreCase);
+                        map[uid] = inner;
+                    }
+                    inner[bt] = new MemberOpBalItemDto { Principal = prin, Interest = intr };
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        private static void SaveMemberOpBalances(
+            JeevikaERP.Database.Foundation.DatabaseManager mgr, int societyId, string? fyCode, string memberUid, MemberModel model)
+        {
+            if (string.IsNullOrWhiteSpace(memberUid)) return;
+            var entries = new Dictionary<string, MemberOpBalItemDto>(StringComparer.OrdinalIgnoreCase);
+            if (model.OpBalances != null && model.OpBalances.Count > 0)
+            {
+                foreach (var kv in model.OpBalances)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null)
+                        entries[kv.Key.Trim()] = kv.Value;
+                }
+            }
+            else if (model.OpPrincipal != 0m || model.OpInterest != 0m)
+            {
+                entries["Maintenance"] = new MemberOpBalItemDto { Principal = model.OpPrincipal, Interest = model.OpInterest };
+            }
+            if (entries.Count == 0) return;
+
+            try
+            {
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_OPBAL_SAVE");
+
+                var btMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    using var btCmd = fyConn.CreateCommand();
+                    btCmd.CommandText = "SELECT BillTypeId, BillTypeName FROM SocBillType WHERE IsDeleted = 0;";
+                    using var br = btCmd.ExecuteReader();
+                    while (br.Read())
+                    {
+                        var bname = br.IsDBNull(1) ? "" : br.GetString(1).Trim();
+                        if (!string.IsNullOrEmpty(bname)) btMap[bname] = br.GetInt32(0);
+                    }
+                }
+                catch { }
+
+                using var tx = fyConn.BeginTransaction();
+                foreach (var kv in entries)
+                {
+                    var btName = kv.Key;
+                    var btId = btMap.TryGetValue(btName, out var foundBtId) ? foundBtId : 0;
+                    using var up = fyConn.CreateCommand();
+                    up.Transaction = tx;
+                    up.CommandText = @"
+                        INSERT INTO SocMemberOpBalance
+                            (SourceSocietyId, MemberUid, BillTypeId, BillType, OpPrincipal, OpInterest)
+                        VALUES
+                            (@sid, @uid, @btid, @bt, @prin, @intr)
+                        ON CONFLICT(MemberUid, BillTypeId) DO UPDATE SET
+                            BillType = excluded.BillType,
+                            OpPrincipal = excluded.OpPrincipal,
+                            OpInterest = excluded.OpInterest;";
+                    up.Parameters.AddWithValue("@sid", societyId);
+                    up.Parameters.AddWithValue("@uid", memberUid);
+                    up.Parameters.AddWithValue("@btid", btId);
+                    up.Parameters.AddWithValue("@bt", btName);
+                    up.Parameters.AddWithValue("@prin", kv.Value.Principal);
+                    up.Parameters.AddWithValue("@intr", kv.Value.Interest);
+                    up.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            catch { }
         }
     }
 
@@ -731,6 +1127,7 @@ namespace JeevikaERP.Controllers
     public class MemberModel
     {
         public int SocietyId { get; set; }
+        public string? FyCode { get; set; }
         public string MemCode { get; set; } = "";
         public string MemName { get; set; } = "";
         public string? MemName2 { get; set; }
@@ -811,6 +1208,7 @@ namespace JeevikaERP.Controllers
     public class BulkImportRequestDto
     {
         public int SocietyId { get; set; }
+        public string? FyCode { get; set; }
         public List<BulkImportMemberItemDto> Members { get; set; } = new();
     }
 

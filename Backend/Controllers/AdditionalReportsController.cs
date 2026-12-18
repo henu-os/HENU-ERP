@@ -1508,7 +1508,25 @@ namespace JeevikaERP.Controllers
             [FromQuery] int fyId = 1,
             [FromQuery] DateTime? fromDate = null,
             [FromQuery] DateTime? toDate = null,
-            [FromQuery] string? fundId = "ALL")
+            [FromQuery] string? fundId = "ALL",
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FundReportSqliteService.GetFundReport(societyId, fyCode, fromDate, toDate, fundId));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "Fund Report failed: " + ex.Message });
+            }
+        }
+
+        private IActionResult GetFundReportLegacy(
+            int societyId = 1,
+            int fyId = 1,
+            DateTime? fromDate = null,
+            DateTime? toDate = null,
+            string? fundId = "ALL")
         {
             try
             {
@@ -1737,7 +1755,19 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpGet("funds/summary")]
-        public IActionResult GetFundsSummary([FromQuery] int societyId = 1)
+        public IActionResult GetFundsSummary([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FundReportSqliteService.GetFundsSummary(societyId, fyCode));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetFundsSummaryLegacy(int societyId = 1)
         {
             try
             {
@@ -2331,7 +2361,19 @@ namespace JeevikaERP.Controllers
 
         // ── FUND HELPER ENDPOINTS ─────────────────────────────────
         [HttpGet("funds/master")]
-        public IActionResult GetFundMasterList([FromQuery] int societyId = 1)
+        public IActionResult GetFundMasterList([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FundReportSqliteService.GetFundMasterList(societyId, fyCode));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetFundMasterListLegacy(int societyId = 1)
         {
             try
             {
@@ -2365,7 +2407,19 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpGet("funds/investments")]
-        public IActionResult GetFundInvestments([FromQuery] int societyId = 1)
+        public IActionResult GetFundInvestments([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                return Ok(Services.FundReportSqliteService.GetFundInvestments(societyId, fyCode));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetFundInvestmentsLegacy(int societyId = 1)
         {
             try
             {

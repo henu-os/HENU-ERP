@@ -792,6 +792,7 @@
   <script src="../../../assets/js/api.js"></script>
   <script src="../../../assets/js/auth.js"></script>
   <script src="../../../assets/js/utils.js"></script>
+  <script src="../../../assets/js/workspace-bridge.js"></script>
   <script>
     (function () {
       'use strict';
@@ -820,7 +821,22 @@
       }
 
       function getActiveSocietyId() {
-        return (window.Auth && Auth.getSocietyId) ? Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '4');
+        return (window.Auth && Auth.getSocietyId) ? Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
+      }
+
+      function getAuthHeaders(extra) {
+        var headers = Object.assign({}, extra || {});
+        var token = (window.Auth && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('token') || localStorage.getItem('token') || '');
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        return headers;
+      }
+
+      function staffCheckViewOnly() {
+        if (window.Auth && typeof Auth.isViewOnly === 'function' && Auth.isViewOnly()) {
+          toast('View-Only Mode: Switch to an active society in Society Master to make changes.', false);
+          return true;
+        }
+        return false;
       }
 
       function normalizeStaff(r) {
@@ -917,7 +933,9 @@
       async function load() {
         var socId = getActiveSocietyId();
         try {
-          var res = await fetch(getApiBase() + '/api/staff?societyId=' + socId);
+          var res = await fetch(getApiBase() + '/api/staff?societyId=' + encodeURIComponent(socId), {
+            headers: getAuthHeaders()
+          });
           if (res.ok) {
             var json = await res.json();
             if (json && json.success && Array.isArray(json.data)) {
@@ -1116,6 +1134,7 @@
       }
 
       function openAdd() {
+        if (staffCheckViewOnly()) return;
         isEditMode = true;
         selectedId = null;
         render();
@@ -1174,6 +1193,7 @@
       }
 
       function openAlter() {
+        if (staffCheckViewOnly()) return;
         if (!selectedId) {
           toast('Please select a staff member row first.', false);
           return;
@@ -1222,6 +1242,7 @@
       }
 
       async function saveForm() {
+        if (staffCheckViewOnly()) return;
         var editId = parseInt(document.getElementById('staff-edit-id').value) || 0;
         var cat = document.getElementById('staff-category').value;
         var code = document.getElementById('staff-code').value.trim();
@@ -1255,7 +1276,7 @@
 
         var payload = {
           StaffId: editId,
-          SocietyId: parseInt(getActiveSocietyId()) || 4,
+          SocietyId: parseInt(getActiveSocietyId(), 10) || 1,
           StaffCode: code,
           StaffName: name,
           Designation: cat,
@@ -1289,7 +1310,7 @@
 
           var response = await fetch(endpoint, {
             method: method,
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(payload)
           });
 
@@ -1328,6 +1349,7 @@
       }
 
       async function deleteSingle() {
+        if (staffCheckViewOnly()) return;
         if (!selectedId) {
           toast('Please select a staff record to delete first.', false);
           return;
@@ -1337,8 +1359,19 @@
         if (!confirm('Are you sure you want to delete staff record: [' + (r ? (r.Code || r.StaffCode) + ' - ' + (r.Name || r.StaffName) : '') + ']?')) return;
 
         try {
-          await fetch(getApiBase() + '/api/staff/' + selectedId, { method: 'DELETE' });
-        } catch (e) { }
+          var delRes = await fetch(getApiBase() + '/api/staff/' + selectedId + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {
+            method: 'DELETE',
+            headers: getAuthHeaders()
+          });
+          var delJson = await delRes.json().catch(function () { return null; });
+          if (!delRes.ok || (delJson && delJson.success === false)) {
+            toast((delJson && (delJson.message || delJson.error)) || 'Failed to delete staff record.', false);
+            return;
+          }
+        } catch (e) {
+          toast('Error deleting staff record.', false);
+          return;
+        }
 
         records = records.filter(function (item) { return item.StaffId !== selectedId; });
         localStorage.setItem('jeevika_staff_' + getActiveSocietyId(), JSON.stringify(records));
@@ -1358,20 +1391,55 @@
         document.getElementById('staff-mc-overlay').style.display = 'none';
       }
 
-      function applyBulkRate() {
+      async function applyBulkRate() {
+        if (staffCheckViewOnly()) return;
         var rateVal = parseFloat(document.getElementById('staff-mc-rate').value) || 0;
         var tdsVal = parseFloat(document.getElementById('staff-mc-tds').value) || 0;
 
+        var socId = parseInt(getActiveSocietyId(), 10) || 1;
         var count = 0;
-        records.forEach(function (r) {
+        for (var i = 0; i < records.length; i++) {
+          var r = records[i];
           if (checked[r.StaffId]) {
             if (rateVal) { r.Cost = (parseFloat(r.Cost || r.MonthlyCost || 0) + rateVal); r.MonthlyCost = r.Cost; }
             if (tdsVal) { r.TdsRate = tdsVal; r.TDSRate = tdsVal; }
-            count++;
+            try {
+              var putRes = await fetch(getApiBase() + '/api/staff/' + r.StaffId + '?societyId=' + encodeURIComponent(socId), {
+                method: 'PUT',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({
+                  StaffId: r.StaffId,
+                  SocietyId: socId,
+                  StaffCode: r.StaffCode || r.Code,
+                  StaffName: r.StaffName || r.Name,
+                  Designation: r.Designation || r.Category,
+                  ContactNo: r.ContactNo || r.Phone || '',
+                  Phone2: r.Phone2 || '',
+                  Email: r.Email || '',
+                  MonthlyCost: r.MonthlyCost || r.Cost || 0,
+                  JoiningDate: r.JoiningDate || null,
+                  EndDate: r.EndDate || null,
+                  Status: r.Status || 'Active',
+                  BankHolder: r.BankHolder || '',
+                  BankAccount: r.BankAccount || '',
+                  BankName: r.BankName || '',
+                  BankIfsc: r.BankIfsc || '',
+                  BankBranch: r.BankBranch || '',
+                  PanNo: r.PanNo || r.PANNo || '',
+                  TdsSection: r.TdsSection || 'None',
+                  TdsRate: r.TdsRate || r.TDSRate || 0,
+                  PfNo: r.PfNo || '',
+                  EsicNo: r.EsicNo || '',
+                  IsAuthorized: !!r.IsAuthorized,
+                  Notes: r.Notes || ''
+                })
+              });
+              if (putRes.ok) count++;
+            } catch (e) { }
           }
-        });
+        }
 
-        toast('Bulk rate/TDS revisions applied to ' + count + ' staff members.', true);
+        toast('Bulk rate/TDS revisions applied to ' + count + ' staff members.', count > 0);
         localStorage.setItem('jeevika_staff_' + getActiveSocietyId(), JSON.stringify(records));
         closeBulkRate();
         render();
@@ -1379,6 +1447,7 @@
       }
 
       function openImport() {
+        if (staffCheckViewOnly()) return;
         document.getElementById('staff-import-overlay').style.display = 'flex';
       }
 
@@ -1386,37 +1455,82 @@
         document.getElementById('staff-import-overlay').style.display = 'none';
       }
 
-      function processImport() {
+      async function processImport() {
+        if (staffCheckViewOnly()) return;
         var fInput = document.getElementById('staff-import-file');
         if (!fInput.files.length) {
           toast('Please select a file to import first.', false);
           return;
         }
-
-        toast('Import complete: 1 Staff entry added.', true);
-        records.push({
-          StaffId: records.length + 10,
-          Code: 'EMP-' + String(records.length + 10).padStart(3, '0'),
-          StaffCode: 'EMP-' + String(records.length + 10).padStart(3, '0'),
-          Category: 'Security Guard',
-          Designation: 'Security Guard',
-          Name: 'Ramesh K. Yadav',
-          StaffName: 'Ramesh K. Yadav',
-          Phone: '9820192837',
-          ContactNo: '9820192837',
-          Cost: 15000,
-          MonthlyCost: 15000,
-          TdsSection: 'None',
-          TdsRate: 0,
-          Status: 'Active'
-        });
-        localStorage.setItem('jeevika_staff_' + getActiveSocietyId(), JSON.stringify(records));
+        var file = fInput.files[0];
+        var text = await file.text();
+        var lines = text.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
+        if (lines.length < 2) {
+          toast('CSV file must have a header row and at least one data row.', false);
+          return;
+        }
+        var socId = parseInt(getActiveSocietyId(), 10) || 1;
+        var added = 0;
+        for (var i = 1; i < lines.length; i++) {
+          var cols = lines[i].split(',').map(function (c) { return c.trim().replace(/^"|"$/g, ''); });
+          if (!cols[0] && !cols[1]) continue;
+          var code = cols[0] || ('EMP-' + String(records.length + added + 1).padStart(3, '0'));
+          var name = cols[1] || code;
+          var designation = cols[2] || 'Staff';
+          var phone = cols[3] || '';
+          var cost = parseFloat(cols[4]) || 0;
+          var status = cols[5] || 'Active';
+          try {
+            var res = await fetch(getApiBase() + '/api/staff', {
+              method: 'POST',
+              headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({
+                SocietyId: socId,
+                StaffCode: code,
+                StaffName: name,
+                Designation: designation,
+                ContactNo: phone,
+                MonthlyCost: cost,
+                Status: status
+              })
+            });
+            if (res.ok) added++;
+          } catch (e) { }
+        }
+        toast('Import complete: ' + added + ' Staff entries added.', added > 0);
         closeImport();
-        render();
+        await load();
       }
 
       function exportCSV() {
-        toast('Downloading Staff_Roster_Register.csv...', true);
+        var headers = ['Code', 'Staff Name', 'Designation', 'Contact No', 'Monthly Cost', 'Joining Date', 'Status', 'PAN', 'TDS Section', 'TDS Rate', 'Bank Name', 'Bank Account', 'IFSC'];
+        var rows = [headers.join(',')];
+        records.forEach(function (r) {
+          var vals = [
+            r.StaffCode || r.Code || '',
+            r.StaffName || r.Name || '',
+            r.Designation || r.Category || '',
+            r.ContactNo || r.Phone || '',
+            r.MonthlyCost || r.Cost || 0,
+            r.JoiningDate || '',
+            r.Status || 'Active',
+            r.PanNo || r.PANNo || '',
+            r.TdsSection || 'None',
+            r.TdsRate || r.TDSRate || 0,
+            r.BankName || '',
+            r.BankAccount || '',
+            r.BankIfsc || ''
+          ].map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; });
+          rows.push(vals.join(','));
+        });
+        var blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'Staff_Roster_Register.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        toast('Exported Staff_Roster_Register.csv', true);
       }
 
       function printSummary() {

@@ -809,6 +809,37 @@
         return (sid && parseInt(sid, 10) > 0) ? String(sid) : '1';
       }
 
+      function getActiveFyCode() {
+        var label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+          ? Auth.getFYLabel()
+          : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+        return (label || '').trim();
+      }
+
+      function obCheckViewOnly() {
+        var isViewOnly = (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function')
+          ? Auth.isViewOnly()
+          : (function () {
+              var prim = sessionStorage.getItem('primaryActiveSocietyId') || localStorage.getItem('primaryActiveSocietyId');
+              var curr = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+              return !!(prim && curr && String(prim) !== String(curr));
+            })();
+        if (isViewOnly) {
+          var socName = (typeof Auth !== 'undefined' && Auth.getSocietyName)
+            ? Auth.getSocietyName()
+            : (sessionStorage.getItem('activeSocietyName') || 'this society');
+          if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+            WorkspaceBridge.showViewOnlyModal(socName);
+          } else if (window.parent && window.parent.WorkspaceManager && window.parent.WorkspaceManager.showViewOnlyModal) {
+            window.parent.WorkspaceManager.showViewOnlyModal(socName);
+          } else {
+            alert('[READ-ONLY VIEW MODE]\n\nYou are viewing "' + socName + '" in View-Only mode.\nTo make changes, switch to this society from Society Master.');
+          }
+          return true;
+        }
+        return false;
+      }
+
       function updateSocietyHeader() {
         var sn = (typeof Auth !== 'undefined' && Auth.getSocietyName)
           ? Auth.getSocietyName()
@@ -857,7 +888,9 @@
 
         // 2. Load from API /api/bill-types
         try {
-          var url = getApiBase() + (parseInt(socId, 10) > 0 ? '/api/bill-types?societyId=' + socId : '/api/bill-types');
+          var fyCode = getActiveFyCode();
+          var fyParam = fyCode ? '&fyCode=' + encodeURIComponent(fyCode) : '';
+          var url = getApiBase() + (parseInt(socId, 10) > 0 ? '/api/bill-types?societyId=' + socId + fyParam : '/api/bill-types');
           var res = await fetch(url, { headers: getAuthHeaders() });
           if (res.ok) {
             var json = await res.json();
@@ -926,8 +959,10 @@
           var fyId = (typeof Auth !== 'undefined' && Auth.getFYId) 
             ? Auth.getFYId() 
             : (sessionStorage.getItem('activeFYId') || localStorage.getItem('activeFYId') || '1');
-          var accUrl = apiBase + '/api/accounts?societyId=' + socId + '&fyId=' + fyId;
-          var memSummaryUrl = apiBase + '/api/opening-balances/member-summary?societyId=' + socId;
+          var fyCode = getActiveFyCode();
+          var fyParam = fyCode ? '&fyCode=' + encodeURIComponent(fyCode) : '';
+          var accUrl = apiBase + '/api/accounts?societyId=' + socId + '&fyId=' + fyId + fyParam;
+          var memSummaryUrl = apiBase + '/api/opening-balances/member-summary?societyId=' + socId + fyParam;
           try {
             var accPromise = fetch(accUrl, { headers: headers });
             var memSummaryPromise = (t === 'BS') ? fetch(memSummaryUrl, { headers: headers }).catch(function () { return null; }) : Promise.resolve(null);
@@ -1036,7 +1071,9 @@
             setDefault(t);
           }
         } else if (t === 'MB') {
-          var memUrl = apiBase + '/api/opening-balances/member?billType=' + encodeURIComponent(currentBillType) + '&societyId=' + socId;
+          var fyCode = getActiveFyCode();
+          var fyParam = fyCode ? '&fyCode=' + encodeURIComponent(fyCode) : '';
+          var memUrl = apiBase + '/api/opening-balances/member?billType=' + encodeURIComponent(currentBillType) + '&societyId=' + socId + fyParam;
           try {
             var res = await fetch(memUrl, { headers: headers });
             var json = await res.json();
@@ -1060,15 +1097,18 @@
       }
 
       async function saveToServer() {
+        if (obCheckViewOnly()) return false;
         var t = OB.getType();
         var d = OB.getData();
         var socId = getActiveSocietyId();
         var fyId = (typeof Auth !== 'undefined' && Auth.getFYId) 
           ? Auth.getFYId() 
           : (sessionStorage.getItem('activeFYId') || localStorage.getItem('activeFYId') || '1');
+        var fyCode = getActiveFyCode();
+        var fyParam = fyCode ? '&fyCode=' + encodeURIComponent(fyCode) : '';
         var url = t === 'MB'
-          ? getApiBase() + '/api/opening-balances/member?billType=' + encodeURIComponent(currentBillType) + '&societyId=' + socId
-          : getApiBase() + '/api/opening-balances/ledger?category=' + t + '&societyId=' + socId + '&fyId=' + fyId;
+          ? getApiBase() + '/api/opening-balances/member?billType=' + encodeURIComponent(currentBillType) + '&societyId=' + socId + fyParam
+          : getApiBase() + '/api/opening-balances/ledger?category=' + t + '&societyId=' + socId + '&fyId=' + fyId + fyParam;
         try {
           var res = await fetch(url, {
             method: 'POST',
@@ -1439,6 +1479,7 @@
         },
 
         openAlter: function () {
+          if (obCheckViewOnly()) return;
           var d = OB.getData(); 
           var t = OB.getType();
           if (selectedIdx < 0 || !d[selectedIdx] || d[selectedIdx].type !== 'row') { 
@@ -1538,6 +1579,7 @@
         },
 
         applyMultiChange: function () {
+          if (obCheckViewOnly()) return;
           var action = document.getElementById('ob-mc-action').value;
           var d = OB.getData(); var t = OB.getType();
           if (action === 'zero') {
@@ -1608,8 +1650,99 @@
           setTimeout(function () { w.print(); }, 400);
         },
 
-        importData: function () { toast('Excel/CSV Import — coming soon.', true); },
-        exportData: function (fmt) { toast('Exporting as ' + fmt.toUpperCase() + ' — coming soon.', true); },
+        importData: function () {
+          if (obCheckViewOnly()) return;
+          var inp = document.getElementById('ob-import-file');
+          if (!inp) {
+            inp = document.createElement('input');
+            inp.type = 'file';
+            inp.id = 'ob-import-file';
+            inp.accept = '.csv';
+            inp.style.display = 'none';
+            document.body.appendChild(inp);
+          }
+          inp.value = '';
+          inp.onchange = async function (e) {
+            var file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+              var text = (await file.text()).replace(/^\uFEFF/, '');
+              var lines = text.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
+              if (lines.length < 2) { toast('CSV needs header and data rows.', false); return; }
+              function parseRow(line) {
+                var res = [], cur = '', q = false;
+                for (var i = 0; i < line.length; i++) {
+                  var ch = line[i];
+                  if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+                  else if (ch === ',' && !q) { res.push(cur.trim()); cur = ''; }
+                  else cur += ch;
+                }
+                res.push(cur.trim());
+                return res;
+              }
+              var hdr = parseRow(lines[0]).map(function (h) { return h.toLowerCase().replace(/[^a-z0-9]/g, ''); });
+              var cCode = hdr.findIndex(function (h) { return h === 'code' || h === 'accountcode' || h === 'membercode'; });
+              if (cCode === -1) { toast('CSV must include Code column.', false); return; }
+              var t = OB.getType();
+              var d = OB.getData();
+              var byCode = {};
+              d.forEach(function (r) { if (r.type === 'row' && r.code) byCode[r.code.trim().toUpperCase()] = r; });
+              var colVal = function (row, names) {
+                var idx = hdr.findIndex(function (h) { return names.includes(h); });
+                return idx >= 0 && idx < row.length ? (parseFloat(row[idx]) || 0) : 0;
+              };
+              var updated = 0;
+              for (var i = 1; i < lines.length; i++) {
+                var row = parseRow(lines[i]);
+                var code = (row[cCode] || '').trim().toUpperCase();
+                var target = byCode[code];
+                if (!target || target.isControl) continue;
+                if (t === 'BS') {
+                  target.dr = colVal(row, ['debit', 'dr', 'dramount']);
+                  target.cr = colVal(row, ['credit', 'cr', 'cramount']);
+                } else if (t === 'IE') {
+                  target.pDr = colVal(row, ['prevdr', 'pdr', 'debit', 'dr']);
+                  target.pCr = colVal(row, ['prevcr', 'pcr', 'credit', 'cr']);
+                } else {
+                  target.prin = colVal(row, ['principal', 'prin']);
+                  target.int = colVal(row, ['interest', 'int']);
+                  target.total = target.prin + target.int;
+                }
+                updated++;
+              }
+              OB.renderGrid();
+              if (updated > 0) await saveToServer();
+              toast('Imported ' + updated + ' opening balance row(s).', updated > 0);
+            } catch (err) {
+              toast('Import error: ' + err.message, false);
+            }
+          };
+          inp.click();
+        },
+        exportData: function () {
+          var t = OB.getType();
+          var d = OB.getData();
+          var esc = function (v) { return '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"'; };
+          var lines = [];
+          if (t === 'BS') lines.push('Code,Particulars,Debit,Credit');
+          else if (t === 'IE') lines.push('Code,Particulars,Prev Dr,Prev Cr');
+          else lines.push('Code,Member Name,Principal,Interest,Total');
+          d.forEach(function (r) {
+            if (r.type !== 'row') return;
+            if (t === 'BS') lines.push([r.code, r.name, (r.dr || 0).toFixed(2), (r.cr || 0).toFixed(2)].map(esc).join(','));
+            else if (t === 'IE') lines.push([r.code, r.name, (r.pDr || 0).toFixed(2), (r.pCr || 0).toFixed(2)].map(esc).join(','));
+            else lines.push([r.code, r.name, (r.prin || 0).toFixed(2), (r.int || 0).toFixed(2), (r.total || 0).toFixed(2)].map(esc).join(','));
+          });
+          var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'opening-balances-' + t.toLowerCase() + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(a.href);
+          toast('Opening Balances exported.', true);
+        },
 
         exit: function () {
           if (typeof window.WorkspaceBridge !== 'undefined') window.WorkspaceBridge.closeTab('opening-balances');

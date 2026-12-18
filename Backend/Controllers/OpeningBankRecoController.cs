@@ -87,10 +87,13 @@ namespace JeevikaERP.Controllers
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OBR_LIST");
+                EnsureRecoColumns(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT r.RecoId, r.AccountId, a.AccountName, r.ChequeNo, r.InstrumentNo,
-                           r.ChequeDate, r.TransactionDate, r.Amount, r.DrCr, r.IsCleared, r.SourceFYCode
+                           r.ChequeDate, r.TransactionDate, r.Amount, r.DrCr, r.IsCleared, r.SourceFYCode,
+                           COALESCE(r.BillNo, ''), COALESCE(r.PaidTo, ''), COALESCE(r.Narration, ''),
+                           COALESCE(r.Part1, ''), COALESCE(r.Part2, '')
                     FROM SocOpeningBankReco r
                     LEFT JOIN SocAccount a ON r.AccountId = a.AccountId
                     ORDER BY r.RecoId DESC;";
@@ -113,11 +116,11 @@ namespace JeevikaERP.Controllers
                         chqNo = chq,
                         chqDate = rd.IsDBNull(5) ? "" : rd.GetString(5),
                         drCr = rd.IsDBNull(8) ? "DR" : rd.GetString(8),
-                        billNo = "",
-                        paidTo = "",
-                        narration = "",
-                        part1 = "",
-                        part2 = "",
+                        billNo = rd.IsDBNull(11) ? "" : rd.GetString(11),
+                        paidTo = rd.IsDBNull(12) ? "" : rd.GetString(12),
+                        narration = rd.IsDBNull(13) ? "" : rd.GetString(13),
+                        part1 = rd.IsDBNull(14) ? "" : rd.GetString(14),
+                        part2 = rd.IsDBNull(15) ? "" : rd.GetString(15),
                         isCleared = !rd.IsDBNull(9) && rd.GetInt32(9) != 0,
                         sourceFyCode = rd.IsDBNull(10) ? "" : rd.GetString(10)
                     });
@@ -134,8 +137,6 @@ namespace JeevikaERP.Controllers
         public IActionResult Create([FromBody] OpeningBankRecoModel model, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0) return BadRequest(new { success = false, message = "societyId is required." });
-            if (!model.AccountId.HasValue || model.AccountId.Value <= 0)
-                return BadRequest(new { success = false, message = "AccountId is required." });
 
             try
             {
@@ -143,15 +144,28 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode ?? model.FyCode);
                 int newId;
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OBR_CREATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureRecoColumns(conn);
+                    int accId = model.AccountId ?? 0;
+                    if (accId <= 0 && !string.IsNullOrWhiteSpace(model.Bank))
+                    {
+                        using var accCmd = conn.CreateCommand();
+                        accCmd.CommandText = "SELECT AccountId FROM SocAccount WHERE LOWER(TRIM(AccountName)) = LOWER(TRIM(@b)) AND IsDeleted = 0 LIMIT 1;";
+                        accCmd.Parameters.AddWithValue("@b", model.Bank.Trim());
+                        var obj = accCmd.ExecuteScalar();
+                        if (obj != null && obj != DBNull.Value) accId = Convert.ToInt32(obj);
+                    }
+                    if (accId <= 0)
+                        return BadRequest(new { success = false, message = "Valid Bank AccountId is required." });
+
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         INSERT INTO SocOpeningBankReco
-                            (AccountId, ChequeNo, ChequeDate, Amount, DrCr, IsCleared, InstrumentNo, TransactionDate, SourceFYCode)
+                            (AccountId, ChequeNo, ChequeDate, Amount, DrCr, IsCleared, InstrumentNo, TransactionDate, SourceFYCode, BillNo, PaidTo, Narration, Part1, Part2)
                         VALUES
-                            (@accId, @chqNo, @chqDate, @amt, @drcr, @cleared, @inst, @tdate, @sfy);
+                            (@accId, @chqNo, @chqDate, @amt, @drcr, @cleared, @inst, @tdate, @sfy, @billNo, @paidTo, @narration, @part1, @part2);
                         SELECT last_insert_rowid();";
-                    cmd.Parameters.AddWithValue("@accId", model.AccountId.Value);
+                    cmd.Parameters.AddWithValue("@accId", accId);
                     cmd.Parameters.AddWithValue("@chqNo", (object?)model.ChqNo ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@chqDate", (object?)model.ChqDate ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@amt", model.Amount);
@@ -160,6 +174,11 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@inst", (object?)model.VchNo?.Trim() ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@tdate", (object?)model.VchDate ?? DateTime.Now.ToString("yyyy-MM-dd"));
                     cmd.Parameters.AddWithValue("@sfy", resolvedFy);
+                    cmd.Parameters.AddWithValue("@billNo", (object?)model.BillNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@paidTo", (object?)model.PaidTo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@narration", (object?)model.Narration ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@part1", (object?)model.Part1 ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@part2", (object?)model.Part2 ?? DBNull.Value);
                     newId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
@@ -183,8 +202,19 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode ?? model.FyCode);
                 int rows;
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "OBR_UPDATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureRecoColumns(conn);
+                    int? accId = model.AccountId;
+                    if ((!accId.HasValue || accId.Value <= 0) && !string.IsNullOrWhiteSpace(model.Bank))
+                    {
+                        using var accCmd = conn.CreateCommand();
+                        accCmd.CommandText = "SELECT AccountId FROM SocAccount WHERE LOWER(TRIM(AccountName)) = LOWER(TRIM(@b)) AND IsDeleted = 0 LIMIT 1;";
+                        accCmd.Parameters.AddWithValue("@b", model.Bank.Trim());
+                        var obj = accCmd.ExecuteScalar();
+                        if (obj != null && obj != DBNull.Value) accId = Convert.ToInt32(obj);
+                    }
+
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         UPDATE SocOpeningBankReco SET
                             AccountId       = COALESCE(@accId, AccountId),
@@ -194,10 +224,15 @@ namespace JeevikaERP.Controllers
                             DrCr            = @drcr,
                             IsCleared       = @cleared,
                             InstrumentNo    = @inst,
-                            TransactionDate = @tdate
+                            TransactionDate = @tdate,
+                            BillNo          = @billNo,
+                            PaidTo          = @paidTo,
+                            Narration       = @narration,
+                            Part1           = @part1,
+                            Part2           = @part2
                         WHERE RecoId = @id;";
                     cmd.Parameters.AddWithValue("@id", id);
-                    cmd.Parameters.AddWithValue("@accId", model.AccountId.HasValue ? (object)model.AccountId.Value : DBNull.Value);
+                    cmd.Parameters.AddWithValue("@accId", accId.HasValue && accId.Value > 0 ? (object)accId.Value : DBNull.Value);
                     cmd.Parameters.AddWithValue("@chqNo", (object?)model.ChqNo ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@chqDate", (object?)model.ChqDate ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@amt", model.Amount);
@@ -205,6 +240,11 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@cleared", model.IsCleared ? 1 : 0);
                     cmd.Parameters.AddWithValue("@inst", (object?)model.VchNo?.Trim() ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@tdate", (object?)model.VchDate ?? DateTime.Now.ToString("yyyy-MM-dd"));
+                    cmd.Parameters.AddWithValue("@billNo", (object?)model.BillNo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@paidTo", (object?)model.PaidTo ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@narration", (object?)model.Narration ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@part1", (object?)model.Part1 ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@part2", (object?)model.Part2 ?? DBNull.Value);
                     rows = cmd.ExecuteNonQuery();
                 }
 
@@ -244,6 +284,33 @@ namespace JeevikaERP.Controllers
             {
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
+        }
+
+        private static void EnsureRecoColumns(SqliteConnection conn)
+        {
+            try
+            {
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var pragma = conn.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA table_info(SocOpeningBankReco);";
+                    using var r = pragma.ExecuteReader();
+                    while (r.Read())
+                    {
+                        if (!r.IsDBNull(1)) existing.Add(r.GetString(1));
+                    }
+                }
+                foreach (var col in new[] { "BillNo", "PaidTo", "Narration", "Part1", "Part2" })
+                {
+                    if (!existing.Contains(col))
+                    {
+                        using var alt = conn.CreateCommand();
+                        alt.CommandText = $"ALTER TABLE SocOpeningBankReco ADD COLUMN {col} TEXT;";
+                        alt.ExecuteNonQuery();
+                    }
+                }
+            }
+            catch { }
         }
     }
 

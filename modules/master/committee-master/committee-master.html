@@ -614,9 +614,11 @@
 
   </div>
 
+  <script src="../../../config.js"></script>
   <script src="../../../assets/js/api.js"></script>
   <script src="../../../assets/js/auth.js"></script>
   <script src="../../../assets/js/utils.js"></script>
+  <script src="../../../assets/js/workspace-bridge.js"></script>
   <script>
     (function () {
       'use strict';
@@ -650,10 +652,43 @@
           : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
       }
 
+      function getAuthHeaders() {
+        var headers = { 'Content-Type': 'application/json' };
+        var token = (typeof Auth !== 'undefined' && Auth.getToken)
+          ? Auth.getToken()
+          : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        return headers;
+      }
+
+      function commCheckViewOnly() {
+        var isViewOnly = (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function')
+          ? Auth.isViewOnly()
+          : (function () {
+              var prim = sessionStorage.getItem('primaryActiveSocietyId') || localStorage.getItem('primaryActiveSocietyId');
+              var curr = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+              return !!(prim && curr && String(prim) !== String(curr));
+            })();
+        if (isViewOnly) {
+          var socName = (typeof Auth !== 'undefined' && Auth.getSocietyName)
+            ? Auth.getSocietyName()
+            : (sessionStorage.getItem('activeSocietyName') || 'this society');
+          if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+            WorkspaceBridge.showViewOnlyModal(socName);
+          } else if (window.parent && window.parent.WorkspaceManager && window.parent.WorkspaceManager.showViewOnlyModal) {
+            window.parent.WorkspaceManager.showViewOnlyModal(socName);
+          } else {
+            alert('[READ-ONLY VIEW MODE]\n\nYou are viewing "' + socName + '" in View-Only mode.\nTo make changes, switch to this society from Society Master.');
+          }
+          return true;
+        }
+        return false;
+      }
+
       async function load() {
         try {
           var socId = getActiveSocietyId();
-          var res = await fetch(getApiBase() + '/api/committee?societyId=' + socId + '&includeInactive=true');
+          var res = await fetch(getApiBase() + '/api/committee?societyId=' + socId + '&includeInactive=true', { headers: getAuthHeaders() });
           if (res.ok) {
             var json = await res.json();
             if (json && json.success && Array.isArray(json.data)) members = json.data;
@@ -779,6 +814,7 @@
 
       // ── INLINE VIEW TRANSITIONS (NO POPUP WINDOWS) ────────────────────────
       function openAdd() {
+        if (commCheckViewOnly()) return;
         isFormOpen = true;
         document.getElementById('comm-form-title-text').textContent = 'Committee Member Add';
         document.getElementById('comm_form_id').value = '0';
@@ -815,6 +851,7 @@
       }
 
       function openAlter() {
+        if (commCheckViewOnly()) return;
         if (!selectedId) {
           toast('Please select a committee member from the list first.', false);
           return;
@@ -884,6 +921,7 @@
       }
 
       async function saveMember() {
+        if (commCheckViewOnly()) return;
         var editId = parseInt(document.getElementById('comm_form_id').value) || 0;
         var memberName = document.getElementById('comm_form_memberName').value.trim();
         var flatNo = document.getElementById('comm_form_flatNo').value.trim();
@@ -929,7 +967,7 @@
 
           var response = await fetch(endpoint, {
             method: method,
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify(payload)
           });
 
@@ -967,6 +1005,7 @@
       }
 
       async function deleteSingle() {
+        if (commCheckViewOnly()) return;
         if (!selectedId) {
           toast('Please select a committee member to delete.', false);
           return;
@@ -977,8 +1016,20 @@
         if (!confirm('Are you sure you want to delete committee member: [' + name + ']?')) return;
 
         try {
-          await fetch(getApiBase() + '/api/committee/' + selectedId, { method: 'DELETE' });
-        } catch (e) { }
+          var socId = getActiveSocietyId();
+          var delRes = await fetch(getApiBase() + '/api/committee/' + selectedId + '?societyId=' + socId, {
+            method: 'DELETE',
+            headers: getAuthHeaders()
+          });
+          var delJson = await delRes.json();
+          if (!delRes.ok || (delJson && delJson.success === false)) {
+            toast((delJson && delJson.message) || 'Delete failed.', false);
+            return;
+          }
+        } catch (e) {
+          toast('Delete error: ' + e.message, false);
+          return;
+        }
 
         members = members.filter(function (m) { return (m.committeeId || m.CommitteeId || m.commMemberId || m.CommMemberId) !== selectedId; });
         localStorage.setItem('jeevika_committee_' + getActiveSocietyId(), JSON.stringify(members));
@@ -990,17 +1041,24 @@
       }
 
       function exportRoster() {
-        var csv = 'Designation,Member Name,Flat No,Contact No,Email,Working Period,Address,Remark,Signatory,Status\n';
+        var esc = function (v) { return '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"'; };
+        var csv = 'Designation,Member Name,Flat No,Contact No,Email,Working Period,Address,Remark,Signatory,Status\r\n';
         members.forEach(function (m) {
-          csv += '"' + (m.designation || '') + '","' + (m.memberName || m.name || '') + '","' + (m.flatNo || m.unitNo || '') + '","' + (m.contactNo || m.phone || '') + '","' + (m.email || '') + '","' + (m.workingPeriod || '') + '","' + (m.address || '') + '","' + (m.remark || '') + '","' + (m.isSignatory ? 'YES' : 'NO') + '","' + (m.isActive ? 'ACTIVE' : 'INACTIVE') + '"\n';
+          csv += [
+            m.designation || '', m.memberName || m.name || '', m.flatNo || m.unitNo || '',
+            m.contactNo || m.phone || '', m.email || '', m.workingPeriod || '',
+            m.address || '', m.remark || '', m.isSignatory ? 'YES' : 'NO', m.isActive ? 'ACTIVE' : 'INACTIVE'
+          ].map(esc).join(',') + '\r\n';
         });
 
-        var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        var blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
         a.download = 'Committee_Master_Roster_' + getActiveSocietyId() + '.csv';
+        document.body.appendChild(a);
         a.click();
+        document.body.removeChild(a);
         URL.revokeObjectURL(url);
         toast('Committee Roster CSV exported successfully.', true);
       }

@@ -62,10 +62,17 @@ namespace JeevikaERP.Controllers
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 var resolvedFy = ResolveFyCode(mgr, societyId, fyCode);
                 using var conn = OpenFy(mgr, societyId, resolvedFy, "VENDOR_LIST");
+                EnsureVendorColumns(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT VendorId, VendorUid, VendorCode, VendorName, PanNo, GstNo,
-                           TdsSection, TdsRate, Phone, Email, Address, Category, ContractDetails, IsDeleted
+                           TdsSection, TdsRate, Phone, Email, Address, Category, ContractDetails, IsDeleted,
+                           ContractFrom, ContractTo, COALESCE(ContractValue, 0) AS ContractValue,
+                           COALESCE(Phone2, '') AS Phone2, COALESCE(Status, 'Active') AS Status,
+                           COALESCE(BankHolder, '') AS BankHolder, COALESCE(BankAccount, '') AS BankAccount,
+                           COALESCE(BankName, '') AS BankName, COALESCE(BankIfsc, '') AS BankIfsc,
+                           COALESCE(BankBranch, '') AS BankBranch, COALESCE(IsAuthorized, 0) AS IsAuthorized,
+                           COALESCE(Notes, '') AS Notes
                     FROM SocVendor
                     WHERE IsDeleted = 0
                     ORDER BY VendorName;";
@@ -92,10 +99,17 @@ namespace JeevikaERP.Controllers
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 var resolvedFy = ResolveFyCode(mgr, societyId, fyCode);
                 using var conn = OpenFy(mgr, societyId, resolvedFy, "VENDOR_GET");
+                EnsureVendorColumns(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT VendorId, VendorUid, VendorCode, VendorName, PanNo, GstNo,
-                           TdsSection, TdsRate, Phone, Email, Address, Category, ContractDetails, IsDeleted
+                           TdsSection, TdsRate, Phone, Email, Address, Category, ContractDetails, IsDeleted,
+                           ContractFrom, ContractTo, COALESCE(ContractValue, 0) AS ContractValue,
+                           COALESCE(Phone2, '') AS Phone2, COALESCE(Status, 'Active') AS Status,
+                           COALESCE(BankHolder, '') AS BankHolder, COALESCE(BankAccount, '') AS BankAccount,
+                           COALESCE(BankName, '') AS BankName, COALESCE(BankIfsc, '') AS BankIfsc,
+                           COALESCE(BankBranch, '') AS BankBranch, COALESCE(IsAuthorized, 0) AS IsAuthorized,
+                           COALESCE(Notes, '') AS Notes
                     FROM SocVendor
                     WHERE VendorId = @id AND IsDeleted = 0 LIMIT 1;";
                 cmd.Parameters.AddWithValue("@id", id);
@@ -131,15 +145,18 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = ResolveFyCode(mgr, model.SocietyId, model.FYCode);
                 int newId;
                 using (var conn = OpenFy(mgr, model.SocietyId, resolvedFy, "VENDOR_UPSERT"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureVendorColumns(conn);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         INSERT INTO SocVendor
                             (VendorUid, VendorCode, VendorName, PanNo, GstNo, TdsSection, TdsRate,
-                             Phone, Email, Address, Category, ContractDetails, IsActive, IsDeleted)
+                             Phone, Email, Address, Category, ContractDetails, IsActive, IsDeleted,
+                             ContractFrom, ContractTo, ContractValue, Phone2, Status, BankHolder, BankAccount, BankName, BankIfsc, BankBranch, IsAuthorized, Notes)
                         VALUES
                             (@uid, @code, @name, @pan, @gst, @tdsSec, @tdsRate,
-                             @contact, @email, @addr, @cNo, @cDetails, 1, 0)
+                             @contact, @email, @addr, @cNo, @cDetails, 1, 0,
+                             @cFrom, @cTo, @cVal, @phone2, @status, @bHolder, @bAcc, @bName, @bIfsc, @bBranch, @isAuth, @notes)
                         ON CONFLICT(VendorCode) DO UPDATE SET
                             VendorName      = excluded.VendorName,
                             PanNo           = excluded.PanNo,
@@ -151,6 +168,18 @@ namespace JeevikaERP.Controllers
                             Address         = excluded.Address,
                             Category        = excluded.Category,
                             ContractDetails = excluded.ContractDetails,
+                            ContractFrom    = excluded.ContractFrom,
+                            ContractTo      = excluded.ContractTo,
+                            ContractValue   = excluded.ContractValue,
+                            Phone2          = excluded.Phone2,
+                            Status          = excluded.Status,
+                            BankHolder      = excluded.BankHolder,
+                            BankAccount     = excluded.BankAccount,
+                            BankName        = excluded.BankName,
+                            BankIfsc        = excluded.BankIfsc,
+                            BankBranch      = excluded.BankBranch,
+                            IsAuthorized    = excluded.IsAuthorized,
+                            Notes           = excluded.Notes,
                             IsActive        = 1,
                             IsDeleted       = 0;
                         SELECT VendorId FROM SocVendor WHERE VendorCode = @code LIMIT 1;";
@@ -185,8 +214,9 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = ResolveFyCode(mgr, model.SocietyId, model.FYCode);
                 int rows;
                 using (var conn = OpenFy(mgr, model.SocietyId, resolvedFy, "VENDOR_UPDATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureVendorColumns(conn);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         UPDATE SocVendor SET
                             VendorCode      = @code,
@@ -200,6 +230,18 @@ namespace JeevikaERP.Controllers
                             Address         = @addr,
                             Category        = @cNo,
                             ContractDetails = @cDetails,
+                            ContractFrom    = @cFrom,
+                            ContractTo      = @cTo,
+                            ContractValue   = @cVal,
+                            Phone2          = @phone2,
+                            Status          = @status,
+                            BankHolder      = @bHolder,
+                            BankAccount     = @bAcc,
+                            BankName        = @bName,
+                            BankIfsc        = @bIfsc,
+                            BankBranch      = @bBranch,
+                            IsAuthorized    = @isAuth,
+                            Notes           = @notes,
                             IsActive        = 1,
                             IsDeleted       = 0
                         WHERE VendorId = @id;";
@@ -254,6 +296,7 @@ namespace JeevikaERP.Controllers
             decimal D(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? 0m : Convert.ToDecimal(r.GetValue(i)); }
             bool B(string col) { var i = r.GetOrdinal(col); return !r.IsDBNull(i) && Convert.ToInt32(r.GetValue(i)) != 0; }
 
+            var val = D("ContractValue");
             return new
             {
                 vendorId = I("VendorId"),
@@ -265,17 +308,56 @@ namespace JeevikaERP.Controllers
                 tdsSection = S("TdsSection"),
                 tdsRate = D("TdsRate"),
                 contactNo = S("Phone"),
+                phone2 = S("Phone2"),
                 email = S("Email"),
                 address = S("Address"),
                 contractNo = S("Category"),
                 category = S("Category"),
-                contractFrom = (string?)null,
-                contractTo = (string?)null,
-                contractValue = 0m,
-                monthlyCost = 0m,
+                contractFrom = string.IsNullOrWhiteSpace(S("ContractFrom")) ? null : S("ContractFrom"),
+                contractTo = string.IsNullOrWhiteSpace(S("ContractTo")) ? null : S("ContractTo"),
+                contractValue = val,
+                monthlyCost = val,
+                status = string.IsNullOrWhiteSpace(S("Status")) ? "Active" : S("Status"),
+                bankHolder = S("BankHolder"),
+                bankAccount = S("BankAccount"),
+                bankName = S("BankName"),
+                bankIfsc = S("BankIfsc"),
+                bankBranch = S("BankBranch"),
+                isAuthorized = B("IsAuthorized"),
+                notes = S("Notes"),
                 contractDetails = S("ContractDetails"),
                 isDeleted = B("IsDeleted")
             };
+        }
+
+        private static void EnsureVendorColumns(SqliteConnection conn)
+        {
+            try
+            {
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var pragma = conn.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA table_info(SocVendor);";
+                    using var r = pragma.ExecuteReader();
+                    while (r.Read()) if (!r.IsDBNull(1)) existing.Add(r.GetString(1));
+                }
+                foreach (var (col, def) in new[]
+                {
+                    ("ContractFrom", "TEXT"), ("ContractTo", "TEXT"), ("ContractValue", "NUMERIC(14,2) DEFAULT 0"),
+                    ("Phone2", "TEXT"), ("Status", "TEXT DEFAULT 'Active'"),
+                    ("BankHolder", "TEXT"), ("BankAccount", "TEXT"), ("BankName", "TEXT"),
+                    ("BankIfsc", "TEXT"), ("BankBranch", "TEXT"), ("IsAuthorized", "INTEGER DEFAULT 0"), ("Notes", "TEXT")
+                })
+                {
+                    if (!existing.Contains(col))
+                    {
+                        using var alt = conn.CreateCommand();
+                        alt.CommandText = $"ALTER TABLE SocVendor ADD COLUMN {col} {def};";
+                        alt.ExecuteNonQuery();
+                    }
+                }
+            }
+            catch { }
         }
 
         private static void AddVendorParams(SqliteCommand cmd, VendorModel m)
@@ -293,6 +375,18 @@ namespace JeevikaERP.Controllers
             cmd.Parameters.AddWithValue("@cNo", (object?)m.ContractNo ?? DBNull.Value);
             var details = m.ContractValue > 0 ? $"Value={m.ContractValue:0.00}" : (m.ContractNo ?? "");
             cmd.Parameters.AddWithValue("@cDetails", (object?)details ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@cFrom", m.ContractFrom.HasValue ? m.ContractFrom.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
+            cmd.Parameters.AddWithValue("@cTo", m.ContractTo.HasValue ? m.ContractTo.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
+            cmd.Parameters.AddWithValue("@cVal", m.ContractValue);
+            cmd.Parameters.AddWithValue("@phone2", (object?)m.Phone2 ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@status", string.IsNullOrWhiteSpace(m.Status) ? "Active" : m.Status.Trim());
+            cmd.Parameters.AddWithValue("@bHolder", (object?)m.BankHolder ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@bAcc", (object?)m.BankAccount ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@bName", (object?)m.BankName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@bIfsc", (object?)m.BankIfsc ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@bBranch", (object?)m.BankBranch ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@isAuth", m.IsAuthorized ? 1 : 0);
+            cmd.Parameters.AddWithValue("@notes", (object?)m.Notes ?? DBNull.Value);
         }
     }
 
@@ -322,5 +416,13 @@ namespace JeevikaERP.Controllers
         public DateTime? ContractTo { get; set; }
         public decimal ContractValue { get; set; } = 0;
         public decimal MonthlyCost { get; set; } = 0;
+        public string? Phone2 { get; set; }
+        public string? Status { get; set; }
+        public string? BankHolder { get; set; }
+        public string? BankAccount { get; set; }
+        public string? BankName { get; set; }
+        public string? BankIfsc { get; set; }
+        public string? BankBranch { get; set; }
+        public bool IsAuthorized { get; set; } = false;
     }
 }

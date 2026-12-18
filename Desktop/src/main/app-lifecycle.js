@@ -5,7 +5,7 @@
 // backend process management, and clean application exit.
 // ═══════════════════════════════════════════════════════════
 
-const { app } = require('electron');
+const { app, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -29,6 +29,7 @@ function logStep(msg) {
 function initializeApp(config) {
   logStep('Registering app.whenReady listener');
   app.whenReady().then(async () => {
+    try { await session.defaultSession.clearCache(); } catch (e) {}
     logStep('app.whenReady triggered! Creating main window...');
     const mainWindow = windowManager.createMainWindow(config);
     logStep('MainWindow created.');

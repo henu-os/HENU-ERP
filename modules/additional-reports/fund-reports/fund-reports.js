@@ -453,7 +453,7 @@ function exportFundExcel() {
   const fromDate = document.getElementById('fnd-from-date') ? document.getElementById('fnd-from-date').value : '';
   const toDate = document.getElementById('fnd-to-date') ? document.getElementById('fnd-to-date').value : '';
   const soc = currentSociety || {};
-  const socName = soc.societyName || 'HENU CO-OPERATIVE HOUSING SOCIETY LTD.';
+  const socName = soc.societyName || (window.Auth && Auth.getSocietyName && Auth.getSocietyName()) || 'CO-OPERATIVE HOUSING SOCIETY LTD.';
   const address = soc.address || '';
   const pan = soc.pan || '-';
   const tan = soc.tan || '-';

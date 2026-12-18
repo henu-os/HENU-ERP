@@ -75,7 +75,8 @@ namespace JeevikaERP.Controllers
                                 COALESCE(SUM(MAX(0, TotalAmount - PaidAmount)), 0),
                                 COALESCE(SUM(CASE WHEN TotalAmount > PaidAmount THEN 1 ELSE 0 END), 0)
                             FROM SocMemberBill
-                            WHERE UPPER(Status) != 'CANCELLED';";
+                            WHERE COALESCE(IsDeleted, 0) = 0
+                              AND UPPER(COALESCE(Status, '')) NOT IN ('CANCELLED', 'DELETED');";
                         using var r = cmd.ExecuteReader();
                         if (r.Read())
                         {
@@ -121,7 +122,9 @@ namespace JeevikaERP.Controllers
                         cmd.CommandText = @"
                             SELECT BillId, BillNo, BillDate, DueDate, MemberUid, TotalAmount, PaidAmount
                             FROM SocMemberBill
-                            WHERE UPPER(Status) != 'CANCELLED' AND TotalAmount > PaidAmount
+                            WHERE COALESCE(IsDeleted, 0) = 0
+                              AND UPPER(COALESCE(Status, '')) NOT IN ('CANCELLED', 'DELETED')
+                              AND TotalAmount > PaidAmount
                             ORDER BY (TotalAmount - PaidAmount) DESC, DueDate ASC
                             LIMIT 6;";
                         using var r = cmd.ExecuteReader();

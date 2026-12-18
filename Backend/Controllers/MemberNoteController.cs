@@ -131,13 +131,22 @@ namespace JeevikaERP.Controllers
 
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode ?? model.FyCode);
                 var isCredit = (model.NoteType ?? "").Contains("Credit", StringComparison.OrdinalIgnoreCase);
-                var noteType = isCredit ? "CREDIT" : "DEBIT";
+                var noteType = isCredit ? "CREDIT_NOTE" : "DEBIT_NOTE";
                 var noteNo = string.IsNullOrWhiteSpace(model.NoteNo) ? $"{(isCredit ? "CN" : "DN")}/{DateTime.UtcNow:yyyyMMddHHmmss}" : model.NoteNo.Trim();
                 int noteId;
 
                 using (var fyConn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "NOTE_CREATE"))
                 using (var tx = fyConn.BeginTransaction())
                 {
+                    using (var clean = fyConn.CreateCommand())
+                    {
+                        clean.Transaction = tx;
+                        clean.CommandText = "DELETE FROM SocMemberNote WHERE NoteType = @nt AND NoteNo = @nno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
+                        clean.Parameters.AddWithValue("@nt", noteType);
+                        clean.Parameters.AddWithValue("@nno", noteNo);
+                        clean.ExecuteNonQuery();
+                    }
+
                     using (var ins = fyConn.CreateCommand())
                     {
                         ins.Transaction = tx;
@@ -170,7 +179,7 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        [HttpDelete("{id}")]
+        [HttpDelete("{*id}")]
         public IActionResult DeleteNote(string id, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0) societyId = 1;
@@ -178,24 +187,67 @@ namespace JeevikaERP.Controllers
             {
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                var decodedId = Uri.UnescapeDataString(id ?? "").Trim();
+                int rows = 0;
                 using (var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "NOTE_DELETE"))
-                using (var cmd = fyConn.CreateCommand())
+                using (var tx = fyConn.BeginTransaction())
                 {
-                    if (int.TryParse(id, out var numId))
+                    var linkedVids = new List<int>();
+                    bool isNum = int.TryParse(decodedId, out var numId);
+                    using (var findCmd = fyConn.CreateCommand())
                     {
-                        cmd.CommandText = "UPDATE SocMemberNote SET Status = 'DELETED' WHERE NoteId = @id OR VoucherId = @id;";
-                        cmd.Parameters.AddWithValue("@id", numId);
+                        findCmd.Transaction = tx;
+                        findCmd.CommandText = isNum
+                            ? "SELECT COALESCE(VoucherId, 0) FROM SocMemberNote WHERE (NoteId = @id OR VoucherId = @id OR NoteNo = @no) AND UPPER(COALESCE(Status, '')) != 'DELETED';"
+                            : "SELECT COALESCE(VoucherId, 0) FROM SocMemberNote WHERE NoteNo = @no AND UPPER(COALESCE(Status, '')) != 'DELETED';";
+                        if (isNum) findCmd.Parameters.AddWithValue("@id", numId);
+                        findCmd.Parameters.AddWithValue("@no", decodedId);
+                        using var r = findCmd.ExecuteReader();
+                        while (r.Read())
+                        {
+                            var vid = r.GetInt32(0);
+                            if (vid > 0) linkedVids.Add(vid);
+                        }
                     }
-                    else
+
+                    using (var cmd = fyConn.CreateCommand())
                     {
-                        cmd.CommandText = "UPDATE SocMemberNote SET Status = 'DELETED' WHERE NoteNo = @no;";
-                        cmd.Parameters.AddWithValue("@no", id);
+                        cmd.Transaction = tx;
+                        if (isNum)
+                        {
+                            cmd.CommandText = "UPDATE SocMemberNote SET Status = 'DELETED' WHERE (NoteId = @id OR VoucherId = @id OR NoteNo = @no) AND UPPER(COALESCE(Status, '')) != 'DELETED';";
+                            cmd.Parameters.AddWithValue("@id", numId);
+                            cmd.Parameters.AddWithValue("@no", decodedId);
+                        }
+                        else
+                        {
+                            cmd.CommandText = "UPDATE SocMemberNote SET Status = 'DELETED' WHERE NoteNo = @no AND UPPER(COALESCE(Status, '')) != 'DELETED';";
+                            cmd.Parameters.AddWithValue("@no", decodedId);
+                        }
+                        rows = cmd.ExecuteNonQuery();
                     }
-                    cmd.ExecuteNonQuery();
+
+                    foreach (var vid in linkedVids)
+                    {
+                        using var delD = fyConn.CreateCommand();
+                        delD.Transaction = tx;
+                        delD.CommandText = "DELETE FROM SocVoucherDetail WHERE VoucherId = @vid;";
+                        delD.Parameters.AddWithValue("@vid", vid);
+                        delD.ExecuteNonQuery();
+
+                        using var delH = fyConn.CreateCommand();
+                        delH.Transaction = tx;
+                        delH.CommandText = "UPDATE SocVoucherHeader SET Status = 'DELETED', IsDeleted = 1 WHERE VoucherId = @vid;";
+                        delH.Parameters.AddWithValue("@vid", vid);
+                        delH.ExecuteNonQuery();
+                    }
+
+                    tx.Commit();
                 }
 
-                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocMemberNote", id, "DELETE");
-                return Ok(new { success = true, message = "Note deleted successfully." });
+                if (rows == 0) return NotFound(new { success = false, message = "Note not found." });
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "TRANSACTIONS", "SocMemberNote", decodedId, "DELETE");
+                return Ok(new { success = true, message = "Note deleted successfully.", rowsAffected = rows });
             }
             catch (Exception ex)
             {

@@ -4,8 +4,12 @@
 // 100% Dynamic DB Driven — Zero Hardcoding
 // ═══════════════════════════════════════════════════════════
 
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
 using System.Text.Json.Serialization;
 using Npgsql;
 
@@ -159,12 +163,13 @@ namespace JeevikaERP.Controllers
             [FromQuery] string? toMemberCode,
             [FromQuery] string? individualMemberCode,
             [FromQuery] DateTime? fromDate,
-            [FromQuery] DateTime? toDate)
+            [FromQuery] DateTime? toDate,
+            [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var data = GetMemberHeadwiseLedgerData(conn, societyId, fyId, billTypeId, fromMemberCode, toMemberCode, individualMemberCode, fromDate, toDate);
+                if (societyId <= 0) societyId = 1;
+                var data = BuildMemberLedgerSqlite(societyId, fyCode, billTypeId, fromMemberCode, toMemberCode, individualMemberCode, fromDate, toDate);
                 return Ok(new
                 {
                     success = true,
@@ -181,6 +186,337 @@ namespace JeevikaERP.Controllers
             {
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
+        }
+
+        private static (List<MemberLedgerDto> memberLedgers, List<DynamicColumnDto> globalColumns, string societyName, string billTypeName, string fyLabel, DateTime startDate, DateTime endDate)
+        BuildMemberLedgerSqlite(
+            int societyId,
+            string? fyCode,
+            int? billTypeId,
+            string? fromMemberCode,
+            string? toMemberCode,
+            string? individualMemberCode,
+            DateTime? fromDate,
+            DateTime? toDate)
+        {
+            var mgr = SqliteScopeHelper.GetManager();
+            var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+
+            string societyName = "Housing Society";
+            DateTime fyStart = new DateTime(DateTime.Today.Month >= 4 ? DateTime.Today.Year : DateTime.Today.Year - 1, 4, 1);
+            DateTime fyEnd = fyStart.AddYears(1).AddDays(-1);
+            var members = new List<(MemberInfoDto Info, string Uid)>();
+
+            using (var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "RPT_MEM_SOC"))
+            {
+                using (var sCmd = sConn.CreateCommand())
+                {
+                    sCmd.CommandText = "SELECT SocietyName FROM SocietyProfile LIMIT 1;";
+                    try { var sn = sCmd.ExecuteScalar()?.ToString(); if (!string.IsNullOrWhiteSpace(sn)) societyName = sn; } catch { }
+                }
+                if (societyName == "Housing Society")
+                {
+                    var socEntry = mgr.Registry.ListSocieties().FirstOrDefault(s => s.SocietyId == societyId);
+                    if (socEntry != null && !string.IsNullOrWhiteSpace(socEntry.SocietyName)) societyName = socEntry.SocietyName;
+                }
+
+                using (var fyCmd = sConn.CreateCommand())
+                {
+                    fyCmd.CommandText = "SELECT FYStart, FYEnd FROM FinancialYearIndex WHERE FYCode = @fy LIMIT 1;";
+                    fyCmd.Parameters.AddWithValue("@fy", resolvedFy);
+                    using var fr = fyCmd.ExecuteReader();
+                    if (fr.Read())
+                    {
+                        if (!fr.IsDBNull(0) && DateTime.TryParse(fr.GetString(0), out var fs)) fyStart = fs;
+                        if (!fr.IsDBNull(1) && DateTime.TryParse(fr.GetString(1), out var fe)) fyEnd = fe;
+                    }
+                }
+
+                using (var mCmd = sConn.CreateCommand())
+                {
+                    mCmd.CommandText = @"
+                        SELECT m.MemberId, COALESCE(m.MemberUid, ''), COALESCE(m.MemberCode, ''), COALESCE(m.MemberName, ''),
+                               COALESCE(u.Wing, ''), COALESCE(u.UnitNo, ''), COALESCE(m.Mobile, ''), COALESCE(u.Building, ''), COALESCE(u.AreaSqFt, 0)
+                        FROM SocMember m
+                        LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                        WHERE m.IsDeleted = 0 AND m.IsActive = 1
+                          AND m.MemberCode NOT LIKE '%\_del\_%' ESCAPE '\'
+                        ORDER BY m.MemberCode, m.MemberName;";
+                    using var mr = mCmd.ExecuteReader();
+                    while (mr.Read())
+                    {
+                        var code = mr.GetString(2);
+                        if (!string.IsNullOrWhiteSpace(individualMemberCode) && !code.Equals(individualMemberCode.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!string.IsNullOrWhiteSpace(fromMemberCode) && string.Compare(code, fromMemberCode.Trim(), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (!string.IsNullOrWhiteSpace(toMemberCode) && string.Compare(code, toMemberCode.Trim(), StringComparison.OrdinalIgnoreCase) > 0) continue;
+
+                        members.Add((new MemberInfoDto
+                        {
+                            MemberId = mr.GetInt32(0),
+                            MemberCode = code,
+                            MemberName = mr.GetString(3),
+                            Wing = mr.GetString(4),
+                            FlatNo = mr.GetString(5),
+                            ContactNo = mr.GetString(6),
+                            Building = mr.GetString(7),
+                            AreaSqFt = Convert.ToDecimal(mr.GetValue(8))
+                        }, mr.GetString(1)));
+                    }
+                }
+            }
+
+            DateTime startDate = fromDate ?? fyStart;
+            DateTime endDate = toDate ?? fyEnd;
+            var ledgers = new List<MemberLedgerDto>();
+            var globalCols = new List<DynamicColumnDto>();
+            var seenCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string selectedBtName = "All Bill Types";
+
+            using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "RPT_MEM_FY");
+
+            var billTypes = new List<(int Id, string Name, string Priority, List<DynamicColumnDto> Cols)>();
+            using (var btCmd = fConn.CreateCommand())
+            {
+                btCmd.CommandText = "SELECT BillTypeId, BillTypeName FROM SocBillType WHERE IsActive = 1 ORDER BY SequenceNo, BillTypeId;";
+                using var br = btCmd.ExecuteReader();
+                while (br.Read())
+                {
+                    int btid = br.GetInt32(0);
+                    string bname = br.GetString(1);
+                    string prio = "Interest First";
+                    if (billTypeId.HasValue && billTypeId.Value > 0 && btid != billTypeId.Value) continue;
+                    if (billTypeId.HasValue && billTypeId.Value > 0) selectedBtName = bname;
+                    billTypes.Add((btid, bname, prio, new List<DynamicColumnDto>()));
+                }
+            }
+            if (billTypes.Count == 0) billTypes.Add((1, "Maintenance", "Interest First", new List<DynamicColumnDto>()));
+
+            foreach (var bt in billTypes)
+            {
+                using var hCmd = fConn.CreateCommand();
+                hCmd.CommandText = @"
+                    SELECT h.HeadId, COALESCE(a.AccountCode, ''), COALESCE(NULLIF(h.DisplayName, ''), a.AccountName, '')
+                    FROM SocBillTypeHead h
+                    JOIN SocAccount a ON h.AccountId = a.AccountId
+                    WHERE h.BillTypeId = @btid
+                    ORDER BY h.SrNo, h.HeadId;";
+                hCmd.Parameters.AddWithValue("@btid", bt.Id);
+                using var hr = hCmd.ExecuteReader();
+                while (hr.Read())
+                {
+                    var col = new DynamicColumnDto
+                    {
+                        HeadId = hr.GetInt32(0),
+                        HeadCode = hr.GetString(1),
+                        HeadName = hr.GetString(2).Trim().ToUpperInvariant()
+                    };
+                    if (!string.IsNullOrWhiteSpace(col.HeadName))
+                    {
+                        bt.Cols.Add(col);
+                        if (seenCols.Add(col.HeadName)) globalCols.Add(col);
+                    }
+                }
+            }
+
+            // Load opening balances by MemberUid + BillType
+            var opMap = new Dictionary<string, (decimal Prin, decimal Int)>(StringComparer.OrdinalIgnoreCase);
+            using (var opCmd = fConn.CreateCommand())
+            {
+                opCmd.CommandText = "SELECT MemberUid, COALESCE(BillType, 'Maintenance'), COALESCE(OpPrincipal, 0), COALESCE(OpInterest, 0) FROM SocMemberOpBalance;";
+                using var opr = opCmd.ExecuteReader();
+                while (opr.Read())
+                {
+                    var key = $"{opr.GetString(0)}|{opr.GetString(1)}";
+                    opMap[key] = (Convert.ToDecimal(opr.GetValue(2)), Convert.ToDecimal(opr.GetValue(3)));
+                }
+            }
+
+            // Load bills + bill items
+            var billItemsMap = new Dictionary<int, Dictionary<string, decimal>>();
+            using (var biCmd = fConn.CreateCommand())
+            {
+                biCmd.CommandText = "SELECT BillId, COALESCE(AccountName, ''), COALESCE(Amount, 0) FROM SocMemberBillItem;";
+                using var bir = biCmd.ExecuteReader();
+                while (bir.Read())
+                {
+                    int bid = bir.GetInt32(0);
+                    string aname = bir.GetString(1).Trim().ToUpperInvariant();
+                    decimal amt = Convert.ToDecimal(bir.GetValue(2));
+                    if (!billItemsMap.TryGetValue(bid, out var dict)) { dict = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase); billItemsMap[bid] = dict; }
+                    if (!string.IsNullOrEmpty(aname))
+                    {
+                        dict[aname] = (dict.TryGetValue(aname, out var ex) ? ex : 0m) + amt;
+                        if (seenCols.Add(aname)) globalCols.Add(new DynamicColumnDto { HeadName = aname });
+                    }
+                }
+            }
+
+            var billsList = new List<(int BillId, int MemberId, string BillType, DateTime Date, string No, string Period, decimal Prin, decimal Int, decimal Tot)>();
+            using (var bCmd = fConn.CreateCommand())
+            {
+                bCmd.CommandText = @"
+                    SELECT BillId, MemberId, COALESCE(BillType, 'Maintenance'), BillDate, BillNo, COALESCE(Period, ''),
+                           COALESCE(PrincipalAmount, 0), COALESCE(InterestAmount, 0), COALESCE(TotalAmount, 0)
+                    FROM SocMemberBill
+                    WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0
+                    ORDER BY BillDate, BillId;";
+                bCmd.Parameters.AddWithValue("@sid", societyId);
+                using var br = bCmd.ExecuteReader();
+                while (br.Read())
+                {
+                    DateTime dt = DateTime.TryParse(br.IsDBNull(3) ? "" : br.GetString(3), out var d) ? d : fyStart;
+                    billsList.Add((br.GetInt32(0), br.GetInt32(1), br.GetString(2), dt, br.IsDBNull(4) ? "" : br.GetString(4), br.GetString(5),
+                        Convert.ToDecimal(br.GetValue(6)), Convert.ToDecimal(br.GetValue(7)), Convert.ToDecimal(br.GetValue(8))));
+                }
+            }
+
+            // Load vouchers (Receipts, Reversals, Transfers)
+            var vouchersList = new List<(DateTime Date, string No, string Type, string MemberUid, string RefNo, string Narr, decimal Amt)>();
+            using (var vCmd = fConn.CreateCommand())
+            {
+                vCmd.CommandText = @"
+                    SELECT vh.VoucherDate, vh.VoucherNo, vh.VoucherType, COALESCE(d.MemberUid, ''), COALESCE(vh.ReferenceNo, ''),
+                           COALESCE(vh.Narration, ''), COALESCE(vh.TotalAmount, 0)
+                    FROM SocVoucherHeader vh
+                    LEFT JOIN SocVoucherDetail d ON d.VoucherId = vh.VoucherId AND d.LineNo = 1
+                    WHERE UPPER(COALESCE(vh.Status, '')) != 'DELETED'
+                      AND vh.VoucherType IN ('MemberReceipt', 'Receipt', 'MemberReceiptReversal', 'ReceiptReversal', 'REV', 'MemberBillTypeTransfer', 'BillTypeTransfer')
+                    ORDER BY vh.VoucherDate, vh.VoucherId;";
+                using var vr = vCmd.ExecuteReader();
+                while (vr.Read())
+                {
+                    DateTime dt = DateTime.TryParse(vr.IsDBNull(0) ? "" : vr.GetString(0), out var d) ? d : fyStart;
+                    vouchersList.Add((dt, vr.IsDBNull(1) ? "" : vr.GetString(1), vr.IsDBNull(2) ? "" : vr.GetString(2),
+                        vr.GetString(3), vr.GetString(4), vr.GetString(5), Convert.ToDecimal(vr.GetValue(6))));
+                }
+            }
+
+            // Load Member Notes
+            var notesList = new List<(DateTime Date, string No, string Type, string MemberUid, string Reason, decimal Amt)>();
+            using (var nCmd = fConn.CreateCommand())
+            {
+                nCmd.CommandText = @"
+                    SELECT NoteDate, NoteNo, NoteType, COALESCE(MemberUid, ''), COALESCE(Reason, ''), COALESCE(Amount, 0)
+                    FROM SocMemberNote
+                    WHERE UPPER(COALESCE(Status, '')) != 'DELETED'
+                    ORDER BY NoteDate, NoteId;";
+                using var nr = nCmd.ExecuteReader();
+                while (nr.Read())
+                {
+                    DateTime dt = DateTime.TryParse(nr.IsDBNull(0) ? "" : nr.GetString(0), out var d) ? d : fyStart;
+                    notesList.Add((dt, nr.IsDBNull(1) ? "" : nr.GetString(1), nr.IsDBNull(2) ? "DEBIT" : nr.GetString(2),
+                        nr.GetString(3), nr.GetString(4), Convert.ToDecimal(nr.GetValue(5))));
+                }
+            }
+
+            foreach (var mem in members)
+            {
+                string flat = !string.IsNullOrEmpty(mem.Info.Wing) ? $"{mem.Info.Wing}-{mem.Info.FlatNo}" : mem.Info.FlatNo;
+                foreach (var bt in billTypes)
+                {
+                    opMap.TryGetValue($"{mem.Uid}|{bt.Name}", out var op);
+                    decimal curPrin = op.Prin;
+                    decimal curInt = op.Int;
+                    decimal running = op.Prin + op.Int;
+
+                    var txRows = new List<(DateTime Date, string No, string Period, string Type, Dictionary<string, decimal> Heads, decimal Prin, decimal Int, decimal Dr, decimal Cr)>();
+
+                    foreach (var b in billsList.Where(x => x.MemberId == mem.Info.MemberId && x.BillType.Equals(bt.Name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var heads = billItemsMap.TryGetValue(b.BillId, out var hi) ? new Dictionary<string, decimal>(hi, StringComparer.OrdinalIgnoreCase) : new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                        txRows.Add((b.Date, b.No, b.Period, "Bill", heads, b.Prin, b.Int, b.Tot, 0m));
+                    }
+
+                    foreach (var v in vouchersList)
+                    {
+                        bool matchMem = (!string.IsNullOrEmpty(mem.Uid) && v.MemberUid.Equals(mem.Uid, StringComparison.OrdinalIgnoreCase))
+                            || v.RefNo.Equals(mem.Info.MemberCode, StringComparison.OrdinalIgnoreCase)
+                            || (!string.IsNullOrEmpty(mem.Info.MemberName) && v.Narr.Contains(mem.Info.MemberName, StringComparison.OrdinalIgnoreCase))
+                            || (!string.IsNullOrEmpty(flat) && v.Narr.Contains($"({flat})", StringComparison.OrdinalIgnoreCase));
+                        if (!matchMem) continue;
+
+                        bool isMajor = v.Narr.IndexOf("major repair", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool matchBt = v.Narr.IndexOf(bt.Name, StringComparison.OrdinalIgnoreCase) >= 0
+                            || (bt.Name.Equals("Maintenance", StringComparison.OrdinalIgnoreCase) && !isMajor);
+                        if (!matchBt) continue;
+
+                        bool isRev = v.Type.Contains("Reversal", StringComparison.OrdinalIgnoreCase) || v.Type.Equals("REV", StringComparison.OrdinalIgnoreCase);
+                        txRows.Add((v.Date, v.No, v.Narr, isRev ? "Reversal" : "Receipt",
+                            new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase), isRev ? v.Amt : 0m, 0m, isRev ? v.Amt : 0m, isRev ? 0m : v.Amt));
+                    }
+
+                    foreach (var n in notesList.Where(x => x.MemberUid.Equals(mem.Uid, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        if (!bt.Name.Equals("Maintenance", StringComparison.OrdinalIgnoreCase)) continue;
+                        bool isCr = n.Type.Contains("Credit", StringComparison.OrdinalIgnoreCase);
+                        txRows.Add((n.Date, n.No, n.Reason, isCr ? "Credit Note" : "Debit Note",
+                            new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase), n.Amt, 0m, isCr ? 0m : n.Amt, isCr ? n.Amt : 0m));
+                    }
+
+                    var ordered = txRows.OrderBy(t => t.Date).ThenBy(t => t.No).ToList();
+                    var finalTxs = new List<TransactionDto>();
+                    var headTotals = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                    decimal grandDr = 0m, grandCr = 0m;
+
+                    foreach (var t in ordered)
+                    {
+                        if (t.Date < startDate)
+                        {
+                            running += t.Dr - t.Cr;
+                            continue;
+                        }
+                        if (t.Date > endDate) continue;
+
+                        running += t.Dr - t.Cr;
+                        grandDr += t.Dr;
+                        grandCr += t.Cr;
+                        foreach (var kv in t.Heads)
+                            headTotals[kv.Key] = (headTotals.TryGetValue(kv.Key, out var ex) ? ex : 0m) + kv.Value;
+
+                        finalTxs.Add(new TransactionDto
+                        {
+                            VoucherDate = t.Date.ToString("yyyy-MM-dd"),
+                            VoucherNo = t.No,
+                            Period = t.Period,
+                            VoucherType = t.Type,
+                            HeadAmounts = t.Heads,
+                            PrincipalAmount = t.Prin,
+                            InterestAmount = t.Int,
+                            TotalDebit = t.Dr,
+                            TotalCredit = t.Cr,
+                            RunningBalance = running
+                        });
+                    }
+
+                    if (finalTxs.Count == 0 && op.Prin == 0m && op.Int == 0m) continue;
+
+                    ledgers.Add(new MemberLedgerDto
+                    {
+                        MemberInfo = mem.Info,
+                        BillTypeId = bt.Id,
+                        BillTypeName = bt.Name,
+                        DynamicColumns = bt.Cols,
+                        OpeningBalance = new OpeningBalanceDto
+                        {
+                            Principal = op.Prin,
+                            Interest = op.Int,
+                            TotalOpening = op.Prin + op.Int
+                        },
+                        Transactions = finalTxs,
+                        ClosingBalance = new ClosingBalanceDto
+                        {
+                            HeadWiseTotals = headTotals,
+                            TotalPrincipal = Math.Max(0m, running),
+                            TotalInterest = 0m,
+                            GrandTotalDebit = grandDr,
+                            GrandTotalCredit = grandCr,
+                            NetClosingBalance = running
+                        }
+                    });
+                }
+            }
+
+            return (ledgers, globalCols, societyName, selectedBtName, resolvedFy, startDate, endDate);
         }
 
         public static (List<MemberLedgerDto> memberLedgers, List<DynamicColumnDto> globalColumns, string societyName, string billTypeName, string fyLabel, DateTime startDate, DateTime endDate)
@@ -1068,7 +1404,32 @@ namespace JeevikaERP.Controllers
             [FromQuery] string? toMemberCode,
             [FromQuery] string? individualMemberCode,
             [FromQuery] DateTime? fromDate,
-            [FromQuery] DateTime? toDate)
+            [FromQuery] DateTime? toDate,
+            [FromQuery] string? fyCode = null)
+        {
+            try
+            {
+                if (societyId <= 0) societyId = 1;
+                var data = BuildMemberLedgerSqlite(societyId, fyCode, billTypeId, fromMemberCode, toMemberCode, individualMemberCode, fromDate, toDate);
+                return Ok(new
+                {
+                    success = true,
+                    societyName = data.societyName,
+                    billTypeName = data.billTypeName,
+                    fyLabel = data.fyLabel,
+                    startDate = data.startDate.ToString("yyyy-MM-dd"),
+                    endDate = data.endDate.ToString("yyyy-MM-dd"),
+                    memberRegisters = data.memberLedgers
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private IActionResult GetMemberDrCrRegisterLegacy(
+            int societyId, int fyId, int? billTypeId, string? fromMemberCode, string? toMemberCode, string? individualMemberCode, DateTime? fromDate, DateTime? toDate)
         {
             try
             {
@@ -3509,12 +3870,12 @@ namespace JeevikaERP.Controllers
             [FromQuery] string? wing = null,
             [FromQuery] string? searchText = null,
             [FromQuery] string? flatType = null,
-            [FromQuery] string? memberType = null)
+            [FromQuery] string? memberType = null,
+            [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetDataSheet(conn, societyId, fyId, fromDate, toDate, billTypeId, wing, searchText, flatType, memberType);
+                var res = Services.MemberReportSqliteService.GetDataSheet(societyId, fyCode, fromDate, toDate, billTypeId, wing, searchText, flatType, memberType);
                 return Ok(res);
             }
             catch (Exception ex)
@@ -3532,12 +3893,12 @@ namespace JeevikaERP.Controllers
             [FromQuery] int? billTypeId,
             [FromQuery] string? wing,
             [FromQuery] string? fromBillNo,
-            [FromQuery] string? toBillNo)
+            [FromQuery] string? toBillNo,
+            [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetBillRegister(conn, societyId, fyId, fromDate, toDate, billTypeId, wing, fromBillNo, toBillNo);
+                var res = Services.MemberReportSqliteService.GetBillRegister(societyId, fyCode, fromDate, toDate, billTypeId, wing, fromBillNo, toBillNo);
                 return Ok(res);
             }
             catch (Exception ex)
@@ -3554,12 +3915,12 @@ namespace JeevikaERP.Controllers
             [FromQuery] DateTime? toDate,
             [FromQuery] string? paymentMode,
             [FromQuery] string? bankName,
-            [FromQuery] string? wing)
+            [FromQuery] string? wing,
+            [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetReceiptRegister(conn, societyId, fyId, fromDate, toDate, paymentMode, bankName, wing);
+                var res = Services.MemberReportSqliteService.GetReceiptRegister(societyId, fyCode, fromDate, toDate, paymentMode, bankName, wing);
                 return Ok(res);
             }
             catch (Exception ex)
@@ -3664,12 +4025,12 @@ namespace JeevikaERP.Controllers
             [FromQuery] DateTime? toDate,
             [FromQuery] string? wing,
             [FromQuery] string? fromMember,
-            [FromQuery] string? toMember)
+            [FromQuery] string? toMember,
+            [FromQuery] string? fyCode = null)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetBillTypeTransferRegister(conn, societyId, fyId, fromDate, toDate, wing, fromMember, toMember);
+                var res = Services.MemberReportSqliteService.GetBillTypeTransferRegister(societyId, fyCode, fromDate, toDate, wing, fromMember, toMember);
                 return Ok(res);
             }
             catch (Exception ex)

@@ -1309,16 +1309,17 @@
     }
 
     var ptAcc = accounts.find(function (a) {
-      return (a.accCode && a.accCode.toUpperCase() === 'LIA-1021') ||
-             (a.accName && a.accName.toLowerCase().includes('professional tax payable'));
+      return a.accName && a.accName.toLowerCase().includes('professional tax payable');
+    }) || accounts.find(function (a) {
+      return a.accName && a.accName.toLowerCase().includes('professional tax');
     });
 
-    var code = ptAcc ? ptAcc.accCode : 'LIA-1021';
+    var code = ptAcc ? ptAcc.accCode : 'LIA-1025';
     var name = ptAcc ? ptAcc.accName : 'Professional Tax Payable';
 
     var existingIdx = gridRows.findIndex(function (r) {
-      return (r.code && r.code.toUpperCase() === 'LIA-1021') ||
-             (r.name && r.name.toLowerCase().includes('professional tax payable'));
+      return (ptAcc && r.code && r.code.toUpperCase() === ptAcc.accCode.toUpperCase()) ||
+             (r.name && r.name.toLowerCase().includes('professional tax'));
     });
 
     if (existingIdx >= 0) {
@@ -1731,7 +1732,7 @@
           } else if (typeof fetchApiData === 'function') {
             fullData = await fetchApiData('/api/vouchers/' + vId);
           } else {
-            var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+            var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
             var resp = await fetch(baseHost + '/api/vouchers/' + vId, { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) });
             if (resp.ok) fullData = await resp.json();
           }
@@ -2087,7 +2088,7 @@
         items: items
       };
 
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       var resp = await fetch(baseHost + '/api/vouchers', {
         method: 'POST',
         headers: getAuthHeaders(),
@@ -2141,7 +2142,7 @@
     if (!ok) return;
 
     try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       for (var i = 0; i < targetIds.length; i++) {
         var id = targetIds[i];
         var tr = payments.find(function (b) { return String(b.paymentId) === String(id) || String(b.voucherNo) === String(id) || String(b.voucherId) === String(id); });

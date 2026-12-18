@@ -83,7 +83,7 @@
     var token = (typeof Auth !== 'undefined' && Auth.getToken) 
       ? Auth.getToken() 
       : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-    var societyId = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '4';
+    var societyId = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1';
     var fyId = sessionStorage.getItem('activeFYId') || localStorage.getItem('activeFYId') || '1';
 
     var headers = { 'Content-Type': 'application/json' };
@@ -1067,7 +1067,7 @@
         } else if (typeof fetchApiData === 'function') {
           fullData = await fetchApiData('/api/vouchers/' + vId);
         } else {
-          var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+          var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
           var resp = await fetch(baseHost + '/api/vouchers/' + vId, { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) });
           if (resp.ok) fullData = await resp.json();
         }
@@ -1335,7 +1335,7 @@
     }
 
     try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       var resp = await fetch(baseHost + '/api/vouchers', {
         method: 'POST',
         headers: getAuthHeaders(),

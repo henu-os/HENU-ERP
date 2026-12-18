@@ -1056,7 +1056,7 @@
         }
       }
 
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       var resp = await fetch(baseHost + '/api/vouchers', {
         method: 'POST',
         headers: getAuthHeaders(),
@@ -1107,7 +1107,7 @@
     if (!ok) return;
 
     try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       var resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId), {
         method: 'DELETE',
         headers: getAuthHeaders()

@@ -36,7 +36,7 @@
   }
 
   function getActiveSocietyId() {
-    return (window.Auth && window.Auth.getSocietyId) ? window.Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '4');
+    return (window.Auth && window.Auth.getSocietyId) ? window.Auth.getSocietyId() : (sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '1');
   }
 
   function getFyId() {
@@ -63,7 +63,7 @@
 
   async function fetchApiData(endpoint) {
     var headers = getAuthHeaders();
-    var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+    var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
     var path = endpoint.startsWith('/api/') ? endpoint : ('/api' + (endpoint.startsWith('/') ? endpoint : '/' + endpoint));
     var fullUrl = baseHost + path;
 
@@ -806,7 +806,7 @@
     };
 
     try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
       var notePayload = {
         societyId: payload.societyId,
         fyId: payload.fyId,
@@ -868,8 +868,9 @@
     if (!ok) return;
 
     try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var resp = await fetch(`${baseHost}/api/member-credit-notes/${encodeURIComponent(delId)}`, {
+      var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
+      var sid = getActiveSocietyId();
+      var resp = await fetch(`${baseHost}/api/member-credit-notes/${encodeURIComponent(delId)}?societyId=${encodeURIComponent(sid)}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
       });
@@ -944,7 +945,7 @@
     document.getElementById('modal-multi-delete').style.display = 'flex';
   };
 
-  window.runMultiDelete = function () {
+  window.runMultiDelete = async function () {
     var fromNo = (document.getElementById('md-from').value || '').trim().toLowerCase();
     var toNo = (document.getElementById('md-to').value || '').trim().toLowerCase();
 
@@ -953,17 +954,28 @@
       return;
     }
 
-    var initialCount = creditNotes.length;
-    creditNotes = creditNotes.filter(function (b) {
+    var toDelete = creditNotes.filter(function (b) {
       var no = (b.cnNo || '').toLowerCase();
-      return !(no >= fromNo && no <= toNo);
+      return (no >= fromNo && no <= toNo);
     });
 
-    var deletedCount = initialCount - creditNotes.length;
-    localStorage.setItem('jeevika_member_credit_notes_' + getActiveSocietyId(), JSON.stringify(creditNotes));
+    var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
+    var sid = getActiveSocietyId();
+    var deletedCount = 0;
+    for (var i = 0; i < toDelete.length; i++) {
+      var delId = toDelete[i].noteId || toDelete[i].voucherId || toDelete[i].cnId || toDelete[i].cnNo;
+      try {
+        var resp = await fetch(`${baseHost}/api/member-credit-notes/${encodeURIComponent(delId)}?societyId=${encodeURIComponent(sid)}`, {
+          method: 'DELETE',
+          headers: getAuthHeaders()
+        });
+        if (resp.ok) deletedCount++;
+      } catch (e) { }
+    }
+
     closeModal('modal-multi-delete');
-    toast('Multi-deleted ' + deletedCount + ' credit note(s).', true);
-    renderCreditNotesTable();
+    toast('Multi-deleted ' + deletedCount + ' credit note(s).', deletedCount > 0);
+    await loadCreditNotes();
   };
 
   window.openMultiChangeModal = function () {

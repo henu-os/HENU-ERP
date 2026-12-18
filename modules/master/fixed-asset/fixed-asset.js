@@ -22,6 +22,14 @@
   window.initFixedAssetModule = initFixedAssetModule;
   window.loadFixedAssets = loadFixedAssets;
 
+  function faCheckViewOnly() {
+    if (window.Auth && typeof Auth.isViewOnly === 'function' && Auth.isViewOnly()) {
+      toast('View-Only Mode: Switch to an active society in Society Master to make changes.', false);
+      return true;
+    }
+    return false;
+  }
+
   function getApiBase() {
     if (window.APP_CONFIG && window.APP_CONFIG.API_BASE) {
       return window.APP_CONFIG.API_BASE.replace(/\/api\/?$/, '');
@@ -134,7 +142,7 @@
   // ── LOAD FIXED ASSETS & BALANCES ───────────────────────────
   async function loadFixedAssets() {
     try {
-      var url = '/api/fixed-assets?societyId=' + activeSocietyId + (activeFYId ? '&fyId=' + activeFYId : '');
+      var url = '/api/fixed-assets?societyId=' + activeSocietyId + (activeFYId ? '&fyId=' + activeFYId : '') + '&fyCode=' + encodeURIComponent(activeFYLabel);
       var res = await fetchApiData(url);
 
       if (res && res.success) {
@@ -259,6 +267,7 @@
 
   // ── SINGLE-CLICK "CALCULATE NET BALANCE" AUTOMATION ─────────
   window.runCalculateNetBalance = async function () {
+    if (faCheckViewOnly()) return;
     var btn = document.getElementById('btn-calc-net');
     var origHtml = btn ? btn.innerHTML : '';
     if (btn) {
@@ -269,7 +278,8 @@
     try {
       var res = await fetchApiData('/api/fixed-assets/calculate-net-balance', 'POST', {
         societyId: activeSocietyId,
-        fyId: activeFYId
+        fyId: activeFYId,
+        fyCode: activeFYLabel
       });
 
       if (res && res.success) {
@@ -332,7 +342,7 @@
     container.innerHTML = '<div class="fa-empty-state"><i class="bi bi-hourglass-split"></i> Loading 3-Tier Ledgers...</div>';
 
     try {
-      var res = await fetchApiData('/api/fixed-assets/' + assetId + '?societyId=' + activeSocietyId + (activeFYId ? '&fyId=' + activeFYId : ''));
+      var res = await fetchApiData('/api/fixed-assets/' + assetId + '?societyId=' + activeSocietyId + (activeFYId ? '&fyId=' + activeFYId : '') + '&fyCode=' + encodeURIComponent(activeFYLabel));
       if (!res || !res.success || !res.data) {
         container.innerHTML = '<div class="fa-empty-state">Failed to load ledger flow for asset.</div>';
         return;
@@ -447,6 +457,7 @@
 
   // ── DEPRECIATION ENGINE & POSTING MODAL ─────────────────────
   window.openDepreciationModal = async function () {
+    if (faCheckViewOnly()) return;
     var modal = document.getElementById('modal-dep-calc');
     if (!modal) return;
     modal.style.display = 'flex';
@@ -460,7 +471,8 @@
     try {
       var res = await fetchApiData('/api/fixed-assets/calculate-depreciation', 'POST', {
         societyId: activeSocietyId,
-        fyId: activeFYId
+        fyId: activeFYId,
+        fyCode: activeFYLabel
       });
 
       if (!res || !res.success || !res.data) {
@@ -510,6 +522,7 @@
   };
 
   window.executePostDepreciation = async function () {
+    if (faCheckViewOnly()) return;
     var btn = document.getElementById('btn-post-dep');
     var chkOverwrite = document.getElementById('chk-overwrite');
     var isOverwrite = chkOverwrite ? chkOverwrite.checked : false;
@@ -524,6 +537,7 @@
       var res = await fetchApiData('/api/fixed-assets/post-depreciation', 'POST', {
         societyId: activeSocietyId,
         fyId: activeFYId,
+        fyCode: activeFYLabel,
         overwrite: isOverwrite
       });
 
@@ -552,6 +566,7 @@
 
   // ── NEW / EDIT ASSET MASTER MODAL ──────────────────────────
   window.openNewAssetModal = function () {
+    if (faCheckViewOnly()) return;
     var modal = document.getElementById('modal-asset-form');
     var title = document.getElementById('modal-asset-title');
     var form = document.getElementById('frm-asset');
@@ -566,6 +581,7 @@
   };
 
   window.openEditAssetModal = function (assetId) {
+    if (faCheckViewOnly()) return;
     var a = currentAssets.find(function (x) { return x.assetId === assetId; });
     if (!a) return;
 
@@ -577,7 +593,7 @@
     document.getElementById('inp-asset-code').value = a.assetCode || '';
     document.getElementById('inp-asset-name').value = a.assetName || '';
     document.getElementById('inp-asset-cat').value = a.assetCategory || 'Computer & Equipment';
-    document.getElementById('inp-purchase-date').value = a.purchaseDate || '';
+    document.getElementById('inp-purchase-date').value = (a.purchaseDate || '').split('T')[0];
     document.getElementById('inp-dep-method').value = a.depreciationMethod || 'SLM';
     document.getElementById('inp-dep-rate').value = a.depreciationRate || 0;
     document.getElementById('inp-half-rate').value = a.halfYearRate || 0;
@@ -616,11 +632,13 @@
 
   window.handleAssetFormSubmit = async function (e) {
     e.preventDefault();
+    if (faCheckViewOnly()) return;
     var editId = document.getElementById('asset-form-id').value;
     var isEdit = Boolean(editId);
 
     var payload = {
       societyId: activeSocietyId,
+      fyCode: activeFYLabel,
       assetCode: document.getElementById('inp-asset-code').value.trim(),
       assetName: document.getElementById('inp-asset-name').value.trim(),
       assetCategory: document.getElementById('inp-asset-cat').value.trim(),
@@ -665,6 +683,7 @@
   };
 
   window.deleteAsset = async function (assetId) {
+    if (faCheckViewOnly()) return;
     var a = currentAssets.find(function (x) { return x.assetId === assetId; });
     var name = a ? a.assetName : 'Asset';
     if (!confirm('Are you sure you want to delete ' + name + '? This action will remove the asset master record.')) {
@@ -672,7 +691,7 @@
     }
 
     try {
-      var res = await fetchApiData('/api/fixed-assets/' + assetId + '?societyId=' + activeSocietyId, 'DELETE');
+      var res = await fetchApiData('/api/fixed-assets/' + assetId + '?societyId=' + activeSocietyId + '&fyCode=' + encodeURIComponent(activeFYLabel), 'DELETE');
       if (res && res.success) {
         toast('Asset deleted successfully.', true);
         await loadFixedAssets();
@@ -726,8 +745,41 @@
 
     if (tabKey === 'grid') btns[0].classList.add('active');
     else if (tabKey === 'ledger') btns[1].classList.add('active');
-    else if (tabKey === 'logs') btns[2].classList.add('active');
+    else if (tabKey === 'logs') {
+      btns[2].classList.add('active');
+      loadDepreciationLogs();
+    }
   };
+
+  async function loadDepreciationLogs() {
+    var tbody = document.getElementById('fa-logs-tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '<tr><td colspan="10" class="fa-empty-state"><i class="bi bi-hourglass-split"></i> Loading depreciation history...</td></tr>';
+    try {
+      var res = await fetchApiData('/api/fixed-assets/logs?societyId=' + activeSocietyId + '&fyCode=' + encodeURIComponent(activeFYLabel));
+      var logs = (res && res.success && Array.isArray(res.data)) ? res.data : [];
+      if (logs.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="10" class="fa-empty-state">No depreciation runs recorded yet for this financial year.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = logs.map(function (l) {
+        return '<tr>' +
+          '<td>' + l.logId + '</td>' +
+          '<td><strong>' + esc(l.assetName) + '</strong> <span class="badge-tag badge-code">' + esc(l.assetCode) + '</span></td>' +
+          '<td>' + esc(l.period || activeFYLabel) + '</td>' +
+          '<td style="text-align:right;">' + formatINR(l.grossCost || 0) + '</td>' +
+          '<td style="text-align:right;">' + formatINR(l.additionsDuringYear || 0) + '</td>' +
+          '<td style="text-align:right;"><span class="badge-tag badge-slm">' + (l.depreciationRate || 0) + '% ' + esc(l.depreciationMethod || 'SLM') + '</span></td>' +
+          '<td style="text-align:right; font-weight:700; color:#7c3aed;">' + formatINR(l.depreciationAmount || 0) + '</td>' +
+          '<td style="text-align:right; font-weight:700; color:#0369a1;">' + formatINR(l.netBookValue || 0) + '</td>' +
+          '<td><span class="badge-tag badge-code">' + esc(l.voucherNo || 'JV-DEP') + '</span></td>' +
+          '<td>' + esc(l.calculatedAt || '-') + '</td>' +
+        '</tr>';
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = '<tr><td colspan="10" class="fa-empty-state">Error loading depreciation logs.</td></tr>';
+    }
+  }
 
   // ── EXPORT TO EXCEL (STATUTORY SCHEDULE) ───────────────────
   window.exportAssetScheduleExcel = function () {

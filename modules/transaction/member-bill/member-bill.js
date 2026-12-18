@@ -1179,22 +1179,30 @@
     };
 
     try {
-      var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills';
-      var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
-      var headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = 'Bearer ' + token;
-      headers['X-Society-Id'] = getActiveSocietyId();
-      headers['X-FY-Id'] = getFyId();
+      var res = null;
+      if (window.API && API.post) {
+        res = await API.post('/member-bills', payload);
+      } else {
+        var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+        var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills';
+        var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
+        var headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        headers['X-Society-Id'] = getActiveSocietyId();
+        headers['X-FY-Id'] = getFyId();
 
-      var resp = await fetch(url, {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify(payload)
-      });
+        var resp = await fetch(url, {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify(payload)
+        });
+        res = await resp.json();
+        if (!resp.ok) {
+          throw new Error((res && res.message) || 'Error saving bill to database.');
+        }
+      }
 
-      var res = await resp.json();
-      if (resp.ok && res && res.success) {
+      if (res && res.success) {
         toast('Bill saved successfully!', true);
         showList();
         await loadBills();
@@ -1204,7 +1212,7 @@
       }
     } catch (e) {
       console.error('API saveBill error:', e);
-      toast('Failed to save bill to server.', false);
+      toast((e && e.message) || 'Failed to save bill to server.', false);
     }
   };
 
@@ -1240,7 +1248,8 @@
 
     try {
       var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/' + (bill ? bill.billId : selectedBillId);
+      var sid = getActiveSocietyId();
+      var url = baseHost.replace(/\/api\/?$/, '') + '/api/member-bills/' + (bill ? bill.billId : selectedBillId) + '?societyId=' + encodeURIComponent(sid);
       var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
       var headers = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = 'Bearer ' + token;
@@ -1252,9 +1261,14 @@
         toast('Bill deleted successfully!', true);
         await loadBills();
         return;
+      } else {
+        toast((json && json.message) || 'Failed to delete bill.', false);
+        return;
       }
     } catch (e) {
       console.warn('API delete error:', e);
+      toast('Error deleting bill: ' + (e.message || e), false);
+      return;
     }
 
     bills = bills.filter(function (b) { return (b.billId != selectedBillId && b.billNo != selectedBillId); });

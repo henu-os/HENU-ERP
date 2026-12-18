@@ -36,6 +36,7 @@ namespace JeevikaERP.Controllers
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 using var conn = OpenSociety(mgr, societyId, "COMMITTEE_LIST");
+                EnsureCommitteeColumns(conn);
                 using var cmd = conn.CreateCommand();
                 var activeClause = includeInactive ? "" : "WHERE IsActive = 1";
                 cmd.CommandText = $@"
@@ -46,7 +47,11 @@ namespace JeevikaERP.Controllers
                            COALESCE(Email, '') AS Email,
                            FromDate, ToDate,
                            COALESCE(IsSignatory, 0) AS IsSignatory,
-                           COALESCE(IsActive, 1) AS IsActive
+                           COALESCE(IsActive, 1) AS IsActive,
+                           COALESCE(FlatNo, '') AS FlatNo,
+                           COALESCE(WorkingPeriod, '') AS WorkingPeriod,
+                           COALESCE(Address, '') AS Address,
+                           COALESCE(Remark, '') AS Remark
                     FROM SocCommittee
                     {activeClause}
                     ORDER BY CommitteeId ASC;";
@@ -73,14 +78,16 @@ namespace JeevikaERP.Controllers
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 int newId;
+                var flatVal = !string.IsNullOrWhiteSpace(model.FlatNo) ? model.FlatNo.Trim() : (model.UnitNo?.Trim() ?? "");
                 using (var conn = OpenSociety(mgr, model.SocietyId, "COMMITTEE_CREATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureCommitteeColumns(conn);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         INSERT INTO SocCommittee
-                            (MemberName, Designation, ContactNo, Email, FromDate, ToDate, IsSignatory, IsActive)
+                            (MemberName, Designation, ContactNo, Email, FromDate, ToDate, IsSignatory, IsActive, FlatNo, WorkingPeriod, Address, Remark)
                         VALUES
-                            (@name, @desig, @contact, @email, @from, @to, @sign, @active);
+                            (@name, @desig, @contact, @email, @from, @to, @sign, @active, @flat, @wp, @addr, @rem);
                         SELECT last_insert_rowid();";
                     cmd.Parameters.AddWithValue("@name", model.MemberName.Trim());
                     cmd.Parameters.AddWithValue("@desig", string.IsNullOrWhiteSpace(model.Designation) ? "Committee Member" : model.Designation.Trim());
@@ -90,13 +97,16 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@to", model.ToDate.HasValue ? model.ToDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
                     cmd.Parameters.AddWithValue("@sign", model.IsSignatory ? 1 : 0);
                     cmd.Parameters.AddWithValue("@active", model.IsActive ? 1 : 0);
+                    cmd.Parameters.AddWithValue("@flat", string.IsNullOrEmpty(flatVal) ? (object)DBNull.Value : flatVal);
+                    cmd.Parameters.AddWithValue("@wp", (object?)model.WorkingPeriod?.Trim() ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@addr", (object?)model.Address?.Trim() ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@rem", (object?)model.Remark?.Trim() ?? DBNull.Value);
                     newId = Convert.ToInt32(cmd.ExecuteScalar());
                 }
 
                 LiveDataChangePublisher.PublishCommitted(model.SocietyId, null, "SOCIETY_CORE", "SocCommittee", newId.ToString(), "CREATE");
                 try { new ModuleSnapshotExporter(mgr).ExportAll(model.SocietyId, null); } catch { }
 
-                var flatVal = !string.IsNullOrWhiteSpace(model.FlatNo) ? model.FlatNo.Trim() : (model.UnitNo?.Trim() ?? "");
                 return Ok(new
                 {
                     success = true,
@@ -136,19 +146,25 @@ namespace JeevikaERP.Controllers
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
                 int rows;
+                var flatVal = !string.IsNullOrWhiteSpace(model.FlatNo) ? model.FlatNo.Trim() : (model.UnitNo?.Trim() ?? "");
                 using (var conn = OpenSociety(mgr, model.SocietyId, "COMMITTEE_UPDATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    EnsureCommitteeColumns(conn);
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         UPDATE SocCommittee SET
-                            MemberName  = @name,
-                            Designation = @desig,
-                            ContactNo   = @contact,
-                            Email       = @email,
-                            FromDate    = @from,
-                            ToDate      = @to,
-                            IsSignatory = @sign,
-                            IsActive    = @active
+                            MemberName    = @name,
+                            Designation   = @desig,
+                            ContactNo     = @contact,
+                            Email         = @email,
+                            FromDate      = @from,
+                            ToDate        = @to,
+                            IsSignatory   = @sign,
+                            IsActive      = @active,
+                            FlatNo        = @flat,
+                            WorkingPeriod = @wp,
+                            Address       = @addr,
+                            Remark        = @rem
                         WHERE CommitteeId = @id;";
                     cmd.Parameters.AddWithValue("@name", model.MemberName.Trim());
                     cmd.Parameters.AddWithValue("@desig", string.IsNullOrWhiteSpace(model.Designation) ? "Committee Member" : model.Designation.Trim());
@@ -158,6 +174,10 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@to", model.ToDate.HasValue ? model.ToDate.Value.ToString("yyyy-MM-dd") : (object)DBNull.Value);
                     cmd.Parameters.AddWithValue("@sign", model.IsSignatory ? 1 : 0);
                     cmd.Parameters.AddWithValue("@active", model.IsActive ? 1 : 0);
+                    cmd.Parameters.AddWithValue("@flat", string.IsNullOrEmpty(flatVal) ? (object)DBNull.Value : flatVal);
+                    cmd.Parameters.AddWithValue("@wp", (object?)model.WorkingPeriod?.Trim() ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@addr", (object?)model.Address?.Trim() ?? DBNull.Value);
+                    cmd.Parameters.AddWithValue("@rem", (object?)model.Remark?.Trim() ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@id", id);
                     rows = cmd.ExecuteNonQuery();
                 }
@@ -211,6 +231,7 @@ namespace JeevikaERP.Controllers
             bool B(string col) { var i = r.GetOrdinal(col); return !r.IsDBNull(i) && Convert.ToInt32(r.GetValue(i)) != 0; }
 
             var id = I("CommitteeId");
+            var flat = S("FlatNo");
             return new
             {
                 committeeId = id,
@@ -220,20 +241,47 @@ namespace JeevikaERP.Controllers
                 memberName = S("MemberName"),
                 name = S("MemberName"),
                 designation = S("Designation"),
-                flatNo = "",
-                unitNo = "",
+                flatNo = flat,
+                unitNo = flat,
                 contactNo = S("ContactNo"),
                 phone = S("ContactNo"),
                 email = S("Email"),
                 email_Id = S("Email"),
-                workingPeriod = "",
-                address = "",
-                remark = "",
+                workingPeriod = S("WorkingPeriod"),
+                address = S("Address"),
+                remark = S("Remark"),
                 fromDate = string.IsNullOrWhiteSpace(S("FromDate")) ? null : S("FromDate"),
                 toDate = string.IsNullOrWhiteSpace(S("ToDate")) ? null : S("ToDate"),
                 isSignatory = B("IsSignatory"),
                 isActive = B("IsActive")
             };
+        }
+
+        private static void EnsureCommitteeColumns(SqliteConnection conn)
+        {
+            try
+            {
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var pragma = conn.CreateCommand())
+                {
+                    pragma.CommandText = "PRAGMA table_info(SocCommittee);";
+                    using var r = pragma.ExecuteReader();
+                    while (r.Read())
+                    {
+                        if (!r.IsDBNull(1)) existing.Add(r.GetString(1));
+                    }
+                }
+                foreach (var col in new[] { "FlatNo", "WorkingPeriod", "Address", "Remark" })
+                {
+                    if (!existing.Contains(col))
+                    {
+                        using var alt = conn.CreateCommand();
+                        alt.CommandText = $"ALTER TABLE SocCommittee ADD COLUMN {col} TEXT;";
+                        alt.ExecuteNonQuery();
+                    }
+                }
+            }
+            catch { }
         }
     }
 

@@ -105,6 +105,13 @@ namespace JeevikaERP.Controllers
                            Nature, IsActive, RegionalName, MainGroup, GroupType, SubtotalFlag, IsSystemDefault, UpdatedAtUtc
                     FROM SocGroup
                     WHERE IsActive = 1
+                      AND NOT (
+                          GroupCode = 'MIG_DEFAULT'
+                          AND NOT EXISTS (
+                              SELECT 1 FROM SocAccount a
+                              WHERE a.GroupId = SocGroup.GroupId AND a.IsDeleted = 0
+                          )
+                      )
                     ORDER BY
                         CASE UPPER(Nature)
                             WHEN 'INCOME' THEN 1
@@ -228,15 +235,39 @@ namespace JeevikaERP.Controllers
                 int rows;
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "GROUP_UPDATE"))
                 {
+                    bool isSysDef = false;
+                    string curCode = "";
+                    string curName = "";
+                    int curMainId = 1;
                     using (var chk = conn.CreateCommand())
                     {
-                        chk.CommandText = "SELECT COUNT(*) FROM SocGroup WHERE GroupId = @id AND IsActive = 1;";
+                        chk.CommandText = "SELECT IsSystemDefault, GroupType, GroupCode, GroupName, Nature, MainGroup FROM SocGroup WHERE GroupId = @id AND IsActive = 1;";
                         chk.Parameters.AddWithValue("@id", id);
-                        if (Convert.ToInt64(chk.ExecuteScalar() ?? 0L) == 0)
+                        using var r = chk.ExecuteReader();
+                        if (!r.Read())
                             return NotFound(new { success = false, message = "Group not found." });
+                        var sysFlag = !r.IsDBNull(0) && Convert.ToInt32(r.GetValue(0)) != 0;
+                        var gTypeStr = r.IsDBNull(1) ? "" : r.GetValue(1).ToString();
+                        isSysDef = sysFlag || gTypeStr == "2" || string.Equals(gTypeStr, "SYSTEM", StringComparison.OrdinalIgnoreCase);
+                        curCode = r.IsDBNull(2) ? "" : r.GetString(2);
+                        curName = r.IsDBNull(3) ? "" : r.GetString(3);
+                        curMainId = NatureToMainId(r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5));
                     }
 
                     var mainId = model.GrpMainId <= 0 ? 1 : model.GrpMainId;
+                    if (isSysDef)
+                    {
+                        var reqCode = (model.GrpCode ?? "").Trim();
+                        var reqName = (model.GrpName ?? "").Trim();
+                        if ((!string.IsNullOrEmpty(reqCode) && !string.Equals(reqCode, curCode, StringComparison.OrdinalIgnoreCase)) ||
+                            (!string.IsNullOrEmpty(reqName) && !string.Equals(reqName, curName, StringComparison.OrdinalIgnoreCase)) ||
+                            mainId != curMainId)
+                        {
+                            return BadRequest(new { success = false, message = "Default system groups cannot be renamed, recoded, or moved to another Main Group." });
+                        }
+                        model.GrpType = 2;
+                    }
+
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         UPDATE SocGroup SET
@@ -352,6 +383,18 @@ namespace JeevikaERP.Controllers
                 ins.Parameters.AddWithValue("@nature", MainIdToNature(g.mainId));
                 ins.Parameters.AddWithValue("@mainGrp", g.mainId.ToString());
                 ins.ExecuteNonQuery();
+
+                // Ensure migrated/existing default groups carry SYSTEM / IsSystemDefault = 1 so (D) badge appears
+                using var upd = conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = @"
+                    UPDATE SocGroup
+                    SET GroupType = 'SYSTEM',
+                        IsSystemDefault = 1
+                    WHERE GroupCode = @code
+                      AND (IsSystemDefault = 0 OR GroupType IS NULL OR UPPER(GroupType) != 'SYSTEM');";
+                upd.Parameters.AddWithValue("@code", g.code);
+                upd.ExecuteNonQuery();
             }
             tx.Commit();
         }

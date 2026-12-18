@@ -137,6 +137,13 @@
     return 1;
   }
 
+  function getActiveFyCode() {
+    const label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+      ? Auth.getFYLabel()
+      : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+    return (label || '').trim();
+  }
+
   function getActiveTypeObj(type) {
     if (!type) type = currentType;
     if (!billTypes || typeof billTypes !== 'object') {
@@ -802,8 +809,12 @@
     },
 
     loadAccounts: function () {
-      const socId = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId') || '0';
-      const url = parseInt(socId, 10) > 0 ? `${btmApiBase()}/api/accounts?societyId=${socId}` : `${btmApiBase()}/api/accounts`;
+      const socId = getActiveSocietyId();
+      const fyCode = getActiveFyCode();
+      const qs = new URLSearchParams();
+      if (socId > 0) qs.set('societyId', String(socId));
+      if (fyCode) qs.set('fyCode', fyCode);
+      const url = `${btmApiBase()}/api/accounts${qs.toString() ? '?' + qs.toString() : ''}`;
       return fetch(url, { headers: getAuthHeaders() })
         .then(r => r.json())
         .then(d => {
@@ -834,7 +845,8 @@
 
       const filtered = accountsList.filter(a => {
         if (!a.accName || !a.accName.trim()) return false;
-        const code = (a.accCode || '').toLowerCase();
+        const code = (a.accCode || '').trim().toLowerCase();
+        if (code === 'inc-1008' || code === 'lia-1032' || code === 'lia-1033') return false;
         const name = (a.accName || '').toLowerCase();
         return code.includes(searchVal) || name.includes(searchVal);
       });
@@ -1205,7 +1217,11 @@
       const targetId = billTypes[deletedType].id || currentTypeId;
 
       try {
-        const res = await fetch(`${btmApiBase()}/api/bill-types/${targetId}`, { method: 'DELETE', headers: getAuthHeaders() });
+        const socId = getActiveSocietyId();
+        const fyCode = getActiveFyCode();
+        const qs = new URLSearchParams({ societyId: String(socId) });
+        if (fyCode) qs.set('fyCode', fyCode);
+        const res = await fetch(`${btmApiBase()}/api/bill-types/${targetId}?${qs.toString()}`, { method: 'DELETE', headers: getAuthHeaders() });
         const json = await res.json();
 
         if (res.ok && json.success) {
@@ -1247,7 +1263,11 @@
       if (!billTypes[currentType]) return;
 
       const tData = billTypes[currentType];
+      const socId = getActiveSocietyId();
+      const fyCode = getActiveFyCode();
       const payload = {
+        societyId: socId,
+        fyCode: fyCode || null,
         note1: tData.notes[0] || '',
         note2: tData.notes[1] || '',
         note3: tData.notes[2] || '',
@@ -1301,7 +1321,9 @@
       try {
         saveLocalBillTypes();
         const targetId = tData.id || currentTypeId;
-        const res = await fetch(`${btmApiBase()}/api/bill-types/${targetId}`, {
+        const qs = new URLSearchParams({ societyId: String(socId) });
+        if (fyCode) qs.set('fyCode', fyCode);
+        const res = await fetch(`${btmApiBase()}/api/bill-types/${targetId}?${qs.toString()}`, {
           method: 'PUT',
           headers: getAuthHeaders(),
           body: JSON.stringify(payload)
@@ -1314,7 +1336,7 @@
             localStorage.setItem('jeevika_bill_types_sync_ts', String(Date.now()));
           } catch (e) { }
         } else {
-          toast('Saved locally.', true);
+          toast((json && json.message) || 'Failed to save configuration to database.', false);
         }
       } catch (e) {
         saveLocalBillTypes();
@@ -1450,8 +1472,12 @@
         const slot = (h.srNo || h.no || 0) - 1;
         const maxUserSlot = gstOn ? 30 : 29;
         if (slot >= 0 && slot < maxUserSlot) {
+          const codeUpper = (h.accCode || '').trim().toUpperCase();
           const nameLower = (h.accName || '').toLowerCase().trim();
-          if (nameLower === 'interest' || nameLower === 'cgst' || nameLower === 'sgst') {
+          if (codeUpper === 'INC-1008' || codeUpper === 'LIA-1032' || codeUpper === 'LIA-1033' ||
+            nameLower === 'interest' || nameLower === 'interest from member' ||
+            nameLower === 'cgst' || nameLower === 'cgst 9%' ||
+            nameLower === 'sgst' || nameLower === 'sgst 9%') {
             return;
           }
           const gstApp = gstOn ? !!(h.gstApplicable || h.gstApp) : false;
@@ -1496,9 +1522,12 @@
 
     try {
       const socId = getActiveSocietyId();
+      const fyCode = getActiveFyCode();
 
-      // 2. Fetch from API to get PostgreSQL database source of truth
-      const url = `${btmApiBase()}/api/bill-types?societyId=${socId}`;
+      // 2. Fetch from API to get SQLite database source of truth
+      const listQs = new URLSearchParams({ societyId: String(socId) });
+      if (fyCode) listQs.set('fyCode', fyCode);
+      const url = `${btmApiBase()}/api/bill-types?${listQs.toString()}`;
       const res = await fetch(url, { headers: getAuthHeaders() });
       if (res.ok) {
         const json = await res.json();
@@ -1514,14 +1543,16 @@
             for (const t of json.data) {
               try {
                 const typeName = (t.billTypeName || '').trim().replace(/\s+/g, ' ');
-                const detailRes = await fetch(`${btmApiBase()}/api/bill-types/${t.billTypeId}`, { headers: getAuthHeaders() });
+                const detailRes = await fetch(`${btmApiBase()}/api/bill-types/${t.billTypeId}?${listQs.toString()}`, { headers: getAuthHeaders() });
                 if (detailRes.ok) {
                   const detailJson = await detailRes.json();
                   if (detailJson && detailJson.success) {
-                    const n = detailJson.notes || {};
+                    const detailData = detailJson.data || detailJson;
+                    const n = detailData.notes || detailJson.notes || {};
+                    const rawHeads = detailData.heads || detailJson.heads || [];
                     freshBillTypes[typeName] = {
                       id: t.billTypeId,
-                      heads: mapHeadsFromApi(detailJson.heads, isGstEnabled),
+                      heads: mapHeadsFromApi(rawHeads, isGstEnabled),
                       notes: [
                         n.note1 || '', n.note2 || '', n.note3 || '', n.note4 || '',
                         n.note5 || '', n.note6 || '', n.note7 || '', n.note8 || '',

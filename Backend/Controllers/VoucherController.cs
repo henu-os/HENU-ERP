@@ -60,12 +60,10 @@ namespace JeevikaERP.Controllers
                 using var cmd = conn.CreateCommand();
 
                 var sql = @"
-                    SELECT VoucherId, SocietyId, FYId, VoucherNo, VoucherType, VoucherDate,
-                           CashBankCode, CashBankName, Amount, ChqNo, ChqDate, BankName,
-                           PersonName, PersonType, RefNo, Narration, Particular1, Particular2,
-                           IsAudited, Status, CreatedBy, CreatedAt
+                    SELECT VoucherId, VoucherNo, VoucherType, VoucherDate,
+                           TotalAmount, ReferenceNo, Narration, Status, CreatedBy
                     FROM SocVoucherHeader
-                    WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid) AND COALESCE(IsDeleted, 0) = 0";
+                    WHERE UPPER(COALESCE(Status, '')) != 'DELETED'";
 
                 if (!string.IsNullOrWhiteSpace(type))
                 {
@@ -113,12 +111,10 @@ namespace JeevikaERP.Controllers
                 using var cmd = conn.CreateCommand();
 
                 var sql = @"
-                    SELECT VoucherId, SocietyId, FYId, VoucherNo, VoucherType, VoucherDate,
-                           CashBankCode, CashBankName, Amount, ChqNo, ChqDate, BankName,
-                           PersonName, PersonType, RefNo, Narration, Particular1, Particular2,
-                           IsAudited, Status, CreatedBy, CreatedAt
+                    SELECT VoucherId, VoucherNo, VoucherType, VoucherDate,
+                           TotalAmount, ReferenceNo, Narration, Status, CreatedBy
                     FROM SocVoucherHeader
-                    WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid) AND COALESCE(IsDeleted, 0) = 0";
+                    WHERE UPPER(COALESCE(Status, '')) != 'DELETED'";
 
                 if (!string.IsNullOrWhiteSpace(type))
                 {
@@ -153,19 +149,17 @@ namespace JeevikaERP.Controllers
 
                 if (!string.IsNullOrWhiteSpace(voucherNo))
                 {
-                    sql += " AND (LOWER(COALESCE(VoucherNo,'')) LIKE @vno OR LOWER(COALESCE(RefNo,'')) LIKE @vno)";
+                    sql += " AND (LOWER(COALESCE(VoucherNo,'')) LIKE @vno OR LOWER(COALESCE(ReferenceNo,'')) LIKE @vno)";
                     cmd.Parameters.AddWithValue("@vno", "%" + voucherNo.Trim().ToLowerInvariant() + "%");
                 }
 
                 if (!string.IsNullOrWhiteSpace(accountCode) && !accountCode.Equals("all", StringComparison.OrdinalIgnoreCase))
                 {
-                    sql += @" AND (
-                        CashBankCode = @accCode
-                        OR EXISTS (
-                            SELECT 1 FROM SocVoucherDetail d
-                            WHERE d.VoucherId = SocVoucherHeader.VoucherId
-                              AND (d.AccountCode = @accCode OR LOWER(COALESCE(d.AccountName,'')) LIKE @accCodeLike)
-                        )
+                    sql += @" AND EXISTS (
+                        SELECT 1 FROM SocVoucherDetail d
+                        LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
+                        WHERE d.VoucherId = SocVoucherHeader.VoucherId
+                          AND (a.AccountCode = @accCode OR LOWER(COALESCE(a.AccountName,'')) LIKE @accCodeLike)
                     )";
                     cmd.Parameters.AddWithValue("@accCode", accountCode.Trim());
                     cmd.Parameters.AddWithValue("@accCodeLike", "%" + accountCode.Trim().ToLowerInvariant() + "%");
@@ -175,18 +169,13 @@ namespace JeevikaERP.Controllers
                 {
                     sql += @" AND (
                         LOWER(COALESCE(VoucherNo,'')) LIKE @srch
-                        OR LOWER(COALESCE(RefNo,'')) LIKE @srch
-                        OR LOWER(COALESCE(PersonName,'')) LIKE @srch
+                        OR LOWER(COALESCE(ReferenceNo,'')) LIKE @srch
                         OR LOWER(COALESCE(Narration,'')) LIKE @srch
-                        OR LOWER(COALESCE(Particular1,'')) LIKE @srch
-                        OR LOWER(COALESCE(Particular2,'')) LIKE @srch
-                        OR LOWER(COALESCE(CashBankName,'')) LIKE @srch
-                        OR LOWER(COALESCE(BankName,'')) LIKE @srch
-                        OR LOWER(COALESCE(ChqNo,'')) LIKE @srch
                         OR EXISTS (
                             SELECT 1 FROM SocVoucherDetail d
+                            LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
                             WHERE d.VoucherId = SocVoucherHeader.VoucherId
-                              AND (LOWER(COALESCE(d.AccountCode,'')) LIKE @srch OR LOWER(COALESCE(d.AccountName,'')) LIKE @srch OR LOWER(COALESCE(d.Narration,'')) LIKE @srch)
+                              AND (LOWER(COALESCE(a.AccountCode,'')) LIKE @srch OR LOWER(COALESCE(a.AccountName,'')) LIKE @srch OR LOWER(COALESCE(d.Narration,'')) LIKE @srch OR LOWER(COALESCE(d.InstrumentNo,'')) LIKE @srch)
                         )
                     )";
                     cmd.Parameters.AddWithValue("@srch", "%" + search.Trim().ToLowerInvariant() + "%");
@@ -194,14 +183,11 @@ namespace JeevikaERP.Controllers
 
                 if (!string.IsNullOrWhiteSpace(cashBankCode) && !cashBankCode.Equals("all", StringComparison.OrdinalIgnoreCase))
                 {
-                    sql += @" AND (
-                        CashBankCode = @cbCode
-                        OR LOWER(COALESCE(CashBankName,'')) LIKE @cbCodeLike
-                        OR EXISTS (
-                            SELECT 1 FROM SocVoucherDetail d
-                            WHERE d.VoucherId = SocVoucherHeader.VoucherId
-                              AND (d.AccountCode = @cbCode OR LOWER(COALESCE(d.AccountName,'')) LIKE @cbCodeLike)
-                        )
+                    sql += @" AND EXISTS (
+                        SELECT 1 FROM SocVoucherDetail d
+                        LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
+                        WHERE d.VoucherId = SocVoucherHeader.VoucherId
+                          AND (a.AccountCode = @cbCode OR LOWER(COALESCE(a.AccountName,'')) LIKE @cbCodeLike)
                     )";
                     cmd.Parameters.AddWithValue("@cbCode", cashBankCode.Trim());
                     cmd.Parameters.AddWithValue("@cbCodeLike", "%" + cashBankCode.Trim().ToLowerInvariant() + "%");
@@ -209,8 +195,6 @@ namespace JeevikaERP.Controllers
 
                 sql += " ORDER BY VoucherDate ASC, VoucherId ASC;";
                 cmd.CommandText = sql;
-                cmd.Parameters.AddWithValue("@sid", sid);
-                cmd.Parameters.AddWithValue("@fyid", fyId);
 
                 var headers = new List<Dictionary<string, object?>>();
                 var voucherIds = new List<int>();
@@ -222,27 +206,28 @@ namespace JeevikaERP.Controllers
                         int vid = ToInt(r["VoucherId"]);
                         voucherIds.Add(vid);
 
+                        var narrStr = r["Narration"]?.ToString() ?? "";
                         headers.Add(new Dictionary<string, object?>
                         {
                             ["voucherId"] = vid,
-                            ["societyId"] = ToInt(r["SocietyId"]),
-                            ["fyId"] = ToInt(r["FYId"]),
+                            ["societyId"] = sid,
+                            ["fyId"] = fyId,
                             ["voucherNo"] = r["VoucherNo"]?.ToString() ?? "",
                             ["voucherType"] = r["VoucherType"]?.ToString() ?? "",
                             ["voucherDate"] = FormatDate(r["VoucherDate"]),
-                            ["cashBankCode"] = r["CashBankCode"]?.ToString() ?? "",
-                            ["cashBankName"] = r["CashBankName"]?.ToString() ?? "",
-                            ["amount"] = ToDec(r["Amount"]),
-                            ["chqNo"] = r["ChqNo"]?.ToString() ?? "",
-                            ["chqDate"] = r["ChqDate"] == DBNull.Value ? null : FormatDate(r["ChqDate"]),
-                            ["bankName"] = r["BankName"]?.ToString() ?? "",
-                            ["personName"] = r["PersonName"]?.ToString() ?? "",
-                            ["personType"] = r["PersonType"]?.ToString() ?? "",
-                            ["refNo"] = r["RefNo"]?.ToString() ?? "",
-                            ["narration"] = r["Narration"]?.ToString() ?? "",
-                            ["particular1"] = r["Particular1"]?.ToString() ?? "",
-                            ["particular2"] = r["Particular2"]?.ToString() ?? "",
-                            ["isAudited"] = r["IsAudited"] != DBNull.Value && Convert.ToInt32(r["IsAudited"]) != 0,
+                            ["cashBankCode"] = "",
+                            ["cashBankName"] = "",
+                            ["amount"] = ToDec(r["TotalAmount"]),
+                            ["chqNo"] = "",
+                            ["chqDate"] = null,
+                            ["bankName"] = "",
+                            ["personName"] = "",
+                            ["personType"] = "",
+                            ["refNo"] = r["ReferenceNo"]?.ToString() ?? "",
+                            ["narration"] = narrStr,
+                            ["particular1"] = narrStr,
+                            ["particular2"] = "",
+                            ["isAudited"] = false,
                             ["status"] = r["Status"]?.ToString() ?? "Posted"
                         });
                     }
@@ -254,11 +239,16 @@ namespace JeevikaERP.Controllers
                     using var cmdD = conn.CreateCommand();
                     var placeholders = string.Join(",", voucherIds.Select((_, i) => $"@v{i}"));
                     cmdD.CommandText = $@"
-                        SELECT DetailId, VoucherId, SrNo, AccountId, AccountCode, AccountName,
-                               Debit, Credit, Narration
-                        FROM SocVoucherDetail
-                        WHERE VoucherId IN ({placeholders})
-                        ORDER BY VoucherId ASC, SrNo ASC;";
+                        SELECT d.DetailId, d.VoucherId, d.LineNo, d.AccountId,
+                               COALESCE(a.AccountCode, '') AS AccountCode,
+                               COALESCE(a.AccountName, '') AS AccountName,
+                               d.DrAmount, d.CrAmount, d.Narration,
+                               COALESCE(d.InstrumentNo, '') AS InstrumentNo,
+                               d.InstrumentDate
+                        FROM SocVoucherDetail d
+                        LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
+                        WHERE d.VoucherId IN ({placeholders})
+                        ORDER BY d.VoucherId ASC, d.LineNo ASC;";
                     for (int i = 0; i < voucherIds.Count; i++)
                         cmdD.Parameters.AddWithValue($"@v{i}", voucherIds[i]);
 
@@ -272,12 +262,12 @@ namespace JeevikaERP.Controllers
                         {
                             detailId = ToInt(rD["DetailId"]),
                             voucherId = vid,
-                            srNo = ToInt(rD["SrNo"]),
+                            srNo = ToInt(rD["LineNo"]),
                             accountId = rD["AccountId"] == DBNull.Value ? (int?)null : ToInt(rD["AccountId"]),
                             accountCode = rD["AccountCode"]?.ToString() ?? "",
                             accountName = rD["AccountName"]?.ToString() ?? "",
-                            debit = ToDec(rD["Debit"]),
-                            credit = ToDec(rD["Credit"]),
+                            debit = ToDec(rD["DrAmount"]),
+                            credit = ToDec(rD["CrAmount"]),
                             narration = rD["Narration"]?.ToString() ?? ""
                         });
                     }
@@ -327,9 +317,8 @@ namespace JeevikaERP.Controllers
                 using var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "VOUCHER_GET_BY_ID");
 
                 using var cmdH = conn.CreateCommand();
-                cmdH.CommandText = "SELECT * FROM SocVoucherHeader WHERE VoucherId = @id AND SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0 LIMIT 1;";
+                cmdH.CommandText = "SELECT * FROM SocVoucherHeader WHERE VoucherId = @id AND UPPER(COALESCE(Status, '')) != 'DELETED' LIMIT 1;";
                 cmdH.Parameters.AddWithValue("@id", id);
-                cmdH.Parameters.AddWithValue("@sid", sid);
 
                 object header;
                 using (var rH = cmdH.ExecuteReader())
@@ -364,11 +353,9 @@ namespace JeevikaERP.Controllers
                 using var cmdH = conn.CreateCommand();
                 cmdH.CommandText = @"
                     SELECT * FROM SocVoucherHeader
-                    WHERE SocietyId = @sid
-                      AND (LOWER(COALESCE(VoucherNo,'')) = @vno OR LOWER(COALESCE(RefNo,'')) = @vno)
-                      AND COALESCE(IsDeleted, 0) = 0
+                    WHERE (LOWER(COALESCE(VoucherNo,'')) = @vno OR LOWER(COALESCE(ReferenceNo,'')) = @vno)
+                      AND UPPER(COALESCE(Status, '')) != 'DELETED'
                     ORDER BY VoucherId DESC LIMIT 1;";
-                cmdH.Parameters.AddWithValue("@sid", societyId);
                 cmdH.Parameters.AddWithValue("@vno", voucherNo.Trim().ToLowerInvariant());
 
                 object header;
@@ -442,10 +429,8 @@ namespace JeevikaERP.Controllers
 
                 cmd.CommandText = $@"
                     SELECT VoucherNo FROM SocVoucherHeader
-                    WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid) AND VoucherType IN ({inClause}) AND COALESCE(IsDeleted, 0) = 0
+                    WHERE VoucherType IN ({inClause}) AND UPPER(COALESCE(Status, '')) != 'DELETED'
                       AND (VoucherNo LIKE @pfxLike OR VoucherNo LIKE @altPfxLike);";
-                cmd.Parameters.AddWithValue("@sid", societyId);
-                cmd.Parameters.AddWithValue("@fyid", fyId);
                 cmd.Parameters.AddWithValue("@pfxLike", pfxLike);
                 cmd.Parameters.AddWithValue("@altPfxLike", altPfxLike);
                 for (int i = 0; i < voucherTypes.Count; i++)
@@ -534,10 +519,8 @@ namespace JeevikaERP.Controllers
                     checkCmd.Transaction = tx;
                     checkCmd.CommandText = @"
                         SELECT VoucherId FROM SocVoucherHeader
-                        WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND COALESCE(IsDeleted, 0) = 0
+                        WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) != 'DELETED'
                         LIMIT 1;";
-                    checkCmd.Parameters.AddWithValue("@sid", model.SocietyId);
-                    checkCmd.Parameters.AddWithValue("@fyid", model.FYId);
                     checkCmd.Parameters.AddWithValue("@vno", model.VoucherNo.Trim());
                     var foundObj = checkCmd.ExecuteScalar();
                     if (foundObj != null && foundObj != DBNull.Value)
@@ -548,9 +531,8 @@ namespace JeevikaERP.Controllers
                 {
                     using var origCmd = conn.CreateCommand();
                     origCmd.Transaction = tx;
-                    origCmd.CommandText = "SELECT VoucherNo FROM SocVoucherHeader WHERE VoucherId = @vid AND SocietyId = @sid;";
+                    origCmd.CommandText = "SELECT VoucherNo FROM SocVoucherHeader WHERE VoucherId = @vid;";
                     origCmd.Parameters.AddWithValue("@vid", existingId);
-                    origCmd.Parameters.AddWithValue("@sid", model.SocietyId);
                     var vObj = origCmd.ExecuteScalar();
                     if (vObj != null && vObj != DBNull.Value && !string.IsNullOrWhiteSpace(vObj.ToString()))
                         model.VoucherNo = vObj.ToString()!.Trim();
@@ -562,9 +544,7 @@ namespace JeevikaERP.Controllers
                     seqCmd.Transaction = tx;
                     seqCmd.CommandText = @"
                         SELECT VoucherNo FROM SocVoucherHeader
-                        WHERE SocietyId = @sid AND FYId = @fyid AND VoucherType = @type AND COALESCE(IsDeleted, 0) = 0;";
-                    seqCmd.Parameters.AddWithValue("@sid", model.SocietyId);
-                    seqCmd.Parameters.AddWithValue("@fyid", model.FYId);
+                        WHERE VoucherType = @type AND UPPER(COALESCE(Status, '')) != 'DELETED';";
                     seqCmd.Parameters.AddWithValue("@type", model.VoucherType.Trim());
 
                     int maxSeq = 0;
@@ -601,30 +581,17 @@ namespace JeevikaERP.Controllers
                     cmdU.Transaction = tx;
                     cmdU.CommandText = @"
                         UPDATE SocVoucherHeader
-                        SET VoucherNo = @vno, VoucherType = @type, VoucherDate = @vdate,
-                            CashBankCode = @cbCode, CashBankName = @cbName, Amount = @amt,
-                            ChqNo = @chqNo, ChqDate = @chqDate, BankName = @bank,
-                            PersonName = @person, PersonType = @pType, RefNo = @refNo,
-                            Narration = @narr, Particular1 = @p1, Particular2 = @p2,
-                            UpdatedAt = datetime('now')
-                        WHERE VoucherId = @vid AND SocietyId = @sid;";
+                        SET VoucherNo = @vno, VoucherType = @type, VoucherDate = @vdate, EntryDate = @vdate,
+                            TotalAmount = @amt, ReferenceNo = @refNo, Narration = @narr,
+                            UpdatedAtUtc = datetime('now')
+                        WHERE VoucherId = @vid;";
                     cmdU.Parameters.AddWithValue("@vid", existingId);
-                    cmdU.Parameters.AddWithValue("@sid", model.SocietyId);
                     cmdU.Parameters.AddWithValue("@vno", model.VoucherNo.Trim());
                     cmdU.Parameters.AddWithValue("@type", model.VoucherType.Trim());
                     cmdU.Parameters.AddWithValue("@vdate", vDateStr);
-                    cmdU.Parameters.AddWithValue("@cbCode", (object?)model.CashBankCode ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@cbName", (object?)model.CashBankName ?? DBNull.Value);
                     cmdU.Parameters.AddWithValue("@amt", (double)totalAmount);
-                    cmdU.Parameters.AddWithValue("@chqNo", (object?)model.ChqNo ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@chqDate", chqDateVal);
-                    cmdU.Parameters.AddWithValue("@bank", (object?)model.BankName ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@person", (object?)model.PersonName ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@pType", (object?)model.PersonType ?? DBNull.Value);
                     cmdU.Parameters.AddWithValue("@refNo", (object?)model.RefNo ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@narr", (object?)model.Narration ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@p1", (object?)model.Particular1 ?? DBNull.Value);
-                    cmdU.Parameters.AddWithValue("@p2", (object?)model.Particular2 ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@narr", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
                     cmdU.ExecuteNonQuery();
 
                     using var cmdDelD = conn.CreateCommand();
@@ -640,18 +607,16 @@ namespace JeevikaERP.Controllers
                         cleanD.Transaction = tx;
                         cleanD.CommandText = @"
                             DELETE FROM SocVoucherDetail
-                            WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND COALESCE(IsDeleted, 0) = 1);";
-                        cleanD.Parameters.AddWithValue("@sid", model.SocietyId);
-                        cleanD.Parameters.AddWithValue("@fyid", model.FYId);
+                            WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE VoucherType = @type AND VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED');";
+                        cleanD.Parameters.AddWithValue("@type", model.VoucherType.Trim());
                         cleanD.Parameters.AddWithValue("@vno", model.VoucherNo.Trim());
                         cleanD.ExecuteNonQuery();
                     }
                     using (var cleanH = conn.CreateCommand())
                     {
                         cleanH.Transaction = tx;
-                        cleanH.CommandText = "DELETE FROM SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND COALESCE(IsDeleted, 0) = 1;";
-                        cleanH.Parameters.AddWithValue("@sid", model.SocietyId);
-                        cleanH.Parameters.AddWithValue("@fyid", model.FYId);
+                        cleanH.CommandText = "DELETE FROM SocVoucherHeader WHERE VoucherType = @type AND VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
+                        cleanH.Parameters.AddWithValue("@type", model.VoucherType.Trim());
                         cleanH.Parameters.AddWithValue("@vno", model.VoucherNo.Trim());
                         cleanH.ExecuteNonQuery();
                     }
@@ -660,31 +625,17 @@ namespace JeevikaERP.Controllers
                     cmdH.Transaction = tx;
                     cmdH.CommandText = @"
                         INSERT INTO SocVoucherHeader
-                            (SocietyId, FYId, VoucherNo, VoucherType, VoucherDate, CashBankCode, CashBankName,
-                             Amount, ChqNo, ChqDate, BankName, PersonName, PersonType, RefNo, Narration,
-                             Particular1, Particular2, Status, IsDeleted, CreatedBy, CreatedAt, UpdatedAt)
+                            (VoucherUid, VoucherType, VoucherNo, VoucherDate, EntryDate, ReferenceNo, Narration, TotalAmount, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc)
                         VALUES
-                            (@sid, @fyid, @vno, @type, @vdate, @cbCode, @cbName,
-                             @amt, @chqNo, @chqDate, @bank, @person, @pType, @refNo, @narr,
-                             @p1, @p2, 'Posted', 0, @user, datetime('now'), datetime('now'));
+                            (@vuid, @type, @vno, @vdate, @vdate, @refNo, @narr, @amt, 'Posted', @user, datetime('now'), datetime('now'));
                         SELECT last_insert_rowid();";
-                    cmdH.Parameters.AddWithValue("@sid", model.SocietyId);
-                    cmdH.Parameters.AddWithValue("@fyid", model.FYId);
+                    cmdH.Parameters.AddWithValue("@vuid", Guid.NewGuid().ToString("N"));
                     cmdH.Parameters.AddWithValue("@vno", model.VoucherNo.Trim());
                     cmdH.Parameters.AddWithValue("@type", model.VoucherType.Trim());
                     cmdH.Parameters.AddWithValue("@vdate", vDateStr);
-                    cmdH.Parameters.AddWithValue("@cbCode", (object?)model.CashBankCode ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@cbName", (object?)model.CashBankName ?? DBNull.Value);
                     cmdH.Parameters.AddWithValue("@amt", (double)totalAmount);
-                    cmdH.Parameters.AddWithValue("@chqNo", (object?)model.ChqNo ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@chqDate", chqDateVal);
-                    cmdH.Parameters.AddWithValue("@bank", (object?)model.BankName ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@person", (object?)model.PersonName ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@pType", (object?)model.PersonType ?? DBNull.Value);
                     cmdH.Parameters.AddWithValue("@refNo", (object?)model.RefNo ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@narr", (object?)model.Narration ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@p1", (object?)model.Particular1 ?? DBNull.Value);
-                    cmdH.Parameters.AddWithValue("@p2", (object?)model.Particular2 ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@narr", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
                     cmdH.Parameters.AddWithValue("@user", User.Identity?.Name ?? "ADMIN");
                     targetVoucherId = Convert.ToInt32(cmdH.ExecuteScalar());
                 }
@@ -697,9 +648,8 @@ namespace JeevikaERP.Controllers
                     {
                         using var chkAcc = conn.CreateCommand();
                         chkAcc.Transaction = tx;
-                        chkAcc.CommandText = "SELECT AccountId FROM SocAccount WHERE AccountId = @aid AND SocietyId = @sid LIMIT 1;";
+                        chkAcc.CommandText = "SELECT AccountId FROM SocAccount WHERE AccountId = @aid LIMIT 1;";
                         chkAcc.Parameters.AddWithValue("@aid", item.AccountId.Value);
-                        chkAcc.Parameters.AddWithValue("@sid", model.SocietyId);
                         var found = chkAcc.ExecuteScalar();
                         if (found != null && found != DBNull.Value)
                             resolvedAccId = Convert.ToInt32(found);
@@ -711,14 +661,22 @@ namespace JeevikaERP.Controllers
                         findAcc.Transaction = tx;
                         findAcc.CommandText = @"
                             SELECT AccountId FROM SocAccount
-                            WHERE SocietyId = @sid AND (
-                                (LENGTH(@code) > 0 AND LOWER(AccCode) = LOWER(@code)) OR
-                                (LENGTH(@name) > 0 AND LOWER(AccName) = LOWER(@name))
-                            ) LIMIT 1;";
-                        findAcc.Parameters.AddWithValue("@sid", model.SocietyId);
+                            WHERE (LENGTH(@code) > 0 AND LOWER(AccountCode) = LOWER(@code))
+                               OR (LENGTH(@name) > 0 AND LOWER(AccountName) = LOWER(@name))
+                            LIMIT 1;";
                         findAcc.Parameters.AddWithValue("@code", item.AccountCode ?? "");
                         findAcc.Parameters.AddWithValue("@name", item.AccountName ?? "");
                         var found = findAcc.ExecuteScalar();
+                        if (found != null && found != DBNull.Value)
+                            resolvedAccId = Convert.ToInt32(found);
+                    }
+
+                    if (!resolvedAccId.HasValue)
+                    {
+                        using var fbAcc = conn.CreateCommand();
+                        fbAcc.Transaction = tx;
+                        fbAcc.CommandText = "SELECT AccountId FROM SocAccount WHERE COALESCE(IsDeleted, 0) = 0 ORDER BY AccountId LIMIT 1;";
+                        var found = fbAcc.ExecuteScalar();
                         if (found != null && found != DBNull.Value)
                             resolvedAccId = Convert.ToInt32(found);
                     }
@@ -727,16 +685,16 @@ namespace JeevikaERP.Controllers
                     cmdD.Transaction = tx;
                     cmdD.CommandText = @"
                         INSERT INTO SocVoucherDetail
-                            (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
+                            (VoucherId, LineNo, AccountId, DrAmount, CrAmount, InstrumentNo, InstrumentDate, Narration)
                         VALUES
-                            (@vid, @sr, @accId, @accCode, @accName, @dr, @cr, @narr);";
+                            (@vid, @sr, @accId, @dr, @cr, @instNo, @instDate, @narr);";
                     cmdD.Parameters.AddWithValue("@vid", targetVoucherId);
                     cmdD.Parameters.AddWithValue("@sr", srNo++);
-                    cmdD.Parameters.AddWithValue("@accId", (object?)resolvedAccId ?? DBNull.Value);
-                    cmdD.Parameters.AddWithValue("@accCode", (object?)item.AccountCode ?? DBNull.Value);
-                    cmdD.Parameters.AddWithValue("@accName", (object?)item.AccountName ?? DBNull.Value);
+                    cmdD.Parameters.AddWithValue("@accId", resolvedAccId ?? 1);
                     cmdD.Parameters.AddWithValue("@dr", (double)item.Debit);
                     cmdD.Parameters.AddWithValue("@cr", (double)item.Credit);
+                    cmdD.Parameters.AddWithValue("@instNo", (object?)model.ChqNo ?? DBNull.Value);
+                    cmdD.Parameters.AddWithValue("@instDate", chqDateVal);
                     cmdD.Parameters.AddWithValue("@narr", (object?)item.Narration ?? DBNull.Value);
                     cmdD.ExecuteNonQuery();
                 }
@@ -804,7 +762,7 @@ namespace JeevikaERP.Controllers
                 cmd.Parameters.AddWithValue("@sid", sid);
                 cmd.Parameters.AddWithValue("@fyid", model.FYId);
 
-                string whereClause = "SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid) AND COALESCE(IsDeleted, 0) = 0";
+                string whereClause = "UPPER(COALESCE(Status, '')) != 'DELETED'";
                 if (model.VoucherIds != null && model.VoucherIds.Count > 0)
                 {
                     var placeholders = string.Join(",", model.VoucherIds.Select((_, i) => $"@id{i}"));
@@ -819,7 +777,7 @@ namespace JeevikaERP.Controllers
                     cmd.Parameters.AddWithValue("@toNo", model.ToVoucherNo?.Trim() ?? "");
                 }
 
-                cmd.CommandText = $"UPDATE SocVoucherHeader SET {setClause}, UpdatedAt = datetime('now') WHERE {whereClause};";
+                cmd.CommandText = $"UPDATE SocVoucherHeader SET {setClause}, UpdatedAtUtc = datetime('now') WHERE {whereClause};";
                 int rows = cmd.ExecuteNonQuery();
 
                 SqliteScopeHelper.NotifyCommitted(mgr, sid, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", "MULTI", "UPDATE");
@@ -851,14 +809,13 @@ namespace JeevikaERP.Controllers
                 {
                     findCmd.Transaction = tx;
                     findCmd.CommandText = isNum
-                        ? "SELECT VoucherId, Amount FROM SocVoucherHeader WHERE SocietyId = @sid AND (VoucherId = @numId OR VoucherNo = @id) AND COALESCE(IsDeleted, 0) = 0;"
-                        : "SELECT VoucherId, Amount FROM SocVoucherHeader WHERE SocietyId = @sid AND VoucherNo = @id AND COALESCE(IsDeleted, 0) = 0;";
-                    findCmd.Parameters.AddWithValue("@sid", sid);
+                        ? "SELECT VoucherId, TotalAmount FROM SocVoucherHeader WHERE (VoucherId = @numId OR VoucherNo = @id) AND UPPER(COALESCE(Status, '')) != 'DELETED';"
+                        : "SELECT VoucherId, TotalAmount FROM SocVoucherHeader WHERE VoucherNo = @id AND UPPER(COALESCE(Status, '')) != 'DELETED';";
                     findCmd.Parameters.AddWithValue("@id", id);
                     if (isNum) findCmd.Parameters.AddWithValue("@numId", numId);
                     using var r = findCmd.ExecuteReader();
                     while (r.Read())
-                        matches.Add((ToInt(r["VoucherId"]), ToDec(r["Amount"])));
+                        matches.Add((ToInt(r["VoucherId"]), ToDec(r["TotalAmount"])));
                 }
 
                 foreach (var (vid, amt) in matches)
@@ -890,9 +847,8 @@ namespace JeevikaERP.Controllers
                     using (var hCmd = conn.CreateCommand())
                     {
                         hCmd.Transaction = tx;
-                        hCmd.CommandText = "UPDATE SocVoucherHeader SET IsDeleted = 1, UpdatedAt = datetime('now') WHERE VoucherId = @vid AND SocietyId = @sid;";
+                        hCmd.CommandText = "UPDATE SocVoucherHeader SET Status = 'DELETED', UpdatedAtUtc = datetime('now') WHERE VoucherId = @vid;";
                         hCmd.Parameters.AddWithValue("@vid", vid);
-                        hCmd.Parameters.AddWithValue("@sid", sid);
                         hCmd.ExecuteNonQuery();
                     }
                 }
@@ -911,10 +867,14 @@ namespace JeevikaERP.Controllers
         {
             using var cmdD = conn.CreateCommand();
             cmdD.CommandText = @"
-                SELECT DetailId, VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration
-                FROM SocVoucherDetail
-                WHERE VoucherId = @id
-                ORDER BY SrNo;";
+                SELECT d.DetailId, d.VoucherId, d.LineNo, d.AccountId,
+                       COALESCE(a.AccountCode, '') AS AccountCode,
+                       COALESCE(a.AccountName, '') AS AccountName,
+                       d.DrAmount, d.CrAmount, d.Narration
+                FROM SocVoucherDetail d
+                LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
+                WHERE d.VoucherId = @id
+                ORDER BY d.LineNo;";
             cmdD.Parameters.AddWithValue("@id", voucherId);
 
             var items = new List<object>();
@@ -925,12 +885,12 @@ namespace JeevikaERP.Controllers
                 {
                     detailId = ToInt(rD["DetailId"]),
                     voucherId = ToInt(rD["VoucherId"]),
-                    srNo = ToInt(rD["SrNo"]),
+                    srNo = ToInt(rD["LineNo"]),
                     accountId = rD["AccountId"] == DBNull.Value ? (int?)null : ToInt(rD["AccountId"]),
                     accountCode = rD["AccountCode"]?.ToString() ?? "",
                     accountName = rD["AccountName"]?.ToString() ?? "",
-                    debit = ToDec(rD["Debit"]),
-                    credit = ToDec(rD["Credit"]),
+                    debit = ToDec(rD["DrAmount"]),
+                    credit = ToDec(rD["CrAmount"]),
                     narration = rD["Narration"]?.ToString() ?? ""
                 });
             }

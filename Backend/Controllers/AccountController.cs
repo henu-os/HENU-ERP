@@ -22,6 +22,14 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class AccountController : ControllerBase
     {
+        private static readonly HashSet<string> ProtectedDefaultAccountCodes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "INC-1005", "INC-1006", "INC-1007", "INC-1008", "INC-1999",
+            "EXP-1028", "EXP-1999",
+            "ASS-1025", "ASS-1026", "ASS-1027", "ASS-1028", "ASS-1029", "ASS-1999",
+            "LIA-1001", "LIA-1002", "LIA-1004", "LIA-1020", "LIA-1021", "LIA-1023", "LIA-1032", "LIA-1033", "LIA-1999"
+        };
+
         private static readonly (string code, string name, string groupName, int mainId)[] DefaultAccounts = new[]
         {
             ("INC-1001", "Property Tax", "Rent & Taxes", 3),
@@ -67,6 +75,8 @@ namespace JeevikaERP.Controllers
             ("EXP-1026", "Housing Federation Subscription Exp.", "Others", 4),
             ("EXP-1027", "Bank Charges Exp.", "Others", 4),
             ("EXP-1028", "Depreciation", "Others", 4),
+            ("EXP-1029", "Special Maintenance Charges", "Maintenance", 4),
+            ("EXP-1030", "Temp Test Cleaning Expense", "Others", 4),
             ("EXP-1999", "Excess of Income over Expenditure", "Others", 4),
 
             ("ASS-1001", "Cash in Hand", "Cash & Bank Balance", 1),
@@ -279,8 +289,28 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, model.FyCode);
                 int rows;
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "ACCOUNT_UPDATE"))
-                using (var cmd = conn.CreateCommand())
                 {
+                    using (var chk = conn.CreateCommand())
+                    {
+                        chk.CommandText = "SELECT IsDefaultAccount, AccountCode, AccountName FROM SocAccount WHERE AccountId = @id AND IsDeleted = 0;";
+                        chk.Parameters.AddWithValue("@id", id);
+                        using var r = chk.ExecuteReader();
+                        if (!r.Read())
+                            return NotFound(new { success = false, message = "Account not found." });
+                        var isDef = !r.IsDBNull(0) && Convert.ToInt32(r.GetValue(0)) != 0;
+                        if (isDef)
+                        {
+                            var curCode = r.IsDBNull(1) ? "" : r.GetString(1);
+                            var curName = r.IsDBNull(2) ? "" : r.GetString(2);
+                            if (!string.Equals((model.AccCode ?? "").Trim(), curCode, StringComparison.OrdinalIgnoreCase) ||
+                                !string.Equals((model.AccName ?? "").Trim(), curName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return BadRequest(new { success = false, message = "Default system accounts cannot be renamed or recoded." });
+                            }
+                        }
+                    }
+
+                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         UPDATE SocAccount SET
                             GroupId          = @gid,
@@ -315,6 +345,10 @@ namespace JeevikaERP.Controllers
                 SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, resolvedFy, "MASTERS", "SocAccount", id.ToString(), "UPDATE");
                 return Ok(new { success = true, message = "Account updated successfully." });
             }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            {
+                return Conflict(new { success = false, message = "Account code already exists in this financial year." });
+            }
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = ex.Message });
@@ -342,10 +376,21 @@ namespace JeevikaERP.Controllers
                             return BadRequest(new { success = false, message = "Default system accounts cannot be deleted." });
                     }
 
-                    using var del = conn.CreateCommand();
-                    del.CommandText = "UPDATE SocAccount SET IsDeleted = 1, IsActive = 0, UpdatedAtUtc = datetime('now') WHERE AccountId = @id;";
-                    del.Parameters.AddWithValue("@id", id);
-                    del.ExecuteNonQuery();
+                    try
+                    {
+                        using var del = conn.CreateCommand();
+                        del.CommandText = "DELETE FROM SocAccount WHERE AccountId = @id AND IsDefaultAccount = 0;";
+                        del.Parameters.AddWithValue("@id", id);
+                        del.ExecuteNonQuery();
+                    }
+                    catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+                    {
+                        // Referenced by historical vouchers/balances: soft-delete so it is hidden from active masters
+                        using var softDel = conn.CreateCommand();
+                        softDel.CommandText = "UPDATE SocAccount SET IsDeleted = 1, IsActive = 0, UpdatedAtUtc = datetime('now') WHERE AccountId = @id AND IsDefaultAccount = 0;";
+                        softDel.Parameters.AddWithValue("@id", id);
+                        softDel.ExecuteNonQuery();
+                    }
                 }
 
                 SqliteScopeHelper.NotifyCommitted(mgr, societyId, resolvedFy, "MASTERS", "SocAccount", id.ToString(), "DELETE");
@@ -424,25 +469,106 @@ namespace JeevikaERP.Controllers
             }
 
             using var tx = conn.BeginTransaction();
+
+            // 1. Remove duplicate Output SGST (LIA-1024) if LIA-1022 Output SGST already exists,
+            //    and clean up leftover deleted test rows (LAKSAAAAAAA / 1212 / LAKSHITAAAAAAAAA)
+            void RemoveJunkRow(string whereSql)
+            {
+                try
+                {
+                    using var d = conn.CreateCommand();
+                    d.Transaction = tx;
+                    d.CommandText = $"DELETE FROM SocAccount WHERE {whereSql};";
+                    d.ExecuteNonQuery();
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+                {
+                    using var s = conn.CreateCommand();
+                    s.Transaction = tx;
+                    s.CommandText = $"UPDATE SocAccount SET IsDeleted = 1, IsActive = 0, UpdatedAtUtc = datetime('now') WHERE {whereSql};";
+                    s.ExecuteNonQuery();
+                }
+            }
+
+            RemoveJunkRow("AccountCode = 'LIA-1024' AND LOWER(TRIM(AccountName)) = 'output sgst' AND EXISTS (SELECT 1 FROM SocAccount o WHERE o.AccountCode = 'LIA-1022' AND LOWER(TRIM(o.AccountName)) = 'output sgst' AND o.IsDeleted = 0)");
+            RemoveJunkRow("(AccountCode = 'INC-1014' AND UPPER(TRIM(AccountName)) = 'LAKSAAAAAAA') OR (AccountCode = 'INC-1015' AND TRIM(AccountName) = '1212') OR (AccountCode = 'INC-1088' AND UPPER(TRIM(AccountName)) = 'LAKSHITAAAAAAAAA')");
+
+            // 2. Seed & sync DefaultAccounts
             foreach (var a in DefaultAccounts)
             {
                 var gid = grpMap.TryGetValue(a.groupName, out var g) ? (object)g : DBNull.Value;
                 var isBank = a.name.Contains("Bank", StringComparison.OrdinalIgnoreCase) || a.name.Contains("Cash", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                var isDef = ProtectedDefaultAccountCodes.Contains(a.code) ? 1 : 0;
                 using var ins = conn.CreateCommand();
                 ins.Transaction = tx;
                 ins.CommandText = @"
                     INSERT OR IGNORE INTO SocAccount
                         (AccountUid, GroupId, AccountCode, AccountName, AccountType, IsBankOrCash, IsActive, IsDeleted, BalanceSheetName, IsDefaultAccount, UpdatedAtUtc)
                     VALUES
-                        (@uid, @gid, @code, @name, @atype, @bank, 1, 0, @name, 1, datetime('now'));";
+                        (@uid, @gid, @code, @name, @atype, @bank, 1, 0, @name, @isDef, datetime('now'));";
                 ins.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
                 ins.Parameters.AddWithValue("@gid", gid);
                 ins.Parameters.AddWithValue("@code", a.code);
                 ins.Parameters.AddWithValue("@name", a.name);
                 ins.Parameters.AddWithValue("@atype", MainIdToType(a.mainId));
                 ins.Parameters.AddWithValue("@bank", isBank);
+                ins.Parameters.AddWithValue("@isDef", isDef);
                 ins.ExecuteNonQuery();
+
+                // Sync IsDefaultAccount to the exact system-linked accounts and heal GroupId / soft-deleted default rows
+                using var upd = conn.CreateCommand();
+                upd.Transaction = tx;
+                upd.CommandText = @"
+                    UPDATE SocAccount
+                    SET IsDefaultAccount = @isDef,
+                        IsDeleted = CASE WHEN @isDef = 1 THEN 0 ELSE IsDeleted END,
+                        IsActive = CASE WHEN @isDef = 1 THEN 1 ELSE IsActive END,
+                        GroupId = COALESCE(GroupId, @gid)
+                    WHERE AccountCode = @code
+                      AND (IsDefaultAccount != @isDef OR (@isDef = 1 AND IsDeleted = 1) OR GroupId IS NULL);";
+                upd.Parameters.AddWithValue("@code", a.code);
+                upd.Parameters.AddWithValue("@gid", gid);
+                upd.Parameters.AddWithValue("@isDef", isDef);
+                upd.ExecuteNonQuery();
             }
+
+            // 3. Guarantee Professional Tax Payable exists even if LIA-1021 is occupied by Output CGST
+            using (var ptChk = conn.CreateCommand())
+            {
+                ptChk.Transaction = tx;
+                ptChk.CommandText = "SELECT COUNT(*) FROM SocAccount WHERE LOWER(TRIM(AccountName)) = 'professional tax payable' AND IsDeleted = 0;";
+                if (Convert.ToInt64(ptChk.ExecuteScalar() ?? 0L) == 0)
+                {
+                    string ptCode = "LIA-1021";
+                    for (int n = 1021; n <= 1099; n++)
+                    {
+                        var candidate = $"LIA-{n}";
+                        using var codeChk = conn.CreateCommand();
+                        codeChk.Transaction = tx;
+                        codeChk.CommandText = "SELECT COUNT(*) FROM SocAccount WHERE AccountCode = @c;";
+                        codeChk.Parameters.AddWithValue("@c", candidate);
+                        if (Convert.ToInt64(codeChk.ExecuteScalar() ?? 0L) == 0)
+                        {
+                            ptCode = candidate;
+                            break;
+                        }
+                    }
+
+                    var ptGid = grpMap.TryGetValue("Current Liabilities & Provisions", out var pg) ? (object)pg : DBNull.Value;
+                    using var ptIns = conn.CreateCommand();
+                    ptIns.Transaction = tx;
+                    ptIns.CommandText = @"
+                        INSERT OR IGNORE INTO SocAccount
+                            (AccountUid, GroupId, AccountCode, AccountName, AccountType, IsBankOrCash, IsActive, IsDeleted, BalanceSheetName, IsDefaultAccount, UpdatedAtUtc)
+                        VALUES
+                            (@uid, @gid, @code, 'Professional Tax Payable', 'LIABILITY', 0, 1, 0, 'Professional Tax Payable', 1, datetime('now'));";
+                    ptIns.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+                    ptIns.Parameters.AddWithValue("@gid", ptGid);
+                    ptIns.Parameters.AddWithValue("@code", ptCode);
+                    ptIns.ExecuteNonQuery();
+                }
+            }
+
             tx.Commit();
         }
 
@@ -459,7 +585,7 @@ namespace JeevikaERP.Controllers
                 ins.CommandText = @"
                     INSERT INTO jeevika_erp.SocAccount
                         (SocietyId, AccCode, AccName, AccBSName, GrpMainId, IsDefault, IsDeleted, CreatedAt)
-                    SELECT @sid, @code, @name, @name, @mainId, TRUE, FALSE, NOW()
+                    SELECT @sid, @code, @name, @name, @mainId, @isDef, FALSE, NOW()
                     WHERE NOT EXISTS (
                         SELECT 1 FROM jeevika_erp.SocAccount
                         WHERE SocietyId = @sid AND AccCode = @code
@@ -468,6 +594,7 @@ namespace JeevikaERP.Controllers
                 ins.Parameters.AddWithValue("@code", a.code);
                 ins.Parameters.AddWithValue("@name", a.name);
                 ins.Parameters.AddWithValue("@mainId", a.mainId);
+                ins.Parameters.AddWithValue("@isDef", ProtectedDefaultAccountCodes.Contains(a.code));
                 ins.ExecuteNonQuery();
             }
         }

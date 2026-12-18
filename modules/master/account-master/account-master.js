@@ -82,13 +82,56 @@ function amGetActiveSocietyCode() {
   return localStorage.getItem('activeSocietyCode') || sessionStorage.getItem('activeSocietyCode') || '';
 }
 
+function amGetActiveFyCode() {
+  const label = (typeof Auth !== 'undefined' && Auth.getFYLabel)
+    ? Auth.getFYLabel()
+    : (sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '');
+  return (label || '').trim();
+}
+
+function amEscHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function amCheckViewOnly() {
+  const isViewOnly = (typeof Auth !== 'undefined' && typeof Auth.isViewOnly === 'function')
+    ? Auth.isViewOnly()
+    : (() => {
+        const prim = sessionStorage.getItem('primaryActiveSocietyId') || localStorage.getItem('primaryActiveSocietyId');
+        const curr = sessionStorage.getItem('activeSocietyId') || localStorage.getItem('activeSocietyId');
+        return !!(prim && curr && String(prim) !== String(curr));
+      })();
+
+  if (isViewOnly) {
+    const socName = (typeof Auth !== 'undefined' && Auth.getSocietyName)
+      ? Auth.getSocietyName()
+      : (sessionStorage.getItem('activeSocietyName') || 'this society');
+
+    if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.showViewOnlyModal) {
+      WorkspaceBridge.showViewOnlyModal(socName);
+    } else if (window.parent && window.parent.WorkspaceManager && window.parent.WorkspaceManager.showViewOnlyModal) {
+      window.parent.WorkspaceManager.showViewOnlyModal(socName);
+    } else {
+      alert(`[READ-ONLY VIEW MODE]\n\nYou are viewing "${socName}" in View-Only mode.\nTo make changes or create entries, please switch to this society from Society Master.`);
+    }
+    return true;
+  }
+  return false;
+}
+
 function amInitWorkspaceLabel() {
   const socCode = amGetActiveSocietyCode();
-  const socName = localStorage.getItem('activeSocietyName') || sessionStorage.getItem('activeSocietyName') || 'Sai Ram Society';
+  const socName = localStorage.getItem('activeSocietyName') || sessionStorage.getItem('activeSocietyName') || '—';
+  const fyLabel = amGetActiveFyCode() || '—';
   const socSpan = document.querySelector('.am-soc-span');
   const fySpan  = document.querySelector('.am-fy-span');
-  if (socSpan) socSpan.textContent = socName ? `${socName} (${socCode || 'SRS001'})` : '—';
-  if (fySpan)  fySpan.textContent  = '2025-26';
+  if (socSpan) socSpan.textContent = socName ? `${socName} (${socCode || '—'})` : '—';
+  if (fySpan)  fySpan.textContent  = fyLabel;
 }
 
 function amGetActiveSocietyId() {
@@ -105,7 +148,11 @@ function amGetActiveFYId() {
 async function amLoadGroups() {
   try {
     const socId = amGetActiveSocietyId();
-    const url = socId > 0 ? `${amApiBase()}/api/groups?societyId=${socId}` : `${amApiBase()}/api/groups`;
+    const fyCode = amGetActiveFyCode();
+    const qs = new URLSearchParams();
+    if (socId > 0) qs.set('societyId', String(socId));
+    if (fyCode) qs.set('fyCode', fyCode);
+    const url = `${amApiBase()}/api/groups${qs.toString() ? '?' + qs.toString() : ''}`;
     const res  = await fetch(url, { headers: getAuthHeaders() });
     const json = await res.json();
     if (res.ok && json.success) {
@@ -127,9 +174,12 @@ async function amLoadList() {
   try {
     const socId = amGetActiveSocietyId();
     const fyId  = amGetActiveFYId();
-    const url = socId > 0 
-      ? `${amApiBase()}/api/accounts?societyId=${socId}${fyId > 0 ? `&fyId=${fyId}` : ''}` 
-      : `${amApiBase()}/api/accounts`;
+    const fyCode = amGetActiveFyCode();
+    const qs = new URLSearchParams();
+    if (socId > 0) qs.set('societyId', String(socId));
+    if (fyId > 0) qs.set('fyId', String(fyId));
+    if (fyCode) qs.set('fyCode', fyCode);
+    const url = `${amApiBase()}/api/accounts${qs.toString() ? '?' + qs.toString() : ''}`;
     const res  = await fetch(url, { headers: getAuthHeaders() });
     const json = await res.json();
 
@@ -195,6 +245,8 @@ function amRenderList() {
 
   const badge = document.getElementById('am-count-badge');
   if (badge) badge.textContent = `${filtered.length} Records`;
+  const totalBadge = document.getElementById('am-total-badge');
+  if (totalBadge) totalBadge.textContent = filtered.length === amList.length ? `${amList.length} Accounts` : `${filtered.length} / ${amList.length} Accounts`;
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:30px;color:#808080;">
@@ -204,12 +256,12 @@ function amRenderList() {
 
   tbody.innerHTML = filtered.map(a => {
     const id        = a.socAccId || a.accountId || a.SocAccId;
-    const code      = a._code || a.accCode || '';
-    const name      = a.accName || a.AccName || '';
-    const bsName    = a.accBSName || a.AccBSName || name;
+    const code      = amEscHtml(a._code || a.accCode || '');
+    const name      = amEscHtml(a.accName || a.AccName || '');
+    const bsName    = amEscHtml(a.accBSName || a.AccBSName || a.accName || '');
     const mainId    = a.grpMainId || a.GrpMainId;
-    const mainLabel = mainNames[mainId] || '—';
-    const grpName   = a.groupName || a.GroupName || '—';
+    const mainLabel = amEscHtml(mainNames[mainId] || '—');
+    const grpName   = amEscHtml(a.groupName || a.GroupName || '—');
     const sel       = id === amSelectedId ? 'class="selected"' : '';
     const isChecked = amChecked[id] ? 'checked' : '';
 
@@ -391,6 +443,7 @@ function amUpdateHalfYearDep() {
 
 // ── ADD ───────────────────────────────────────────────────
 function amAdd() {
+  if (amCheckViewOnly()) return;
   amSelectedId = 0;
   setVal('am-edit-id', '0');
   setVal('am-group-id', '0');
@@ -424,6 +477,7 @@ function amAdd() {
 
 // ── ALTER ─────────────────────────────────────────────────
 function amAlter() {
+  if (amCheckViewOnly()) return;
   if (!amSelectedId) {
     amAlert('Select an account ledger from the list first.', true);
     return;
@@ -432,6 +486,7 @@ function amAlter() {
 }
 
 function amAlterById(id, code, name) {
+  if (amCheckViewOnly()) return;
   const targetId = String(id || '').trim();
   const targetCode = String(code || '').trim().toLowerCase();
   const targetName = String(name || '').trim().toLowerCase();
@@ -492,11 +547,20 @@ function amAlterById(id, code, name) {
   setVal('am-dep-annual', a.depAnnual || 0);
   setVal('am-dep-half', a.depHalf || 0);
 
-  setText('am-frame-title', `Update Account Ledger — ${a.accName || a.AccName}`);
+  const isDefault = !!(a.isDefault || a.IsDefault || a._isDefault);
+  setText('am-frame-title', isDefault ? `Default Account (Code/Name Protected) — ${a.accName || a.AccName}` : `Update Account Ledger — ${a.accName || a.AccName}`);
 
   amShowForm();
   amUpdateBalanceFields(mainId, true);
-  setTimeout(() => document.getElementById('am-name').focus(), 100);
+  if (isDefault) {
+    const cEl = document.getElementById('am-code');
+    const nEl = document.getElementById('am-name');
+    if (cEl) cEl.disabled = true;
+    if (nEl) nEl.disabled = true;
+    setTimeout(() => document.getElementById('am-bs-name').focus(), 100);
+  } else {
+    setTimeout(() => document.getElementById('am-name').focus(), 100);
+  }
 }
 
 function getAuthHeaders() {
@@ -510,6 +574,7 @@ function getAuthHeaders() {
 
 // ── DELETE ────────────────────────────────────────────────
 async function amDelete() {
+  if (amCheckViewOnly()) return;
   if (amMultiMode) {
     amExecuteMultiDelete();
     return;
@@ -526,10 +591,14 @@ async function amDelete() {
     return;
   }
 
-  amConfirm(`Are you sure you want to delete account: <b>${a ? (a.accName || a.AccName) : ''}</b>?`, async (ok) => {
+  amConfirm(`Are you sure you want to delete account: <b>${amEscHtml(a ? (a.accName || a.AccName) : '')}</b>?`, async (ok) => {
     if (!ok) return;
     try {
-      const res  = await fetch(`${amApiBase()}/api/accounts/${amSelectedId}`, {
+      const socId = amGetActiveSocietyId();
+      const fyCode = amGetActiveFyCode();
+      const qs = new URLSearchParams({ societyId: String(socId) });
+      if (fyCode) qs.set('fyCode', fyCode);
+      const res  = await fetch(`${amApiBase()}/api/accounts/${amSelectedId}?${qs.toString()}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
       });
@@ -549,6 +618,7 @@ async function amDelete() {
 
 // ── SAVE (Create or Update) ───────────────────────────────
 async function amSave() {
+  if (amCheckViewOnly()) return;
   const name    = val('am-name').trim();
   const groupId = parseInt(val('am-group-id')) || 0;
   const mainId  = parseInt(val('am-main-id')) || 1;
@@ -587,6 +657,7 @@ async function amSave() {
   const isIncomeOrExp = (mainId === 3 || mainId === 4);
   const payload = {
     SocietyId: amGetActiveSocietyId(),
+    FyCode: amGetActiveFyCode() || null,
     AccCode: code,
     AccName: name,
     AccBSName: val('am-bs-name').trim() || name,
@@ -670,11 +741,20 @@ function amRenderGroupModal() {
     const mainLabel = mainNames[mainId] || '—';
     const sel       = idx === amModalGroupIdx ? 'class="selected"' : '';
 
-    return `<tr ${sel} onclick="amSelectGroupFromModal(${id}, '${name.replace(/'/g, "\\'")}', ${mainId})">
-      <td style="font-weight:700;">${name}</td>
-      <td>${mainLabel}</td>
+    return `<tr ${sel} onclick="amSelectGroupFromModalByIdx(${idx})">
+      <td style="font-weight:700;">${amEscHtml(name)}</td>
+      <td>${amEscHtml(mainLabel)}</td>
     </tr>`;
   }).join('');
+}
+
+function amSelectGroupFromModalByIdx(idx) {
+  const g = amFilteredModalGrp[idx];
+  if (!g) return;
+  const id     = g.socGroupId || g.groupId || g.SocGroupId;
+  const name   = g.grpName || g.GrpName || '';
+  const mainId = g.grpMainId || g.GrpMainId || 1;
+  amSelectGroupFromModal(id, name, mainId);
 }
 
 function amSelectGroupFromModal(id, name, mainId) {
@@ -718,6 +798,7 @@ function amSelectCurrentModalGroup() {
 
 // ── Multi Delete Mode ─────────────────────────────────────
 function amToggleMultiDelete() {
+  if (amCheckViewOnly()) return;
   amMultiMode = !amMultiMode;
   amChecked   = {};
   amRenderList();
@@ -736,8 +817,24 @@ function amChk(id, checked) {
 }
 
 function amToggleAll(checked) {
+  const searchInp = document.getElementById('am-search-inp');
+  const filterSel = document.getElementById('am-filter-sel');
+  const search = (searchInp ? searchInp.value : '').toLowerCase().trim();
+  const filter = filterSel ? filterSel.value : '';
+
   amList.forEach(a => {
     const id = a.socAccId || a.accountId || a.SocAccId;
+    const isDefault = !!(a.isDefault || a.IsDefault || a._isDefault);
+    if (isDefault) return;
+    const mainId = a.grpMainId || a.GrpMainId;
+    if (filter && String(mainId) !== filter) return;
+    if (search) {
+      const code = (a._code || a.accCode || '').toLowerCase();
+      const name = (a.accName || a.AccName || '').toLowerCase();
+      const bs   = (a.accBSName || a.AccBSName || '').toLowerCase();
+      const grp  = (a.groupName || a.GroupName || '').toLowerCase();
+      if (!code.includes(search) && !name.includes(search) && !bs.includes(search) && !grp.includes(search)) return;
+    }
     amChecked[id] = checked;
   });
   amRenderList();
@@ -766,9 +863,14 @@ async function amExecuteMultiDelete() {
     let successCount = 0;
     let failCount = 0;
 
+    const socId = amGetActiveSocietyId();
+    const fyCode = amGetActiveFyCode();
+    const qs = new URLSearchParams({ societyId: String(socId) });
+    if (fyCode) qs.set('fyCode', fyCode);
+
     for (const id of ids) {
       try {
-        const res = await fetch(`${amApiBase()}/api/accounts/${id}`, {
+        const res = await fetch(`${amApiBase()}/api/accounts/${id}?${qs.toString()}`, {
           method: 'DELETE',
           headers: getAuthHeaders()
         });
@@ -857,23 +959,29 @@ function amPrint() {
 
 // ── Export Excel ──────────────────────────────────────────
 function amExportExcel() {
-  let csv = 'Code,Account Name,Name in B/Sheet,Main Group,Primary Group\n';
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  let csv = 'Code,Account Name,Name in B/Sheet,Main Group,Primary Group\r\n';
   amList.forEach(a => {
     const mainLabel = mainNames[a.grpMainId || a.GrpMainId] || '';
     const grpName   = a.groupName || a.GroupName || '';
-    csv += `"${a._code || a.accCode || ''}","${a.accName || a.AccName || ''}","${a.accBSName || a.AccBSName || ''}","${mainLabel}","${grpName}"\n`;
+    csv += `${esc(a._code || a.accCode || '')},${esc(a.accName || a.AccName || '')},${esc(a.accBSName || a.AccBSName || '')},${esc(mainLabel)},${esc(grpName)}\r\n`;
   });
-  const blob = new Blob([csv], { type: 'application/vnd.ms-excel' });
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const a    = document.createElement('a');
   a.href     = URL.createObjectURL(blob);
-  a.download = 'account-master.xls';
+  a.download = `account-master-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
   a.click();
-  amAlert('Excel spreadsheet exported successfully.');
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  amAlert('Account Master exported successfully.');
 }
 
 // ── Exit ──────────────────────────────────────────────────
 function amExit() {
-  if (typeof WorkspaceManager !== 'undefined' && WorkspaceManager.closeTab) {
+  if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.closeTab) {
+    WorkspaceBridge.closeTab('account-master');
+  } else if (typeof WorkspaceManager !== 'undefined' && WorkspaceManager.closeTab) {
     WorkspaceManager.closeTab('account-master');
   }
 }
@@ -1005,6 +1113,7 @@ window.amOpenGroupModal         = amOpenGroupModal;
 window.amCloseGroupModal        = amCloseGroupModal;
 window.amRenderGroupModal       = amRenderGroupModal;
 window.amSelectGroupFromModal   = amSelectGroupFromModal;
+window.amSelectGroupFromModalByIdx = amSelectGroupFromModalByIdx;
 window.amSelectCurrentModalGroup= amSelectCurrentModalGroup;
 window.amOnNameInput            = amOnNameInput;
 window.amUpdateHalfYearDep      = amUpdateHalfYearDep;

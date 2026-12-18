@@ -28,6 +28,7 @@ namespace JeevikaERP.Controllers
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "BILLTYPE_LIST");
+                EnsureDefaultBillTypes(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT BillTypeId, BillTypeCode, BillTypeName, Description, IsActive, SequenceNo
@@ -138,13 +139,50 @@ namespace JeevikaERP.Controllers
                     }
                 }
 
+                // Enrich heads with GstCategory / IncludeThreshold / GSTExempted from extraCfg if saved
+                var enrichedHeads = new List<object>();
+                var cfgHeadBySr = new Dictionary<int, HeadItemModel>();
+                if (extraCfg?.Heads != null)
+                {
+                    for (int i = 0; i < extraCfg.Heads.Count; i++)
+                    {
+                        var ch = extraCfg.Heads[i];
+                        cfgHeadBySr[ch.SrNo ?? (i + 1)] = ch;
+                    }
+                }
+                foreach (var hObj in heads)
+                {
+                    dynamic h = hObj;
+                    int sr = h.srNo;
+                    if (cfgHeadBySr.TryGetValue(sr, out var ch))
+                    {
+                        enrichedHeads.Add(new
+                        {
+                            h.headId,
+                            h.srNo,
+                            h.accountId,
+                            h.accCode,
+                            h.accName,
+                            h.displayName,
+                            gstCategory = ch.GstCategory ?? (h.gstApplicable ? "GST Applicable" : "Non-GST"),
+                            includeThreshold = ch.IncludeThreshold,
+                            gstApplicable = ch.GSTApplicable || h.gstApplicable,
+                            gstExempted = ch.GSTExempted
+                        });
+                    }
+                    else
+                    {
+                        enrichedHeads.Add(hObj);
+                    }
+                }
+
                 return Ok(new
                 {
                     success = true,
                     data = new
                     {
                         billType,
-                        heads,
+                        heads = enrichedHeads,
                         notes = new
                         {
                             note1,
@@ -227,7 +265,7 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpPut("{id:int}")]
-        public IActionResult Update(int id, [FromBody] SaveBillTypeConfigModel model, [FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
+        public IActionResult Update(int id, [FromBody] SaveBillTypeConfigModel model, [FromQuery] int societyId = 0, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0) societyId = model.SocietyId > 0 ? model.SocietyId : 1;
 
@@ -239,19 +277,37 @@ namespace JeevikaERP.Controllers
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "BILLTYPE_UPDATE"))
                 using (var tx = conn.BeginTransaction())
                 {
+                    EnsureDefaultBillTypes(conn, tx);
+                    int targetBillTypeId = id;
+                    using (var chkBt = conn.CreateCommand())
+                    {
+                        chkBt.Transaction = tx;
+                        chkBt.CommandText = "SELECT BillTypeId FROM SocBillType WHERE BillTypeId = @id LIMIT 1;";
+                        chkBt.Parameters.AddWithValue("@id", id);
+                        var foundBt = chkBt.ExecuteScalar();
+                        if (foundBt == null || foundBt == DBNull.Value)
+                        {
+                            using var firstBt = conn.CreateCommand();
+                            firstBt.Transaction = tx;
+                            firstBt.CommandText = "SELECT BillTypeId FROM SocBillType ORDER BY SequenceNo, BillTypeId LIMIT 1;";
+                            var fObj = firstBt.ExecuteScalar();
+                            if (fObj != null && fObj != DBNull.Value) targetBillTypeId = Convert.ToInt32(fObj);
+                        }
+                    }
+
                     var metaJson = JsonSerializer.Serialize(model);
                     using (var delN = conn.CreateCommand())
                     {
                         delN.Transaction = tx;
                         delN.CommandText = "DELETE FROM SocBillTypeNote WHERE BillTypeId = @id;";
-                        delN.Parameters.AddWithValue("@id", id);
+                        delN.Parameters.AddWithValue("@id", targetBillTypeId);
                         delN.ExecuteNonQuery();
                     }
                     using (var insN = conn.CreateCommand())
                     {
                         insN.Transaction = tx;
                         insN.CommandText = "INSERT INTO SocBillTypeNote (BillTypeId, Note1, Note2, Note3, Note4) VALUES (@id, @n1, @n2, @n3, @n4);";
-                        insN.Parameters.AddWithValue("@id", id);
+                        insN.Parameters.AddWithValue("@id", targetBillTypeId);
                         insN.Parameters.AddWithValue("@n1", (object?)model.Note1 ?? DBNull.Value);
                         insN.Parameters.AddWithValue("@n2", (object?)model.Note2 ?? DBNull.Value);
                         insN.Parameters.AddWithValue("@n3", (object?)model.Note3 ?? DBNull.Value);
@@ -265,20 +321,39 @@ namespace JeevikaERP.Controllers
                         {
                             delH.Transaction = tx;
                             delH.CommandText = "DELETE FROM SocBillTypeHead WHERE BillTypeId = @id;";
-                            delH.Parameters.AddWithValue("@id", id);
+                            delH.Parameters.AddWithValue("@id", targetBillTypeId);
                             delH.ExecuteNonQuery();
                         }
                         int sr = 1;
                         foreach (var h in model.Heads)
                         {
+                            int? resolvedAccId = (h.AccountId.HasValue && h.AccountId.Value > 0) ? h.AccountId.Value : (int?)null;
+                            if (!resolvedAccId.HasValue && (!string.IsNullOrWhiteSpace(h.AccCode) || !string.IsNullOrWhiteSpace(h.AccName)))
+                            {
+                                using var findAcc = conn.CreateCommand();
+                                findAcc.Transaction = tx;
+                                findAcc.CommandText = @"
+                                    SELECT AccountId FROM SocAccount
+                                    WHERE COALESCE(IsDeleted, 0) = 0
+                                      AND ((@code <> '' AND LOWER(AccountCode) = LOWER(@code))
+                                           OR (@name <> '' AND LOWER(AccountName) = LOWER(@name)))
+                                    LIMIT 1;";
+                                findAcc.Parameters.AddWithValue("@code", (h.AccCode ?? "").Trim());
+                                findAcc.Parameters.AddWithValue("@name", (h.AccName ?? "").Trim());
+                                var aObj = findAcc.ExecuteScalar();
+                                if (aObj != null && aObj != DBNull.Value) resolvedAccId = Convert.ToInt32(aObj);
+                            }
+
+                            if (!resolvedAccId.HasValue) continue;
+
                             using var insH = conn.CreateCommand();
                             insH.Transaction = tx;
                             insH.CommandText = @"
                                 INSERT INTO SocBillTypeHead (BillTypeId, SrNo, AccountId, DisplayName, GSTApplicable)
                                 VALUES (@id, @sr, @accId, @disp, @gst);";
-                            insH.Parameters.AddWithValue("@id", id);
+                            insH.Parameters.AddWithValue("@id", targetBillTypeId);
                             insH.Parameters.AddWithValue("@sr", h.SrNo ?? sr);
-                            insH.Parameters.AddWithValue("@accId", h.AccountId.HasValue ? (object)h.AccountId.Value : DBNull.Value);
+                            insH.Parameters.AddWithValue("@accId", resolvedAccId.HasValue ? (object)resolvedAccId.Value : DBNull.Value);
                             insH.Parameters.AddWithValue("@disp", (object?)(h.DisplayName ?? h.AccName) ?? DBNull.Value);
                             insH.Parameters.AddWithValue("@gst", h.GSTApplicable ? 1 : 0);
                             insH.ExecuteNonQuery();
@@ -333,6 +408,28 @@ namespace JeevikaERP.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
+
+        private static void EnsureDefaultBillTypes(SqliteConnection conn, SqliteTransaction? tx = null)
+        {
+            using var chk = conn.CreateCommand();
+            if (tx != null) chk.Transaction = tx;
+            chk.CommandText = "SELECT COUNT(1) FROM SocBillType WHERE IsActive = 1;";
+            if (Convert.ToInt32(chk.ExecuteScalar() ?? 0) > 0) return;
+
+            foreach (var (code, name, seq) in new[] { ("MAINT", "Maintenance", 1), ("MAJOR", "Major Repair", 2) })
+            {
+                using var ins = conn.CreateCommand();
+                if (tx != null) ins.Transaction = tx;
+                ins.CommandText = @"
+                    INSERT INTO SocBillType (BillTypeCode, BillTypeName, Description, IsActive, SequenceNo)
+                    VALUES (@code, @name, @desc, 1, @seq);";
+                ins.Parameters.AddWithValue("@code", code);
+                ins.Parameters.AddWithValue("@name", name);
+                ins.Parameters.AddWithValue("@desc", $"{name} Billing");
+                ins.Parameters.AddWithValue("@seq", seq);
+                ins.ExecuteNonQuery();
             }
         }
     }
