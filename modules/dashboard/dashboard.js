@@ -136,7 +136,8 @@ const DashboardApp = (() => {
         if (res.ok) data = await res.json();
       }
 
-      if (data) {
+      if (data && data.success !== false) {
+        clearDashboardErrorBanner();
         dashboardData = data;
         syncSecondsAgo = 0;
         updateSyncBadge();
@@ -144,10 +145,12 @@ const DashboardApp = (() => {
         renderAnalyticsChart(data);
         renderPendingApprovals(data);
         renderRecentActivity(data);
+      } else {
+        showDashboardErrorBanner((data && data.message) || 'Failed to load dashboard data from server.');
       }
     } catch (err) {
-      console.warn('Dashboard fetch error, rendering fallback data:', err);
-      renderFallbackState(socName);
+      console.error('Dashboard fetch error:', err);
+      showDashboardErrorBanner(err?.message || 'Unable to connect to backend API.');
     } finally {
       if (refreshBtn) refreshBtn.classList.remove('spinning');
     }
@@ -157,32 +160,32 @@ const DashboardApp = (() => {
     const kpi = data.kpis || {};
 
     // 1. Total Billing
-    setText('valTotalSales', formatCurrency(kpi.totalBilled || 84000));
+    setText('valTotalSales', formatCurrency(kpi.totalBilled ?? 0));
     renderSparkline('sparkSales', [20, 24, 22, 28, 32, 30, 38, 45, 42, 50, 48, 55], '#d97706');
 
     // 2. Outstanding Dues
-    setText('valOutstanding', formatCurrency(kpi.totalOutstanding || 15120));
-    setText('badgeOutstanding', `${kpi.overdueCount || 1} OVERDUE`);
+    setText('valOutstanding', formatCurrency(kpi.totalOutstanding ?? 0));
+    setText('badgeOutstanding', `${kpi.overdueCount ?? 0} OVERDUE`);
     renderSparkline('sparkOutstanding', [45, 42, 38, 35, 30, 28, 25, 22, 20, 18, 15, 12], '#dc2626');
 
     // 3. Payments Received
-    setText('valPaymentsReceived', formatCurrency(kpi.totalReceived || 68880));
+    setText('valPaymentsReceived', formatCurrency(kpi.totalReceived ?? 0));
     renderSparkline('sparkReceived', [15, 18, 22, 26, 30, 32, 35, 40, 44, 48, 52, 58], '#0d9488');
 
     // 4. Collection Efficiency
-    setText('valConversionRate', (kpi.collectionRate || 82.0).toFixed(1) + '%');
-    setText('badgePending', `${kpi.overdueCount || 1} PENDING`);
+    setText('valConversionRate', Number(kpi.collectionRate ?? 0).toFixed(1) + '%');
+    setText('badgePending', `${kpi.overdueCount ?? 0} PENDING`);
     renderSparkline('sparkConversion', [65, 68, 72, 70, 75, 78, 80, 82, 81, 83, 85, 87], '#7c3aed');
 
     // 5. Active Members
-    setText('valActiveClients', kpi.activeMembers || 2);
-    setText('badgeClients', `+${kpi.activeMembers || 2} this FY`);
+    setText('valActiveClients', kpi.activeMembers ?? 0);
+    setText('badgeClients', `+${kpi.activeMembers ?? 0} this FY`);
 
     // 6. Bank & Cash Balance
-    setText('valActiveServices', formatCurrency(kpi.bankAndCashBal || 30996));
+    setText('valActiveServices', formatCurrency(kpi.bankAndCashBal ?? 0));
 
     // 7. Posted Transactions
-    setText('valProductsSold', kpi.totalVouchers > 0 ? kpi.totalVouchers : (data.recentActivity ? data.recentActivity.length : 8));
+    setText('valProductsSold', kpi.totalVouchers ?? (data.recentActivity ? data.recentActivity.length : 0));
 
     // 8. Pipeline Dues
     setText('valOrdersPipeline', kpi.pendingActionsCount || (kpi.overdueCount || 1));
@@ -522,37 +525,35 @@ const DashboardApp = (() => {
     }).join('');
   }
 
-  function renderFallbackState(socName) {
-    const fallback = {
-      kpis: {
-        totalBilled: 84000,
-        totalOutstanding: 15120,
-        totalReceived: 68880,
-        collectionRate: 82.0,
-        overdueCount: 1,
-        activeMembers: 2,
-        bankAndCashBal: 30996,
-        totalVouchers: 8,
-        pendingActionsCount: 1
-      },
-      analytics: {
-        labels: ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"],
-        billed: [7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000],
-        received: [5250, 5600, 5950, 6300, 5250, 5600, 5950, 6300, 5250, 5600, 5950, 6300],
-        expenses: [2800, 3080, 3360, 2800, 3080, 3360, 2800, 3080, 3360, 2800, 3080, 3360]
-      },
-      pendingApprovals: [
-        { billNo: 'MBIL/2026-27/01', memberName: 'Siddharth', unit: 'B-201', amount: 21965, daysOverdue: 14, status: 'Pending Payment' }
-      ],
-      recentActivity: [
-        { voucherNo: 'JV/2026-27/01', voucherType: 'JV', description: 'pandaye (B-201)', amount: 2810, date: '2026-09-28' },
-        { voucherNo: 'CV/2026-27/01', voucherType: 'CV', description: 'Cash in Hand', amount: 25648, date: '2026-09-28' }
-      ]
-    };
-    renderKPIs(fallback);
-    renderAnalyticsChart(fallback);
-    renderPendingApprovals(fallback);
-    renderRecentActivity(fallback);
+  function clearDashboardErrorBanner() {
+    const existing = document.getElementById('dashErrorBanner');
+    if (existing) existing.remove();
+  }
+
+  function showDashboardErrorBanner(message) {
+    clearDashboardErrorBanner();
+    const banner = document.createElement('div');
+    banner.id = 'dashErrorBanner';
+    banner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:0 0 16px 0;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:500;';
+
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = `Dashboard unavailable: ${message}`;
+    banner.appendChild(msgSpan);
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.textContent = 'Retry';
+    retryBtn.style.cssText = 'padding:6px 14px;border-radius:6px;border:1px solid #dc2626;background:#dc2626;color:#fff;font-size:12px;font-weight:600;cursor:pointer;';
+    retryBtn.addEventListener('click', () => loadDashboard(false));
+    banner.appendChild(retryBtn);
+
+    const subEl = document.getElementById('dashSocietySub');
+    const host = (subEl && subEl.closest('.dash-header, header, .dashboard-header')) || document.body;
+    if (host === document.body) {
+      document.body.insertBefore(banner, document.body.firstChild);
+    } else if (host.parentNode) {
+      host.parentNode.insertBefore(banner, host.nextSibling);
+    }
   }
 
   function openModule(moduleId, params = '') {

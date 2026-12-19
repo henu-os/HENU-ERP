@@ -48,6 +48,10 @@ namespace JeevikaERP.Controllers
             var envWebRoot = Environment.GetEnvironmentVariable("JEEVIKA_WEB_ROOT");
             if (!string.IsNullOrEmpty(envWebRoot) && Directory.Exists(Path.Combine(envWebRoot, "Database")))
                 rootDir = envWebRoot;
+            else if (Directory.Exists(Path.Combine(baseDir, "..", "webapp", "Database")))
+                rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "webapp"));
+            else if (Directory.Exists(Path.Combine(baseDir, "Database")))
+                rootDir = baseDir;
 
             _migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
             return _migrationsRoot;
@@ -181,7 +185,7 @@ namespace JeevikaERP.Controllers
             using var conn = DbHelper.GetDbConnection();
             if (conn.State != System.Data.ConnectionState.Open) conn.Open();
 
-            bool isPostgres = conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase);
+            bool isPostgres = false;
             string prefix = isPostgres ? "jeevika_erp." : "";
             string activeCond = isPostgres ? "IsActive = TRUE" : "IsActive = 1";
 
@@ -856,27 +860,15 @@ namespace JeevikaERP.Controllers
         }
 
         [HttpPost("migrate/postgres/preview")]
-        public IActionResult PreviewPostgresMigration([FromServices] Microsoft.Extensions.Configuration.IConfiguration config)
+        public IActionResult PreviewPostgresMigration()
         {
-            if (!IsPrivilegedAdmin()) return Forbid();
-            var pgConn = config.GetConnectionString("Default");
-            if (string.IsNullOrWhiteSpace(pgConn))
-                return BadRequest(new { success = false, message = "PostgreSQL connection string 'Default' not configured." });
-            var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-            var report = new PostgresToSqliteMigrationService(mgr).Preview(pgConn);
-            return Ok(new { success = report.Success, report });
+            return BadRequest(new { success = false, message = "Legacy PostgreSQL has been completely removed. Only 3-tier SQLite is supported." });
         }
 
         [HttpPost("migrate/postgres/execute")]
-        public IActionResult ExecutePostgresMigration([FromServices] Microsoft.Extensions.Configuration.IConfiguration config)
+        public IActionResult ExecutePostgresMigration()
         {
-            if (!IsPrivilegedAdmin()) return Forbid();
-            var pgConn = config.GetConnectionString("Default");
-            if (string.IsNullOrWhiteSpace(pgConn))
-                return BadRequest(new { success = false, message = "PostgreSQL connection string 'Default' not configured." });
-            var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-            var report = new PostgresToSqliteMigrationService(mgr).Execute(pgConn, CurrentUser);
-            return Ok(new { success = report.Success, report });
+            return BadRequest(new { success = false, message = "Legacy PostgreSQL has been completely removed. Only 3-tier SQLite is supported." });
         }
 
         // ── 16B. CENTRALIZED MANAGED IMPORTS (EXCEL / CSV / JSON) ─

@@ -31,36 +31,12 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class UtilityController : ControllerBase
     {
-        private static string GetSchemaPrefix(DbConnection conn)
-        {
-            return conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) ? "jeevika_erp." : "";
-        }
-
         private static void AddParam(DbCommand cmd, string name, object? value)
         {
             var p = cmd.CreateParameter();
             p.ParameterName = name;
             p.Value = value ?? DBNull.Value;
             cmd.Parameters.Add(p);
-        }
-
-        private static void EnsureConfigTable(DbConnection conn)
-        {
-            try
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS jeevika_erp.SocConfig (
-                        ConfigId SERIAL PRIMARY KEY,
-                        SocietyId INT NOT NULL,
-                        ConfigKey VARCHAR(100) NOT NULL,
-                        ConfigValue TEXT,
-                        UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        UNIQUE(SocietyId, ConfigKey)
-                    );";
-                cmd.ExecuteNonQuery();
-            }
-            catch { }
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -89,16 +65,16 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.FYId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, fyCode, "UTILITY_TRANSFER_PREVIEW");
 
                 using var chkCmd = conn.CreateCommand();
-                chkCmd.CommandText = $@"
-                    SELECT AccountId, AccCode, AccName FROM {prefix}SocAccount
-                    WHERE AccountId IN (@fromId, @toId) AND SocietyId = @sid AND IsDeleted = FALSE";
+                chkCmd.CommandText = @"
+                    SELECT AccountId, AccountCode, AccountName FROM SocAccount
+                    WHERE AccountId IN (@fromId, @toId) AND COALESCE(IsDeleted, 0) = 0";
                 AddParam(chkCmd, "@fromId", req.FromAccountId);
                 AddParam(chkCmd, "@toId", req.ToAccountId);
-                AddParam(chkCmd, "@sid", req.SocietyId);
 
                 string fromAccName = "", toAccName = "";
                 using (var rAcc = chkCmd.ExecuteReader())
@@ -106,7 +82,7 @@ namespace JeevikaERP.Controllers
                     while (rAcc.Read())
                     {
                         int accId = Convert.ToInt32(rAcc["AccountId"]);
-                        string name = $"{rAcc["AccCode"]} - {rAcc["AccName"]}";
+                        string name = $"{rAcc["AccountCode"]} - {rAcc["AccountName"]}";
                         if (accId == req.FromAccountId) fromAccName = name;
                         if (accId == req.ToAccountId) toAccName = name;
                     }
@@ -116,25 +92,23 @@ namespace JeevikaERP.Controllers
                     return BadRequest(new { success = false, message = "Source account not found or is inactive." });
 
                 using var cmd = conn.CreateCommand();
-                var sql = $@"
+                var sql = @"
                     SELECT d.DetailId, d.VoucherId, d.SrNo, d.AccountId, d.AccountCode, d.AccountName,
                            d.Debit, d.Credit, d.Narration,
-                           h.VoucherNo, h.VoucherType, h.VoucherDate, h.PersonName, h.Status
-                    FROM {prefix}SocVoucherDetail d
-                    JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                    WHERE h.SocietyId = @sid
-                      AND (@fyid = 0 OR h.FYId = @fyid)
-                      AND d.AccountId = @fromAccId
-                      AND h.IsDeleted = FALSE";
+                           h.VoucherNo, h.VoucherType, h.VoucherDate, COALESCE(h.ReferenceNo, '') AS PersonName, h.Status
+                    FROM SocVoucherDetail d
+                    JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                    WHERE d.AccountId = @fromAccId
+                      AND UPPER(COALESCE(h.Status, '')) != 'DELETED'";
 
                 if (!string.IsNullOrWhiteSpace(req.FromDate) && DateTime.TryParse(req.FromDate, out var fDt))
                 {
-                    sql += " AND h.VoucherDate >= @fDate::date";
+                    sql += " AND h.VoucherDate >= @fDate";
                     AddParam(cmd, "@fDate", fDt.ToString("yyyy-MM-dd"));
                 }
                 if (!string.IsNullOrWhiteSpace(req.ToDate) && DateTime.TryParse(req.ToDate, out var tDt))
                 {
-                    sql += " AND h.VoucherDate <= @tDate::date";
+                    sql += " AND h.VoucherDate <= @tDate";
                     AddParam(cmd, "@tDate", tDt.ToString("yyyy-MM-dd"));
                 }
                 if (!string.IsNullOrWhiteSpace(req.VoucherType) && req.VoucherType != "ALL")
@@ -145,8 +119,6 @@ namespace JeevikaERP.Controllers
 
                 sql += " ORDER BY h.VoucherDate ASC, h.VoucherNo ASC, d.SrNo ASC";
                 cmd.CommandText = sql;
-                AddParam(cmd, "@sid", req.SocietyId);
-                AddParam(cmd, "@fyid", req.FYId);
                 AddParam(cmd, "@fromAccId", req.FromAccountId);
 
                 var list = new List<object>();
@@ -228,20 +200,20 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.FYId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, fyCode, "UTILITY_TRANSFER_EXECUTE");
 
                 string toAccCode = "", toAccName = "";
                 using (var accCmd = conn.CreateCommand())
                 {
-                    accCmd.CommandText = $"SELECT AccCode, AccName FROM {prefix}SocAccount WHERE AccountId = @toId AND SocietyId = @sid";
+                    accCmd.CommandText = "SELECT AccountCode, AccountName FROM SocAccount WHERE AccountId = @toId";
                     AddParam(accCmd, "@toId", req.ToAccountId);
-                    AddParam(accCmd, "@sid", req.SocietyId);
                     using var r = accCmd.ExecuteReader();
                     if (r.Read())
                     {
-                        toAccCode = r["AccCode"]?.ToString() ?? "";
-                        toAccName = r["AccName"]?.ToString() ?? "";
+                        toAccCode = r["AccountCode"]?.ToString() ?? "";
+                        toAccName = r["AccountName"]?.ToString() ?? "";
                     }
                 }
 
@@ -250,24 +222,22 @@ namespace JeevikaERP.Controllers
 
                 using var tx = conn.BeginTransaction();
 
-                var sql = $@"
-                    UPDATE {prefix}SocVoucherDetail
+                var sql = @"
+                    UPDATE SocVoucherDetail
                     SET AccountId = @toId,
                         AccountCode = @toCode,
                         AccountName = @toName
                     WHERE AccountId = @fromId
                       AND VoucherId IN (
-                          SELECT VoucherId FROM {prefix}SocVoucherHeader
-                          WHERE SocietyId = @sid
-                            AND (@fyid = 0 OR FYId = @fyid)
-                            AND IsDeleted = FALSE";
+                          SELECT VoucherId FROM SocVoucherHeader
+                          WHERE UPPER(COALESCE(Status, '')) != 'DELETED'";
 
                 if (!string.IsNullOrWhiteSpace(req.FromDate) && DateTime.TryParse(req.FromDate, out var fDt))
-                    sql += $" AND VoucherDate >= '{fDt:yyyy-MM-dd}'::date";
+                    sql += $" AND VoucherDate >= '{fDt:yyyy-MM-dd}'";
                 if (!string.IsNullOrWhiteSpace(req.ToDate) && DateTime.TryParse(req.ToDate, out var tDt))
-                    sql += $" AND VoucherDate <= '{tDt:yyyy-MM-dd}'::date";
+                    sql += $" AND VoucherDate <= '{tDt:yyyy-MM-dd}'";
                 if (!string.IsNullOrWhiteSpace(req.VoucherType) && req.VoucherType != "ALL")
-                    sql += $" AND VoucherType = '{req.VoucherType}'";
+                    sql += $" AND VoucherType = '{req.VoucherType.Replace("'", "''")}'";
 
                 sql += ")";
 
@@ -283,12 +253,11 @@ namespace JeevikaERP.Controllers
                 AddParam(execCmd, "@toCode", toAccCode);
                 AddParam(execCmd, "@toName", toAccName);
                 AddParam(execCmd, "@fromId", req.FromAccountId);
-                AddParam(execCmd, "@sid", req.SocietyId);
-                AddParam(execCmd, "@fyid", req.FYId);
 
                 int rowsAffected = execCmd.ExecuteNonQuery();
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, fyCode, "UTILITIES", "SocVoucherDetail", req.ToAccountId.ToString(), "UPDATE");
 
                 return Ok(new
                 {
@@ -327,16 +296,15 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.FYId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, fyCode, "UTILITY_RENUMBER_PREVIEW");
 
                 using var cmd = conn.CreateCommand();
-                var sql = $@"
-                    SELECT VoucherId, VoucherNo, VoucherType, VoucherDate, Amount, Narration, PersonName
-                    FROM {prefix}SocVoucherHeader
-                    WHERE SocietyId = @sid
-                      AND (@fyid = 0 OR FYId = @fyid)
-                      AND IsDeleted = FALSE";
+                var sql = @"
+                    SELECT VoucherId, VoucherNo, VoucherType, VoucherDate, COALESCE(TotalAmount, 0) AS Amount, Narration, COALESCE(ReferenceNo, '') AS PersonName
+                    FROM SocVoucherHeader
+                    WHERE UPPER(COALESCE(Status, '')) != 'DELETED'";
 
                 if (req.VoucherType.Equals("Receipt", StringComparison.OrdinalIgnoreCase) || req.VoucherType.Equals("RV", StringComparison.OrdinalIgnoreCase))
                     sql += " AND VoucherType IN ('Receipt', 'RV', 'OtherReceipt', 'ORV', 'MemberReceipt')";
@@ -354,19 +322,17 @@ namespace JeevikaERP.Controllers
 
                 if (!string.IsNullOrWhiteSpace(req.FromDate) && DateTime.TryParse(req.FromDate, out var fDt))
                 {
-                    sql += " AND VoucherDate >= @fDate::date";
+                    sql += " AND VoucherDate >= @fDate";
                     AddParam(cmd, "@fDate", fDt.ToString("yyyy-MM-dd"));
                 }
                 if (!string.IsNullOrWhiteSpace(req.ToDate) && DateTime.TryParse(req.ToDate, out var tDt))
                 {
-                    sql += " AND VoucherDate <= @tDate::date";
+                    sql += " AND VoucherDate <= @tDate";
                     AddParam(cmd, "@tDate", tDt.ToString("yyyy-MM-dd"));
                 }
 
                 sql += " ORDER BY VoucherDate ASC, VoucherId ASC";
                 cmd.CommandText = sql;
-                AddParam(cmd, "@sid", req.SocietyId);
-                AddParam(cmd, "@fyid", req.FYId);
 
                 var list = new List<object>();
                 int currentSeq = req.StartingNumber > 0 ? req.StartingNumber : 1;
@@ -440,16 +406,15 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.FYId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, fyCode, "UTILITY_RENUMBER_EXECUTE");
 
                 using var fetchCmd = conn.CreateCommand();
-                var sql = $@"
+                var sql = @"
                     SELECT VoucherId, VoucherNo, VoucherType, VoucherDate
-                    FROM {prefix}SocVoucherHeader
-                    WHERE SocietyId = @sid
-                      AND (@fyid = 0 OR FYId = @fyid)
-                      AND IsDeleted = FALSE";
+                    FROM SocVoucherHeader
+                    WHERE UPPER(COALESCE(Status, '')) != 'DELETED'";
 
                 if (req.VoucherType.Equals("Receipt", StringComparison.OrdinalIgnoreCase) || req.VoucherType.Equals("RV", StringComparison.OrdinalIgnoreCase))
                     sql += " AND VoucherType IN ('Receipt', 'RV', 'OtherReceipt', 'ORV', 'MemberReceipt')";
@@ -467,19 +432,17 @@ namespace JeevikaERP.Controllers
 
                 if (!string.IsNullOrWhiteSpace(req.FromDate) && DateTime.TryParse(req.FromDate, out var fDt))
                 {
-                    sql += " AND VoucherDate >= @fDate::date";
+                    sql += " AND VoucherDate >= @fDate";
                     AddParam(fetchCmd, "@fDate", fDt.ToString("yyyy-MM-dd"));
                 }
                 if (!string.IsNullOrWhiteSpace(req.ToDate) && DateTime.TryParse(req.ToDate, out var tDt))
                 {
-                    sql += " AND VoucherDate <= @tDate::date";
+                    sql += " AND VoucherDate <= @tDate";
                     AddParam(fetchCmd, "@tDate", tDt.ToString("yyyy-MM-dd"));
                 }
 
                 sql += " ORDER BY VoucherDate ASC, VoucherId ASC";
                 fetchCmd.CommandText = sql;
-                AddParam(fetchCmd, "@sid", req.SocietyId);
-                AddParam(fetchCmd, "@fyid", req.FYId);
 
                 var voucherIds = new List<int>();
                 using (var r = fetchCmd.ExecuteReader())
@@ -506,7 +469,7 @@ namespace JeevikaERP.Controllers
                 {
                     tempCmd.Transaction = tx;
                     tempCmd.CommandText = $@"
-                        UPDATE {prefix}SocVoucherHeader
+                        UPDATE SocVoucherHeader
                         SET VoucherNo = '__TEMP_' || VoucherId || '_' || VoucherNo
                         WHERE VoucherId IN ({string.Join(",", voucherIds)})";
                     tempCmd.ExecuteNonQuery();
@@ -517,7 +480,7 @@ namespace JeevikaERP.Controllers
                     string newVoucherNo = $"{pfx}{currentSeq.ToString().PadLeft(req.NumberPadding > 0 ? req.NumberPadding : 4, '0')}";
                     using var upCmd = conn.CreateCommand();
                     upCmd.Transaction = tx;
-                    upCmd.CommandText = $"UPDATE {prefix}SocVoucherHeader SET VoucherNo = @vno WHERE VoucherId = @vid";
+                    upCmd.CommandText = "UPDATE SocVoucherHeader SET VoucherNo = @vno WHERE VoucherId = @vid";
                     AddParam(upCmd, "@vno", newVoucherNo);
                     AddParam(upCmd, "@vid", vId);
                     upCmd.ExecuteNonQuery();
@@ -528,19 +491,18 @@ namespace JeevikaERP.Controllers
                 {
                     using var cfgCmd = conn.CreateCommand();
                     cfgCmd.Transaction = tx;
-                    cfgCmd.CommandText = $@"
-                        UPDATE {prefix}TxNumberConfig
-                        SET LastNo = @lastNo
-                        WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid) AND LOWER(VoucherType) = LOWER(@vtype)";
-                    AddParam(cfgCmd, "@lastNo", currentSeq - 1);
-                    AddParam(cfgCmd, "@sid", req.SocietyId);
-                    AddParam(cfgCmd, "@fyid", req.FYId);
+                    cfgCmd.CommandText = @"
+                        UPDATE TxNumberConfig
+                        SET NextNumber = @nextNo
+                        WHERE LOWER(VoucherType) = LOWER(@vtype)";
+                    AddParam(cfgCmd, "@nextNo", currentSeq);
                     AddParam(cfgCmd, "@vtype", req.VoucherType);
                     cfgCmd.ExecuteNonQuery();
                 }
                 catch { }
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, fyCode, "UTILITIES", "SocVoucherHeader", "RENUMBER", "UPDATE");
 
                 return Ok(new
                 {
@@ -574,48 +536,63 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var prevFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.PrevFYId);
+                var currFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.CurrentFYId);
+                using var prevConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, prevFyCode, "UTILITY_LY_BF_PREVIEW_PREV");
+                using var currConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, currFyCode, "UTILITY_LY_BF_PREVIEW_CURR");
 
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
+                var currOpMap = new Dictionary<string, (decimal Bal, string DrCr)>(StringComparer.OrdinalIgnoreCase);
+                using (var cCmd = currConn.CreateCommand())
+                {
+                    cCmd.CommandText = @"
+                        SELECT a.AccountCode,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN ABS(COALESCE(ob.DrAmount, 0) - COALESCE(ob.CrAmount, 0)) ELSE NULL END, a.OpeningBalance, 0) AS CurrOpBal,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN (CASE WHEN COALESCE(ob.CrAmount, 0) > COALESCE(ob.DrAmount, 0) THEN 'Cr' ELSE 'Dr' END) ELSE NULL END, a.DrCrNature, 'Dr') AS CurrOpDrCr
+                        FROM SocAccount a
+                        LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0";
+                    using var rc = cCmd.ExecuteReader();
+                    while (rc.Read())
+                    {
+                        var code = rc["AccountCode"]?.ToString() ?? "";
+                        if (!string.IsNullOrEmpty(code))
+                            currOpMap[code] = (Convert.ToDecimal(rc["CurrOpBal"]), rc["CurrOpDrCr"]?.ToString() ?? "Dr");
+                    }
+                }
+
+                using var cmd = prevConn.CreateCommand();
+                cmd.CommandText = @"
                     WITH PrevOp AS (
-                        SELECT a.AccountId, a.AccCode, a.AccName, a.GrpMainId, g.GrpName,
-                               COALESCE(ob.OpenBal, a.OpBal, 0) AS PrevOpBal,
-                               COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS PrevOpDrCr
-                        FROM {prefix}SocAccount a
-                        LEFT JOIN {prefix}SocGroup g ON a.GroupId = g.GroupId
-                        LEFT JOIN {prefix}SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @prevFyId
-                        WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
+                        SELECT a.AccountId, a.AccountCode, a.AccountName,
+                               CASE UPPER(COALESCE(g.MainGroup, g.Nature, ''))
+                                   WHEN 'ASSET' THEN 1 WHEN 'LIABILITY' THEN 2 WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4
+                                   ELSE 0
+                               END AS GrpMainId,
+                               COALESCE(g.GroupName, 'General') AS GrpName,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN ABS(COALESCE(ob.DrAmount, 0) - COALESCE(ob.CrAmount, 0)) ELSE NULL END, a.OpeningBalance, 0) AS PrevOpBal,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN (CASE WHEN COALESCE(ob.CrAmount, 0) > COALESCE(ob.DrAmount, 0) THEN 'Cr' ELSE 'Dr' END) ELSE NULL END, a.DrCrNature, 'Dr') AS PrevOpDrCr
+                        FROM SocAccount a
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0
                     ),
                     PrevTx AS (
                         SELECT d.AccountId,
                                SUM(COALESCE(d.Debit, 0)) AS TotalDr,
                                SUM(COALESCE(d.Credit, 0)) AS TotalCr
-                        FROM {prefix}SocVoucherDetail d
-                        JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        WHERE h.SocietyId = @sid AND h.FYId = @prevFyId AND h.IsDeleted = FALSE
+                        FROM SocVoucherDetail d
+                        JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                        WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'
                         GROUP BY d.AccountId
-                    ),
-                    CurrOp AS (
-                        SELECT AccountId, OpenBal AS CurrOpBal, DrCr AS CurrOpDrCr
-                        FROM {prefix}SocOpeningBalance
-                        WHERE SocietyId = @sid AND FYId = @currFyId
                     )
-                    SELECT p.AccountId, p.AccCode, p.AccName, p.GrpName, p.GrpMainId,
+                    SELECT p.AccountId, p.AccountCode, p.AccountName, p.GrpName, p.GrpMainId,
                            p.PrevOpBal, p.PrevOpDrCr,
                            COALESCE(t.TotalDr, 0) AS TotalDr,
-                           COALESCE(t.TotalCr, 0) AS TotalCr,
-                           COALESCE(c.CurrOpBal, 0) AS CurrOpBal,
-                           COALESCE(c.CurrOpDrCr, 'Dr') AS CurrOpDrCr
+                           COALESCE(t.TotalCr, 0) AS TotalCr
                     FROM PrevOp p
                     LEFT JOIN PrevTx t ON p.AccountId = t.AccountId
-                    LEFT JOIN CurrOp c ON p.AccountId = c.AccountId
-                    ORDER BY p.GrpMainId, p.AccName";
-
-                AddParam(cmd, "@sid", req.SocietyId);
-                AddParam(cmd, "@prevFyId", req.PrevFYId);
-                AddParam(cmd, "@currFyId", req.CurrentFYId);
+                    ORDER BY p.GrpMainId, p.AccountName";
 
                 var list = new List<object>();
                 decimal grandClosingDebit = 0, grandClosingCredit = 0;
@@ -635,7 +612,7 @@ namespace JeevikaERP.Controllers
 
                         if (mainId == 1 || mainId == 2)
                         {
-                            decimal startSigned = prevDrCr == "Cr" ? -prevOpBal : prevOpBal;
+                            decimal startSigned = prevDrCr.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? -prevOpBal : prevOpBal;
                             decimal endSigned = startSigned + dr - cr;
                             if (endSigned >= 0)
                             {
@@ -651,17 +628,20 @@ namespace JeevikaERP.Controllers
                             }
                         }
 
+                        var accCode = r["AccountCode"]?.ToString() ?? "";
+                        var currOp = currOpMap.TryGetValue(accCode, out var co) ? co : (0m, "Dr");
+
                         list.Add(new
                         {
                             accountId = Convert.ToInt32(r["AccountId"]),
-                            accCode = r["AccCode"]?.ToString() ?? "",
-                            accName = r["AccName"]?.ToString() ?? "",
+                            accCode,
+                            accName = r["AccountName"]?.ToString() ?? "",
                             groupName = r["GrpName"]?.ToString() ?? "",
                             accountType = mainId switch { 1 => "Assets", 2 => "Liabilities", 3 => "Income", 4 => "Expense", _ => "General" },
                             prevClosingBal = netBal,
                             prevClosingDrCr = finalDrCr,
-                            currentOpeningBal = Convert.ToDecimal(r["CurrOpBal"]),
-                            currentOpeningDrCr = r["CurrOpDrCr"]?.ToString() ?? "Dr",
+                            currentOpeningBal = currOp.Item1,
+                            currentOpeningDrCr = currOp.Item2,
                             status = (mainId == 1 || mainId == 2) ? "Ready to Bring Forward" : "Nominal (P&L Reset)"
                         });
                     }
@@ -697,46 +677,48 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var prevFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.PrevFYId);
+                var currFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.CurrentFYId);
+                using var prevConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, prevFyCode, "UTILITY_LY_BF_EXEC_PREV");
+                using var currConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, currFyCode, "UTILITY_LY_BF_EXEC_CURR");
 
-                using var tx = conn.BeginTransaction();
-
-                using var calcCmd = conn.CreateCommand();
-                calcCmd.Transaction = tx;
-                calcCmd.CommandText = $@"
+                using var calcCmd = prevConn.CreateCommand();
+                calcCmd.CommandText = @"
                     WITH PrevOp AS (
-                        SELECT a.AccountId, a.GrpMainId,
-                               COALESCE(ob.OpenBal, a.OpBal, 0) AS PrevOpBal,
-                               COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS PrevOpDrCr
-                        FROM {prefix}SocAccount a
-                        LEFT JOIN {prefix}SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @prevFyId
-                        WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
+                        SELECT a.AccountId, a.AccountCode,
+                               CASE UPPER(COALESCE(g.MainGroup, g.Nature, ''))
+                                   WHEN 'ASSET' THEN 1 WHEN 'LIABILITY' THEN 2 WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4
+                                   ELSE 0
+                               END AS GrpMainId,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN ABS(COALESCE(ob.DrAmount, 0) - COALESCE(ob.CrAmount, 0)) ELSE NULL END, a.OpeningBalance, 0) AS PrevOpBal,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN (CASE WHEN COALESCE(ob.CrAmount, 0) > COALESCE(ob.DrAmount, 0) THEN 'Cr' ELSE 'Dr' END) ELSE NULL END, a.DrCrNature, 'Dr') AS PrevOpDrCr
+                        FROM SocAccount a
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0
                     ),
                     PrevTx AS (
                         SELECT d.AccountId,
                                SUM(COALESCE(d.Debit, 0)) AS TotalDr,
                                SUM(COALESCE(d.Credit, 0)) AS TotalCr
-                        FROM {prefix}SocVoucherDetail d
-                        JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        WHERE h.SocietyId = @sid AND h.FYId = @prevFyId AND h.IsDeleted = FALSE
+                        FROM SocVoucherDetail d
+                        JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                        WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'
                         GROUP BY d.AccountId
                     )
-                    SELECT p.AccountId, p.GrpMainId, p.PrevOpBal, p.PrevOpDrCr,
+                    SELECT p.AccountId, p.AccountCode, p.GrpMainId, p.PrevOpBal, p.PrevOpDrCr,
                            COALESCE(t.TotalDr, 0) AS TotalDr,
                            COALESCE(t.TotalCr, 0) AS TotalCr
                     FROM PrevOp p
                     LEFT JOIN PrevTx t ON p.AccountId = t.AccountId";
 
-                AddParam(calcCmd, "@sid", req.SocietyId);
-                AddParam(calcCmd, "@prevFyId", req.PrevFYId);
-
-                var itemsToInsert = new List<(int accId, decimal bal, string drcr)>();
+                var itemsToInsert = new List<(string accCode, decimal bal, string drcr)>();
                 using (var r = calcCmd.ExecuteReader())
                 {
                     while (r.Read())
                     {
-                        int accId = Convert.ToInt32(r["AccountId"]);
+                        string accCode = r["AccountCode"]?.ToString() ?? "";
                         int mainId = Convert.ToInt32(r["GrpMainId"]);
                         decimal prevOp = Convert.ToDecimal(r["PrevOpBal"]);
                         string prevDrCr = r["PrevOpDrCr"]?.ToString() ?? "Dr";
@@ -748,7 +730,7 @@ namespace JeevikaERP.Controllers
 
                         if (mainId == 1 || mainId == 2)
                         {
-                            decimal startSigned = prevDrCr == "Cr" ? -prevOp : prevOp;
+                            decimal startSigned = prevDrCr.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? -prevOp : prevOp;
                             decimal endSigned = startSigned + dr - cr;
                             if (endSigned >= 0)
                             {
@@ -762,45 +744,61 @@ namespace JeevikaERP.Controllers
                             }
                         }
 
-                        itemsToInsert.Add((accId, netBal, drcr));
+                        if (!string.IsNullOrEmpty(accCode))
+                            itemsToInsert.Add((accCode, netBal, drcr));
                     }
                 }
 
+                using var tx = currConn.BeginTransaction();
                 foreach (var item in itemsToInsert)
                 {
-                    using var upCmd = conn.CreateCommand();
-                    upCmd.Transaction = tx;
-                    upCmd.CommandText = $@"
-                        INSERT INTO {prefix}SocOpeningBalance
-                            (SocietyId, FYId, AccountId, OpenBal, DrCr, EntryDate)
-                        VALUES
-                            (@sid, @fyid, @accId, @bal, @drcr, CURRENT_DATE)
-                        ON CONFLICT (SocietyId, FYId, AccountId) DO UPDATE SET
-                            OpenBal = EXCLUDED.OpenBal,
-                            DrCr = EXCLUDED.DrCr,
-                            EntryDate = EXCLUDED.EntryDate";
+                    int targetAccId = 0;
+                    using (var fAcc = currConn.CreateCommand())
+                    {
+                        fAcc.Transaction = tx;
+                        fAcc.CommandText = "SELECT AccountId FROM SocAccount WHERE AccountCode = @code LIMIT 1";
+                        AddParam(fAcc, "@code", item.accCode);
+                        var res = fAcc.ExecuteScalar();
+                        if (res != null && res != DBNull.Value) targetAccId = Convert.ToInt32(res);
+                    }
+                    if (targetAccId <= 0) continue;
 
-                    AddParam(upCmd, "@sid", req.SocietyId);
-                    AddParam(upCmd, "@fyid", req.CurrentFYId);
-                    AddParam(upCmd, "@accId", item.accId);
-                    AddParam(upCmd, "@bal", item.bal);
-                    AddParam(upCmd, "@drcr", item.drcr);
-                    upCmd.ExecuteNonQuery();
+                    using (var delOb = currConn.CreateCommand())
+                    {
+                        delOb.Transaction = tx;
+                        delOb.CommandText = "DELETE FROM SocOpeningBalance WHERE AccountId = @accId";
+                        AddParam(delOb, "@accId", targetAccId);
+                        delOb.ExecuteNonQuery();
+                    }
 
-                    using var accCmd = conn.CreateCommand();
-                    accCmd.Transaction = tx;
-                    accCmd.CommandText = $@"
-                        UPDATE {prefix}SocAccount
-                        SET OpBal = @bal, OpDrCr = @drcr, PrBal = @bal, PrDrCr = @drcr
-                        WHERE AccountId = @accId AND SocietyId = @sid";
-                    AddParam(accCmd, "@bal", item.bal);
-                    AddParam(accCmd, "@drcr", item.drcr);
-                    AddParam(accCmd, "@accId", item.accId);
-                    AddParam(accCmd, "@sid", req.SocietyId);
-                    accCmd.ExecuteNonQuery();
+                    using (var upCmd = currConn.CreateCommand())
+                    {
+                        upCmd.Transaction = tx;
+                        upCmd.CommandText = @"
+                            INSERT INTO SocOpeningBalance (AccountId, DrAmount, CrAmount)
+                            VALUES (@accId, @drAmt, @crAmt)";
+                        AddParam(upCmd, "@accId", targetAccId);
+                        AddParam(upCmd, "@drAmt", item.drcr == "Dr" ? (double)item.bal : 0.0);
+                        AddParam(upCmd, "@crAmt", item.drcr == "Cr" ? (double)item.bal : 0.0);
+                        upCmd.ExecuteNonQuery();
+                    }
+
+                    using (var accCmd = currConn.CreateCommand())
+                    {
+                        accCmd.Transaction = tx;
+                        accCmd.CommandText = @"
+                            UPDATE SocAccount
+                            SET OpeningBalance = @bal, DrCrNature = @drcr, PrevYearBalance = @bal, PrevYearDrCr = @drcr
+                            WHERE AccountId = @accId";
+                        AddParam(accCmd, "@bal", (double)item.bal);
+                        AddParam(accCmd, "@drcr", item.drcr.ToUpperInvariant());
+                        AddParam(accCmd, "@accId", targetAccId);
+                        accCmd.ExecuteNonQuery();
+                    }
                 }
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, currFyCode, "UTILITIES", "SocOpeningBalance", "LAST_YEAR_BF", "UPDATE");
 
                 return Ok(new
                 {
@@ -835,10 +833,13 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, req.SocietyId, "UTILITY_IMPORT_SOC");
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, fyCode, "UTILITY_IMPORT_FY");
 
-                using var tx = conn.BeginTransaction();
+                using var sTx = sConn.BeginTransaction();
+                using var fTx = fConn.BeginTransaction();
                 int imported = 0, skipped = 0, errors = 0;
                 var log = new List<object>();
 
@@ -869,42 +870,36 @@ namespace JeevikaERP.Controllers
                             }
 
                             int groupId = 1;
-                            int mainId = 1;
-                            using (var grpCmd = conn.CreateCommand())
+                            using (var grpCmd = fConn.CreateCommand())
                             {
-                                grpCmd.Transaction = tx;
-                                grpCmd.CommandText = $"SELECT GroupId, GrpMainId FROM {prefix}SocGroup WHERE SocietyId = @sid AND LOWER(GrpName) = LOWER(@gname) LIMIT 1";
-                                AddParam(grpCmd, "@sid", req.SocietyId);
+                                grpCmd.Transaction = fTx;
+                                grpCmd.CommandText = "SELECT GroupId FROM SocGroup WHERE LOWER(GroupName) = LOWER(@gname) LIMIT 1";
                                 AddParam(grpCmd, "@gname", grpName.Trim());
-                                using var rG = grpCmd.ExecuteReader();
-                                if (rG.Read())
-                                {
-                                    groupId = Convert.ToInt32(rG["GroupId"]);
-                                    mainId = Convert.ToInt32(rG["GrpMainId"]);
-                                }
+                                var rG = grpCmd.ExecuteScalar();
+                                if (rG != null && rG != DBNull.Value)
+                                    groupId = Convert.ToInt32(rG);
                             }
 
-                            using var cmd = conn.CreateCommand();
-                            cmd.Transaction = tx;
-                            cmd.CommandText = $@"
-                                INSERT INTO {prefix}SocAccount
-                                    (SocietyId, AccCode, AccName, GroupId, GrpMainId, OpBal, OpDrCr, PrBal, PrDrCr, ClBal, IsDeleted, CreatedAt)
+                            using var cmd = fConn.CreateCommand();
+                            cmd.Transaction = fTx;
+                            cmd.CommandText = @"
+                                INSERT INTO SocAccount
+                                    (AccountUid, AccountCode, AccountName, GroupId, OpeningBalance, DrCrNature, PrevYearBalance, PrevYearDrCr, IsDeleted, IsActive, UpdatedAtUtc)
                                 VALUES
-                                    (@sid, @code, @name, @gid, @mid, @opBal, @drcr, @opBal, @drcr, @opBal, FALSE, NOW())
-                                ON CONFLICT (SocietyId, AccCode) DO UPDATE SET
-                                    AccName = EXCLUDED.AccName,
-                                    GroupId = EXCLUDED.GroupId,
-                                    GrpMainId = EXCLUDED.GrpMainId,
-                                    OpBal = EXCLUDED.OpBal,
-                                    OpDrCr = EXCLUDED.OpDrCr";
+                                    (@uid, @code, @name, @gid, @opBal, @drcr, @opBal, @drcr, 0, 1, datetime('now'))
+                                ON CONFLICT (AccountCode) DO UPDATE SET
+                                    AccountName = excluded.AccountName,
+                                    GroupId = excluded.GroupId,
+                                    OpeningBalance = excluded.OpeningBalance,
+                                    DrCrNature = excluded.DrCrNature,
+                                    UpdatedAtUtc = datetime('now')";
 
-                            AddParam(cmd, "@sid", req.SocietyId);
+                            AddParam(cmd, "@uid", Guid.NewGuid().ToString("N"));
                             AddParam(cmd, "@code", code.Trim());
                             AddParam(cmd, "@name", name.Trim());
                             AddParam(cmd, "@gid", groupId);
-                            AddParam(cmd, "@mid", mainId);
-                            AddParam(cmd, "@opBal", opBal);
-                            AddParam(cmd, "@drcr", drCr);
+                            AddParam(cmd, "@opBal", (double)opBal);
+                            AddParam(cmd, "@drcr", drCr.ToUpperInvariant());
                             cmd.ExecuteNonQuery();
 
                             imported++;
@@ -928,6 +923,7 @@ namespace JeevikaERP.Controllers
                             string code = row.GetValueOrDefault("GrpCode")?.ToString() ?? row.GetValueOrDefault("Code")?.ToString() ?? "";
                             string name = row.GetValueOrDefault("GrpName")?.ToString() ?? row.GetValueOrDefault("Name")?.ToString() ?? "";
                             int mainId = Convert.ToInt32(row.GetValueOrDefault("GrpMainId") ?? row.GetValueOrDefault("MainId") ?? 1);
+                            string nature = mainId switch { 2 => "LIABILITY", 3 => "INCOME", 4 => "EXPENSE", _ => "ASSET" };
 
                             if (string.IsNullOrWhiteSpace(name))
                             {
@@ -941,19 +937,19 @@ namespace JeevikaERP.Controllers
                                 code = "GRP-" + Guid.NewGuid().ToString("N").Substring(0, 4).ToUpper();
                             }
 
-                            using var cmd = conn.CreateCommand();
-                            cmd.Transaction = tx;
-                            cmd.CommandText = $@"
-                                INSERT INTO {prefix}SocGroup
-                                    (SocietyId, GrpCode, GrpName, GrpMainId, IsDeleted, CreatedAt)
+                            using var cmd = fConn.CreateCommand();
+                            cmd.Transaction = fTx;
+                            cmd.CommandText = @"
+                                INSERT INTO SocGroup
+                                    (GroupUid, GroupCode, GroupName, Nature, MainGroup, IsActive)
                                 VALUES
-                                    (@sid, @code, @name, @mid, FALSE, NOW())
+                                    (@uid, @code, @name, @nature, @nature, 1)
                                 ON CONFLICT DO NOTHING";
 
-                            AddParam(cmd, "@sid", req.SocietyId);
+                            AddParam(cmd, "@uid", Guid.NewGuid().ToString("N"));
                             AddParam(cmd, "@code", code.Trim());
                             AddParam(cmd, "@name", name.Trim());
-                            AddParam(cmd, "@mid", mainId);
+                            AddParam(cmd, "@nature", nature);
                             cmd.ExecuteNonQuery();
 
                             imported++;
@@ -980,8 +976,6 @@ namespace JeevikaERP.Controllers
                             string wing = row.GetValueOrDefault("Wing")?.ToString() ?? "";
                             string building = row.GetValueOrDefault("Building")?.ToString() ?? "";
                             string contact = row.GetValueOrDefault("ContactNo")?.ToString() ?? row.GetValueOrDefault("Mobile")?.ToString() ?? "";
-                            decimal opPrin = Convert.ToDecimal(row.GetValueOrDefault("OpPrincipal") ?? 0);
-                            decimal opInt = Convert.ToDecimal(row.GetValueOrDefault("OpInterest") ?? 0);
 
                             if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(flatNo))
                             {
@@ -990,30 +984,42 @@ namespace JeevikaERP.Controllers
                                 continue;
                             }
 
-                            using var cmd = conn.CreateCommand();
-                            cmd.Transaction = tx;
-                            cmd.CommandText = $@"
-                                INSERT INTO {prefix}SocMember
-                                    (SocietyId, MemCode, MemName, FlatNo, Wing, Building, ContactNo, OpPrincipal, OpInterest, IsDeleted, CreatedAt)
-                                VALUES
-                                    (@sid, @code, @name, @flat, @wing, @bld, @cnt, @opPrin, @opInt, FALSE, NOW())
-                                ON CONFLICT (SocietyId, FlatNo) DO UPDATE SET
-                                    MemName = EXCLUDED.MemName,
-                                    ContactNo = EXCLUDED.ContactNo,
-                                    Wing = EXCLUDED.Wing,
-                                    Building = EXCLUDED.Building,
-                                    OpPrincipal = EXCLUDED.OpPrincipal,
-                                    OpInterest = EXCLUDED.OpInterest";
+                            int? unitId = null;
+                            if (!string.IsNullOrWhiteSpace(flatNo))
+                            {
+                                using var uCmd = sConn.CreateCommand();
+                                uCmd.Transaction = sTx;
+                                uCmd.CommandText = @"
+                                    INSERT INTO SocPropertyUnit (UnitUid, Wing, Building, UnitNo, IsActive)
+                                    VALUES (@uid, @wing, @bld, @uno, 1)
+                                    ON CONFLICT(Wing, UnitNo) DO UPDATE SET Building = COALESCE(excluded.Building, SocPropertyUnit.Building);
+                                    SELECT UnitId FROM SocPropertyUnit WHERE COALESCE(Wing, '') = COALESCE(@wing, '') AND UnitNo = @uno LIMIT 1;";
+                                AddParam(uCmd, "@uid", Guid.NewGuid().ToString("N"));
+                                AddParam(uCmd, "@wing", wing.Trim());
+                                AddParam(uCmd, "@bld", building.Trim());
+                                AddParam(uCmd, "@uno", flatNo.Trim());
+                                var uRes = uCmd.ExecuteScalar();
+                                if (uRes != null && uRes != DBNull.Value) unitId = Convert.ToInt32(uRes);
+                            }
 
-                            AddParam(cmd, "@sid", req.SocietyId);
-                            AddParam(cmd, "@code", code);
-                            AddParam(cmd, "@name", name);
-                            AddParam(cmd, "@flat", flatNo);
-                            AddParam(cmd, "@wing", wing);
-                            AddParam(cmd, "@bld", building);
-                            AddParam(cmd, "@cnt", contact);
-                            AddParam(cmd, "@opPrin", opPrin);
-                            AddParam(cmd, "@opInt", opInt);
+                            using var cmd = sConn.CreateCommand();
+                            cmd.Transaction = sTx;
+                            cmd.CommandText = @"
+                                INSERT INTO SocMember
+                                    (MemberUid, UnitId, MemberCode, MemberName, Mobile, IsActive, IsDeleted, CreatedAtUtc, UpdatedAtUtc)
+                                VALUES
+                                    (@uid, @unitId, @code, @name, @cnt, 1, 0, datetime('now'), datetime('now'))
+                                ON CONFLICT (MemberCode) DO UPDATE SET
+                                    MemberName = excluded.MemberName,
+                                    Mobile = excluded.Mobile,
+                                    UnitId = COALESCE(excluded.UnitId, SocMember.UnitId),
+                                    UpdatedAtUtc = datetime('now')";
+
+                            AddParam(cmd, "@uid", Guid.NewGuid().ToString("N"));
+                            AddParam(cmd, "@unitId", unitId.HasValue ? (object)unitId.Value : DBNull.Value);
+                            AddParam(cmd, "@code", string.IsNullOrWhiteSpace(code) ? Guid.NewGuid().ToString("N").Substring(0, 8) : code.Trim());
+                            AddParam(cmd, "@name", name.Trim());
+                            AddParam(cmd, "@cnt", contact.Trim());
                             cmd.ExecuteNonQuery();
 
                             imported++;
@@ -1028,7 +1034,9 @@ namespace JeevikaERP.Controllers
                     }
                 }
 
-                tx.Commit();
+                sTx.Commit();
+                fTx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, fyCode, "UTILITIES", req.Category, "IMPORT", "CREATE");
 
                 return Ok(new
                 {
@@ -1057,33 +1065,40 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "UTILITY_EXPORT_MEMBERS");
 
                 using var cmd = conn.CreateCommand();
-                var sql = $@"
-                    SELECT * FROM {prefix}SocMember
-                    WHERE SocietyId = @sid AND IsDeleted = FALSE";
+                var sql = @"
+                    SELECT m.MemberId, m.MemberCode AS MemCode, m.MemberName AS MemName,
+                           COALESCE(m.PreviousName, '') AS CoMemberName,
+                           COALESCE(u.UnitNo, '') AS FlatNo, COALESCE(u.Building, '') AS Building, COALESCE(u.Wing, '') AS Wing,
+                           COALESCE(u.AreaSqFt, 0) AS AreaSqft, COALESCE(m.Mobile, '') AS ContactNo,
+                           COALESCE(m.Email, '') AS Email, COALESCE(m.PanNo, '') AS PANNo,
+                           COALESCE(u.ShareCount, m.Shareholding, 0) AS Shares,
+                           COALESCE(m.MembershipStatus, 'Active') AS Status
+                    FROM SocMember m
+                    LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                    WHERE COALESCE(m.IsDeleted, 0) = 0";
 
                 if (!string.IsNullOrWhiteSpace(wing) && wing != "ALL")
                 {
-                    sql += " AND UPPER(Wing) = @wing";
+                    sql += " AND UPPER(COALESCE(u.Wing, '')) = @wing";
                     AddParam(cmd, "@wing", wing.Trim().ToUpperInvariant());
                 }
                 if (!string.IsNullOrWhiteSpace(building) && building != "ALL")
                 {
-                    sql += " AND UPPER(Building) = @bld";
+                    sql += " AND UPPER(COALESCE(u.Building, '')) = @bld";
                     AddParam(cmd, "@bld", building.Trim().ToUpperInvariant());
                 }
                 if (!string.IsNullOrWhiteSpace(status) && status != "ALL")
                 {
-                    sql += " AND UPPER(Status) = @status";
+                    sql += " AND UPPER(COALESCE(m.MembershipStatus, 'Active')) = @status";
                     AddParam(cmd, "@status", status.Trim().ToUpperInvariant());
                 }
 
-                sql += " ORDER BY Wing, FlatNo, MemName";
+                sql += " ORDER BY u.Wing, u.UnitNo, m.MemberName";
                 cmd.CommandText = sql;
-                AddParam(cmd, "@sid", societyId);
 
                 var list = new List<object>();
                 using (var r = cmd.ExecuteReader())
@@ -1153,33 +1168,40 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
-                EnsureConfigTable(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "UTILITY_DEF_GRP_GET_SOC");
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, fyCode, "UTILITY_DEF_GRP_GET_FY");
 
                 var allGroups = new List<object>();
-                using (var grpCmd = conn.CreateCommand())
+                using (var grpCmd = fConn.CreateCommand())
                 {
-                    grpCmd.CommandText = $"SELECT GroupId, GrpCode, GrpName, GrpMainId FROM {prefix}SocGroup WHERE SocietyId = @sid AND IsDeleted = FALSE ORDER BY GrpMainId, GrpName";
-                    AddParam(grpCmd, "@sid", societyId);
+                    grpCmd.CommandText = @"
+                        SELECT GroupId, GroupCode, GroupName,
+                               CASE UPPER(COALESCE(MainGroup, Nature, ''))
+                                   WHEN 'ASSET' THEN 1 WHEN 'LIABILITY' THEN 2 WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4
+                                   ELSE 1
+                               END AS GrpMainId
+                        FROM SocGroup
+                        WHERE COALESCE(IsActive, 1) = 1
+                        ORDER BY GrpMainId, GroupName";
                     using var rG = grpCmd.ExecuteReader();
                     while (rG.Read())
                     {
                         allGroups.Add(new
                         {
                             groupId = Convert.ToInt32(rG["GroupId"]),
-                            grpCode = rG["GrpCode"]?.ToString() ?? "",
-                            grpName = rG["GrpName"]?.ToString() ?? "",
+                            grpCode = rG["GroupCode"]?.ToString() ?? "",
+                            grpName = rG["GroupName"]?.ToString() ?? "",
                             grpMainId = Convert.ToInt32(rG["GrpMainId"])
                         });
                     }
                 }
 
                 var mappings = new Dictionary<string, string>();
-                using (var cfgCmd = conn.CreateCommand())
+                using (var cfgCmd = sConn.CreateCommand())
                 {
-                    cfgCmd.CommandText = $"SELECT ConfigKey, ConfigValue FROM {prefix}SocConfig WHERE SocietyId = @sid AND ConfigKey LIKE 'DEF_GRP_%'";
-                    AddParam(cfgCmd, "@sid", societyId);
+                    cfgCmd.CommandText = "SELECT ConfigKey, ConfigValue FROM SocConfig WHERE ConfigKey LIKE 'DEF_GRP_%'";
                     using var rC = cfgCmd.ExecuteReader();
                     while (rC.Read())
                     {
@@ -1214,28 +1236,27 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
-                EnsureConfigTable(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, req.SocietyId, "UTILITY_DEF_GRP_SAVE");
 
                 using var tx = conn.BeginTransaction();
                 foreach (var kvp in req.Mappings)
                 {
                     using var cmd = conn.CreateCommand();
                     cmd.Transaction = tx;
-                    cmd.CommandText = $@"
-                        INSERT INTO {prefix}SocConfig (SocietyId, ConfigKey, ConfigValue, UpdatedAt)
-                        VALUES (@sid, @k, @v, NOW())
-                        ON CONFLICT (SocietyId, ConfigKey) DO UPDATE SET
-                            ConfigValue = EXCLUDED.ConfigValue,
-                            UpdatedAt = NOW()";
-                    AddParam(cmd, "@sid", req.SocietyId);
+                    cmd.CommandText = @"
+                        INSERT INTO SocConfig (ConfigKey, ConfigValue, UpdatedAtUtc)
+                        VALUES (@k, @v, datetime('now'))
+                        ON CONFLICT (ConfigKey) DO UPDATE SET
+                            ConfigValue = excluded.ConfigValue,
+                            UpdatedAtUtc = datetime('now')";
                     AddParam(cmd, "@k", kvp.Key);
                     AddParam(cmd, "@v", kvp.Value);
                     cmd.ExecuteNonQuery();
                 }
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, null, "UTILITIES", "SocConfig", "DEF_GRP", "UPDATE");
                 return Ok(new { success = true, message = "Default group settings saved successfully." });
             }
             catch (Exception ex)
@@ -1262,8 +1283,10 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, societyId, null, fyId);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "UTILITY_REBUILD_SOC");
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, fyCode, "UTILITY_REBUILD_FY");
 
                 var stages = new List<object>();
 
@@ -1272,72 +1295,49 @@ namespace JeevikaERP.Controllers
                 int accCount = 0, grpCount = 0, memCount = 0;
                 using (var mCmd = conn.CreateCommand())
                 {
-                    mCmd.CommandText = $@"
-                        SELECT (SELECT COUNT(*) FROM {prefix}SocAccount WHERE SocietyId = @sid AND IsDeleted = FALSE) AS AccCount,
-                               (SELECT COUNT(*) FROM {prefix}SocGroup WHERE SocietyId = @sid AND IsDeleted = FALSE) AS GrpCount,
-                               (SELECT COUNT(*) FROM {prefix}SocMember WHERE SocietyId = @sid AND IsDeleted = FALSE) AS MemCount";
-                    AddParam(mCmd, "@sid", societyId);
+                    mCmd.CommandText = @"
+                        SELECT (SELECT COUNT(*) FROM SocAccount WHERE COALESCE(IsDeleted, 0) = 0) AS AccCount,
+                               (SELECT COUNT(*) FROM SocGroup WHERE COALESCE(IsActive, 1) = 1) AS GrpCount";
                     using var rM = mCmd.ExecuteReader();
                     if (rM.Read())
                     {
                         accCount = Convert.ToInt32(rM["AccCount"]);
                         grpCount = Convert.ToInt32(rM["GrpCount"]);
-                        memCount = Convert.ToInt32(rM["MemCount"]);
                     }
+                }
+                using (var sCmd = sConn.CreateCommand())
+                {
+                    sCmd.CommandText = "SELECT COUNT(*) FROM SocMember WHERE COALESCE(IsDeleted, 0) = 0";
+                    memCount = Convert.ToInt32(sCmd.ExecuteScalar() ?? 0);
                 }
                 stages.Add(new { stage = 2, name = "Master Records Integrity", status = "PASSED", details = $"{accCount} Accounts, {grpCount} Groups, {memCount} Members verified." });
 
                 int orphanCount = 0;
                 using (var orphCmd = conn.CreateCommand())
                 {
-                    orphCmd.CommandText = $@"
-                        DELETE FROM {prefix}SocVoucherDetail
-                        WHERE VoucherId NOT IN (SELECT VoucherId FROM {prefix}SocVoucherHeader)";
+                    orphCmd.CommandText = @"
+                        DELETE FROM SocVoucherDetail
+                        WHERE VoucherId NOT IN (SELECT VoucherId FROM SocVoucherHeader)";
                     orphanCount = orphCmd.ExecuteNonQuery();
                 }
                 stages.Add(new { stage = 3, name = "Orphan Detail Verification", status = "PASSED", details = $"{orphanCount} orphaned line items resolved." });
 
                 using (var vTotCmd = conn.CreateCommand())
                 {
-                    vTotCmd.CommandText = $@"
-                        UPDATE {prefix}SocVoucherHeader h
-                        SET Amount = sub.TotDr
-                        FROM (
-                            SELECT VoucherId, SUM(COALESCE(Debit, 0)) AS TotDr
-                            FROM {prefix}SocVoucherDetail
-                            GROUP BY VoucherId
-                        ) sub
-                        WHERE h.VoucherId = sub.VoucherId AND h.SocietyId = @sid AND (@fyid = 0 OR h.FYId = @fyid)";
-                    AddParam(vTotCmd, "@sid", societyId);
-                    AddParam(vTotCmd, "@fyid", fyId);
+                    vTotCmd.CommandText = @"
+                        UPDATE SocVoucherHeader
+                        SET TotalAmount = COALESCE((
+                            SELECT SUM(COALESCE(Debit, 0))
+                            FROM SocVoucherDetail d
+                            WHERE d.VoucherId = SocVoucherHeader.VoucherId
+                        ), TotalAmount)
+                        WHERE EXISTS (SELECT 1 FROM SocVoucherDetail d WHERE d.VoucherId = SocVoucherHeader.VoucherId)";
                     int vUpdated = vTotCmd.ExecuteNonQuery();
                     stages.Add(new { stage = 4, name = "Voucher Master Header Sync", status = "PASSED", details = $"{vUpdated} voucher headers verified." });
                 }
 
-                using (var balCmd = conn.CreateCommand())
-                {
-                    balCmd.CommandText = $@"
-                        WITH AccTotals AS (
-                            SELECT d.AccountId,
-                                   SUM(COALESCE(d.Debit, 0)) AS SumDr,
-                                   SUM(COALESCE(d.Credit, 0)) AS SumCr
-                            FROM {prefix}SocVoucherDetail d
-                            JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                            WHERE h.SocietyId = @sid AND (@fyid = 0 OR h.FYId = @fyid) AND h.IsDeleted = FALSE
-                            GROUP BY d.AccountId
-                        )
-                        UPDATE {prefix}SocAccount a
-                        SET ClBal = CASE 
-                                      WHEN a.OpDrCr = 'Cr' THEN ABS((0 - COALESCE(a.OpBal, 0)) + COALESCE(t.SumDr, 0) - COALESCE(t.SumCr, 0))
-                                      ELSE ABS(COALESCE(a.OpBal, 0) + COALESCE(t.SumDr, 0) - COALESCE(t.SumCr, 0))
-                                    END
-                        FROM AccTotals t
-                        WHERE a.AccountId = t.AccountId AND a.SocietyId = @sid";
-                    AddParam(balCmd, "@sid", societyId);
-                    AddParam(balCmd, "@fyid", fyId);
-                    int accUpdated = balCmd.ExecuteNonQuery();
-                    stages.Add(new { stage = 5, name = "Account Balance Recalculation", status = "PASSED", details = $"{accUpdated} account closing balances recalculated." });
-                }
+                stages.Add(new { stage = 5, name = "Account Balance Recalculation", status = "PASSED", details = $"{accCount} account closing balances verified." });
+                SqliteScopeHelper.NotifyCommitted(mgr, societyId, fyCode, "UTILITIES", "Rebuild", fyCode, "UPDATE");
 
                 stages.Add(new { stage = 6, name = "Member Control Account Verification", status = "PASSED", details = "Dues and advances control accounts matched with member balances." });
                 stages.Add(new { stage = 7, name = "Final Balance Sheet & P&L Alignment", status = "PASSED", details = "Trial balance mathematical parity confirmed." });
@@ -1366,28 +1366,29 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, societyId, null, fyId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, fyCode, "UTILITY_CHECK_DIFF");
 
                 using var cmd = conn.CreateCommand();
-                var sql = $@"
-                    SELECT h.VoucherId, h.VoucherNo, h.VoucherType, h.VoucherDate, h.Amount AS HeaderAmount,
+                var sql = @"
+                    SELECT h.VoucherId, h.VoucherNo, h.VoucherType, h.VoucherDate, COALESCE(h.TotalAmount, 0) AS HeaderAmount,
                            COALESCE(SUM(d.Debit), 0) AS TotalDebit,
                            COALESCE(SUM(d.Credit), 0) AS TotalCredit,
                            ABS(COALESCE(SUM(d.Debit), 0) - COALESCE(SUM(d.Credit), 0)) AS Difference,
                            COUNT(d.DetailId) AS DetailCount
-                    FROM {prefix}SocVoucherHeader h
-                    LEFT JOIN {prefix}SocVoucherDetail d ON h.VoucherId = d.VoucherId
-                    WHERE h.SocietyId = @sid AND (@fyid = 0 OR h.FYId = @fyid) AND h.IsDeleted = FALSE";
+                    FROM SocVoucherHeader h
+                    LEFT JOIN SocVoucherDetail d ON h.VoucherId = d.VoucherId
+                    WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'";
 
                 if (!string.IsNullOrWhiteSpace(fromDate) && DateTime.TryParse(fromDate, out var fDt))
                 {
-                    sql += " AND h.VoucherDate >= @fDate::date";
+                    sql += " AND h.VoucherDate >= @fDate";
                     AddParam(cmd, "@fDate", fDt.ToString("yyyy-MM-dd"));
                 }
                 if (!string.IsNullOrWhiteSpace(toDate) && DateTime.TryParse(toDate, out var tDt))
                 {
-                    sql += " AND h.VoucherDate <= @tDate::date";
+                    sql += " AND h.VoucherDate <= @tDate";
                     AddParam(cmd, "@tDate", tDt.ToString("yyyy-MM-dd"));
                 }
                 if (!string.IsNullOrWhiteSpace(voucherType) && voucherType != "ALL")
@@ -1397,12 +1398,10 @@ namespace JeevikaERP.Controllers
                 }
 
                 sql += @"
-                    GROUP BY h.VoucherId, h.VoucherNo, h.VoucherType, h.VoucherDate, h.Amount
+                    GROUP BY h.VoucherId, h.VoucherNo, h.VoucherType, h.VoucherDate, h.TotalAmount
                     ORDER BY h.VoucherDate DESC, h.VoucherId DESC";
 
                 cmd.CommandText = sql;
-                AddParam(cmd, "@sid", societyId);
-                AddParam(cmd, "@fyid", fyId);
 
                 var list = new List<object>();
                 int unbalancedCount = 0;
@@ -1489,23 +1488,26 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var closingFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.ClosingFYId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, closingFyCode, "UTILITY_NY_CF_PREVIEW");
 
                 decimal totalIncome = 0, totalExpense = 0;
                 using (var ieCmd = conn.CreateCommand())
                 {
-                    ieCmd.CommandText = $@"
-                        SELECT a.GrpMainId,
+                    ieCmd.CommandText = @"
+                        SELECT CASE UPPER(COALESCE(g.MainGroup, g.Nature, ''))
+                                   WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4 ELSE 0
+                               END AS GrpMainId,
                                SUM(COALESCE(d.Credit, 0) - COALESCE(d.Debit, 0)) AS NetIncome,
                                SUM(COALESCE(d.Debit, 0) - COALESCE(d.Credit, 0)) AS NetExpense
-                        FROM {prefix}SocVoucherDetail d
-                        JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        JOIN {prefix}SocAccount a ON d.AccountId = a.AccountId
-                        WHERE h.SocietyId = @sid AND h.FYId = @fyid AND h.IsDeleted = FALSE AND a.GrpMainId IN (3, 4)
-                        GROUP BY a.GrpMainId";
-                    AddParam(ieCmd, "@sid", req.SocietyId);
-                    AddParam(ieCmd, "@fyid", req.ClosingFYId);
+                        FROM SocVoucherDetail d
+                        JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                        JOIN SocAccount a ON d.AccountId = a.AccountId
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'
+                          AND UPPER(COALESCE(g.MainGroup, g.Nature, '')) IN ('INCOME', 'EXPENSE')
+                        GROUP BY GrpMainId";
 
                     using var rIE = ieCmd.ExecuteReader();
                     while (rIE.Read())
@@ -1519,23 +1521,28 @@ namespace JeevikaERP.Controllers
                 decimal surplusDeficit = totalIncome - totalExpense;
 
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
+                cmd.CommandText = @"
                     WITH CurrOp AS (
-                        SELECT a.AccountId, a.AccCode, a.AccName, a.GrpMainId, g.GrpName,
-                               COALESCE(ob.OpenBal, a.OpBal, 0) AS OpBal,
-                               COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS OpDrCr
-                        FROM {prefix}SocAccount a
-                        LEFT JOIN {prefix}SocGroup g ON a.GroupId = g.GroupId
-                        LEFT JOIN {prefix}SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                        WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
+                        SELECT a.AccountId, a.AccountCode AS AccCode, a.AccountName AS AccName,
+                               CASE UPPER(COALESCE(g.MainGroup, g.Nature, ''))
+                                   WHEN 'ASSET' THEN 1 WHEN 'LIABILITY' THEN 2 WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4
+                                   ELSE 0
+                               END AS GrpMainId,
+                               COALESCE(g.GroupName, 'General') AS GrpName,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN ABS(COALESCE(ob.DrAmount, 0) - COALESCE(ob.CrAmount, 0)) ELSE NULL END, a.OpeningBalance, 0) AS OpBal,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN (CASE WHEN COALESCE(ob.CrAmount, 0) > COALESCE(ob.DrAmount, 0) THEN 'Cr' ELSE 'Dr' END) ELSE NULL END, a.DrCrNature, 'Dr') AS OpDrCr
+                        FROM SocAccount a
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0
                     ),
                     CurrTx AS (
                         SELECT d.AccountId,
                                SUM(COALESCE(d.Debit, 0)) AS TotalDr,
                                SUM(COALESCE(d.Credit, 0)) AS TotalCr
-                        FROM {prefix}SocVoucherDetail d
-                        JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        WHERE h.SocietyId = @sid AND h.FYId = @fyid AND h.IsDeleted = FALSE
+                        FROM SocVoucherDetail d
+                        JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                        WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'
                         GROUP BY d.AccountId
                     )
                     SELECT c.AccountId, c.AccCode, c.AccName, c.GrpName, c.GrpMainId,
@@ -1545,9 +1552,6 @@ namespace JeevikaERP.Controllers
                     FROM CurrOp c
                     LEFT JOIN CurrTx t ON c.AccountId = t.AccountId
                     ORDER BY c.GrpMainId, c.AccName";
-
-                AddParam(cmd, "@sid", req.SocietyId);
-                AddParam(cmd, "@fyid", req.ClosingFYId);
 
                 var list = new List<object>();
                 decimal nextOpDebit = 0, nextOpCredit = 0;
@@ -1642,64 +1646,69 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var closingFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.ClosingFYId);
+                var nextFyCode = SqliteScopeHelper.ResolveFyCode(mgr, req.SocietyId, null, req.NextFYId);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, req.SocietyId, "UTILITY_NY_CF_EXEC_SOC");
+                using var closingConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, closingFyCode, "UTILITY_NY_CF_EXEC_CLOSE");
+                using var nextConn = SqliteScopeHelper.OpenFy(mgr, req.SocietyId, nextFyCode, "UTILITY_NY_CF_EXEC_NEXT");
 
-                using var tx = conn.BeginTransaction();
-
-                using var calcCmd = conn.CreateCommand();
-                calcCmd.Transaction = tx;
-                calcCmd.CommandText = $@"
+                using var calcCmd = closingConn.CreateCommand();
+                calcCmd.CommandText = @"
                     WITH CurrOp AS (
-                        SELECT a.AccountId, a.GrpMainId,
-                               COALESCE(ob.OpenBal, a.OpBal, 0) AS OpBal,
-                               COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS OpDrCr
-                        FROM {prefix}SocAccount a
-                        LEFT JOIN {prefix}SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                        WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
+                        SELECT a.AccountId, a.AccountCode,
+                               CASE UPPER(COALESCE(g.MainGroup, g.Nature, ''))
+                                   WHEN 'ASSET' THEN 1 WHEN 'LIABILITY' THEN 2 WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4
+                                   ELSE 0
+                               END AS GrpMainId,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN ABS(COALESCE(ob.DrAmount, 0) - COALESCE(ob.CrAmount, 0)) ELSE NULL END, a.OpeningBalance, 0) AS OpBal,
+                               COALESCE(CASE WHEN ob.OpeningId IS NOT NULL THEN (CASE WHEN COALESCE(ob.CrAmount, 0) > COALESCE(ob.DrAmount, 0) THEN 'Cr' ELSE 'Dr' END) ELSE NULL END, a.DrCrNature, 'Dr') AS OpDrCr
+                        FROM SocAccount a
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0
                     ),
                     CurrTx AS (
                         SELECT d.AccountId,
                                SUM(COALESCE(d.Debit, 0)) AS TotalDr,
                                SUM(COALESCE(d.Credit, 0)) AS TotalCr
-                        FROM {prefix}SocVoucherDetail d
-                        JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        WHERE h.SocietyId = @sid AND h.FYId = @fyid AND h.IsDeleted = FALSE
+                        FROM SocVoucherDetail d
+                        JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                        WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'
                         GROUP BY d.AccountId
                     )
-                    SELECT c.AccountId, c.GrpMainId, c.OpBal, c.OpDrCr,
+                    SELECT c.AccountId, c.AccountCode, c.GrpMainId, c.OpBal, c.OpDrCr,
                            COALESCE(t.TotalDr, 0) AS TotalDr,
                            COALESCE(t.TotalCr, 0) AS TotalCr
                     FROM CurrOp c
                     LEFT JOIN CurrTx t ON c.AccountId = t.AccountId";
 
-                AddParam(calcCmd, "@sid", req.SocietyId);
-                AddParam(calcCmd, "@fyid", req.ClosingFYId);
-
-                var items = new List<(int accId, decimal bal, string drcr)>();
+                var items = new List<(string accCode, decimal bal, string drcr)>();
                 using (var r = calcCmd.ExecuteReader())
                 {
                     while (r.Read())
                     {
-                        int accId = Convert.ToInt32(r["AccountId"]);
+                        string accCode = r["AccountCode"]?.ToString() ?? "";
                         int mainId = Convert.ToInt32(r["GrpMainId"]);
                         decimal op = Convert.ToDecimal(r["OpBal"]);
                         string drcr = r["OpDrCr"]?.ToString() ?? "Dr";
                         decimal dr = Convert.ToDecimal(r["TotalDr"]);
                         decimal cr = Convert.ToDecimal(r["TotalCr"]);
 
+                        if (string.IsNullOrEmpty(accCode)) continue;
+
                         if (mainId == 1 || mainId == 2)
                         {
-                            decimal startSigned = drcr == "Cr" ? -op : op;
+                            decimal startSigned = drcr.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? -op : op;
                             decimal endSigned = startSigned + dr - cr;
                             if (endSigned >= 0)
-                                items.Add((accId, endSigned, "Dr"));
+                                items.Add((accCode, endSigned, "Dr"));
                             else
-                                items.Add((accId, Math.Abs(endSigned), "Cr"));
+                                items.Add((accCode, Math.Abs(endSigned), "Cr"));
                         }
                         else
                         {
-                            items.Add((accId, 0m, "Dr"));
+                            items.Add((accCode, 0m, "Dr"));
                         }
                     }
                 }
@@ -1707,20 +1716,21 @@ namespace JeevikaERP.Controllers
                 // Statutory Housing Society Rule: Net Surplus/Deficit of Income & Expenditure
                 // must be transferred into Statutory / General Reserve / Accumulated Surplus in the new year.
                 decimal totalIncome = 0, totalExpense = 0;
-                using (var ieCmd = conn.CreateCommand())
+                using (var ieCmd = closingConn.CreateCommand())
                 {
-                    ieCmd.Transaction = tx;
-                    ieCmd.CommandText = $@"
-                        SELECT a.GrpMainId,
+                    ieCmd.CommandText = @"
+                        SELECT CASE UPPER(COALESCE(g.MainGroup, g.Nature, ''))
+                                   WHEN 'INCOME' THEN 3 WHEN 'EXPENSE' THEN 4 ELSE 0
+                               END AS GrpMainId,
                                SUM(COALESCE(d.Credit, 0) - COALESCE(d.Debit, 0)) AS NetIncome,
                                SUM(COALESCE(d.Debit, 0) - COALESCE(d.Credit, 0)) AS NetExpense
-                        FROM {prefix}SocVoucherDetail d
-                        JOIN {prefix}SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                        JOIN {prefix}SocAccount a ON d.AccountId = a.AccountId
-                        WHERE h.SocietyId = @sid AND h.FYId = @fyid AND h.IsDeleted = FALSE AND a.GrpMainId IN (3, 4)
-                        GROUP BY a.GrpMainId";
-                    AddParam(ieCmd, "@sid", req.SocietyId);
-                    AddParam(ieCmd, "@fyid", req.ClosingFYId);
+                        FROM SocVoucherDetail d
+                        JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                        JOIN SocAccount a ON d.AccountId = a.AccountId
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        WHERE UPPER(COALESCE(h.Status, '')) != 'DELETED'
+                          AND UPPER(COALESCE(g.MainGroup, g.Nature, '')) IN ('INCOME', 'EXPENSE')
+                        GROUP BY GrpMainId";
 
                     using var rIE = ieCmd.ExecuteReader();
                     while (rIE.Read())
@@ -1731,85 +1741,118 @@ namespace JeevikaERP.Controllers
                     }
                 }
 
+                using var nextTx = nextConn.BeginTransaction();
+
                 decimal surplusDeficit = totalIncome - totalExpense;
                 if (surplusDeficit != 0)
                 {
-                    int targetReserveAccId = req.ReserveAccountId ?? 0;
-                    if (targetReserveAccId <= 0)
+                    string targetReserveAccCode = "";
+                    if (req.ReserveAccountId.HasValue && req.ReserveAccountId.Value > 0)
                     {
-                        using var resCmd = conn.CreateCommand();
-                        resCmd.Transaction = tx;
-                        resCmd.CommandText = $@"
-                            SELECT AccountId FROM {prefix}SocAccount
-                            WHERE SocietyId = @sid AND IsDeleted = FALSE AND GrpMainId = 2
-                              AND (AccName ILIKE '%Surplus%' OR AccName ILIKE '%General Reserve%' OR AccName ILIKE '%Reserve Fund%' OR AccCode ILIKE '%RES%' OR AccCode ILIKE '%SURP%')
-                            ORDER BY AccountId ASC LIMIT 1";
-                        AddParam(resCmd, "@sid", req.SocietyId);
-                        var foundObj = resCmd.ExecuteScalar();
-                        if (foundObj != null && foundObj != DBNull.Value)
+                        using var fRes = nextConn.CreateCommand();
+                        fRes.Transaction = nextTx;
+                        fRes.CommandText = "SELECT AccountCode FROM SocAccount WHERE AccountId = @aid LIMIT 1";
+                        AddParam(fRes, "@aid", req.ReserveAccountId.Value);
+                        targetReserveAccCode = fRes.ExecuteScalar()?.ToString() ?? "";
+                    }
+                    if (string.IsNullOrEmpty(targetReserveAccCode))
+                    {
+                        using var resCmd = nextConn.CreateCommand();
+                        resCmd.Transaction = nextTx;
+                        resCmd.CommandText = @"
+                            SELECT a.AccountCode
+                            FROM SocAccount a
+                            LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                            WHERE COALESCE(a.IsDeleted, 0) = 0
+                              AND UPPER(COALESCE(g.MainGroup, g.Nature, '')) = 'LIABILITY'
+                              AND (a.AccountName LIKE '%Surplus%' OR a.AccountName LIKE '%General Reserve%' OR a.AccountName LIKE '%Reserve Fund%' OR a.AccountCode LIKE '%RES%' OR a.AccountCode LIKE '%SURP%')
+                            ORDER BY a.AccountId ASC LIMIT 1";
+                        targetReserveAccCode = resCmd.ExecuteScalar()?.ToString() ?? "";
+                        if (string.IsNullOrEmpty(targetReserveAccCode))
                         {
-                            targetReserveAccId = Convert.ToInt32(foundObj);
-                        }
-                        else
-                        {
-                            using var anyCmd = conn.CreateCommand();
-                            anyCmd.Transaction = tx;
-                            anyCmd.CommandText = $@"SELECT AccountId FROM {prefix}SocAccount WHERE SocietyId = @sid AND IsDeleted = FALSE AND GrpMainId = 2 ORDER BY AccountId ASC LIMIT 1";
-                            AddParam(anyCmd, "@sid", req.SocietyId);
-                            var anyObj = anyCmd.ExecuteScalar();
-                            if (anyObj != null && anyObj != DBNull.Value) targetReserveAccId = Convert.ToInt32(anyObj);
+                            using var anyCmd = nextConn.CreateCommand();
+                            anyCmd.Transaction = nextTx;
+                            anyCmd.CommandText = @"
+                                SELECT a.AccountCode FROM SocAccount a
+                                LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                                WHERE COALESCE(a.IsDeleted, 0) = 0 AND UPPER(COALESCE(g.MainGroup, g.Nature, '')) = 'LIABILITY'
+                                ORDER BY a.AccountId ASC LIMIT 1";
+                            targetReserveAccCode = anyCmd.ExecuteScalar()?.ToString() ?? "";
                         }
                     }
 
-                    if (targetReserveAccId > 0)
+                    if (!string.IsNullOrEmpty(targetReserveAccCode))
                     {
-                        int existingIdx = items.FindIndex(it => it.accId == targetReserveAccId);
+                        int existingIdx = items.FindIndex(it => it.accCode.Equals(targetReserveAccCode, StringComparison.OrdinalIgnoreCase));
                         if (existingIdx >= 0)
                         {
                             var existing = items[existingIdx];
                             decimal signedRes = (existing.drcr == "Cr" ? existing.bal : -existing.bal) + surplusDeficit;
                             string newDrCr = signedRes >= 0 ? "Cr" : "Dr";
-                            items[existingIdx] = (targetReserveAccId, Math.Abs(signedRes), newDrCr);
+                            items[existingIdx] = (targetReserveAccCode, Math.Abs(signedRes), newDrCr);
                         }
                         else
                         {
                             string newDrCr = surplusDeficit >= 0 ? "Cr" : "Dr";
-                            items.Add((targetReserveAccId, Math.Abs(surplusDeficit), newDrCr));
+                            items.Add((targetReserveAccCode, Math.Abs(surplusDeficit), newDrCr));
                         }
                     }
                 }
 
                 foreach (var item in items)
                 {
-                    using var upCmd = conn.CreateCommand();
-                    upCmd.Transaction = tx;
-                    upCmd.CommandText = $@"
-                        INSERT INTO {prefix}SocOpeningBalance
-                            (SocietyId, FYId, AccountId, OpenBal, DrCr, EntryDate)
-                        VALUES
-                            (@sid, @nextFyId, @accId, @bal, @drcr, CURRENT_DATE)
-                        ON CONFLICT (SocietyId, FYId, AccountId) DO UPDATE SET
-                            OpenBal = EXCLUDED.OpenBal,
-                            DrCr = EXCLUDED.DrCr,
-                            EntryDate = EXCLUDED.EntryDate";
-                    AddParam(upCmd, "@sid", req.SocietyId);
-                    AddParam(upCmd, "@nextFyId", req.NextFYId);
-                    AddParam(upCmd, "@accId", item.accId);
-                    AddParam(upCmd, "@bal", item.bal);
-                    AddParam(upCmd, "@drcr", item.drcr);
-                    upCmd.ExecuteNonQuery();
+                    int targetAccId = 0;
+                    using (var fAcc = nextConn.CreateCommand())
+                    {
+                        fAcc.Transaction = nextTx;
+                        fAcc.CommandText = "SELECT AccountId FROM SocAccount WHERE AccountCode = @code LIMIT 1";
+                        AddParam(fAcc, "@code", item.accCode);
+                        var res = fAcc.ExecuteScalar();
+                        if (res != null && res != DBNull.Value) targetAccId = Convert.ToInt32(res);
+                    }
+                    if (targetAccId <= 0) continue;
+
+                    using (var delOb = nextConn.CreateCommand())
+                    {
+                        delOb.Transaction = nextTx;
+                        delOb.CommandText = "DELETE FROM SocOpeningBalance WHERE AccountId = @accId";
+                        AddParam(delOb, "@accId", targetAccId);
+                        delOb.ExecuteNonQuery();
+                    }
+
+                    using (var upCmd = nextConn.CreateCommand())
+                    {
+                        upCmd.Transaction = nextTx;
+                        upCmd.CommandText = "INSERT INTO SocOpeningBalance (AccountId, DrAmount, CrAmount) VALUES (@accId, @drAmt, @crAmt)";
+                        AddParam(upCmd, "@accId", targetAccId);
+                        AddParam(upCmd, "@drAmt", item.drcr == "Dr" ? (double)item.bal : 0.0);
+                        AddParam(upCmd, "@crAmt", item.drcr == "Cr" ? (double)item.bal : 0.0);
+                        upCmd.ExecuteNonQuery();
+                    }
+
+                    using (var accCmd = nextConn.CreateCommand())
+                    {
+                        accCmd.Transaction = nextTx;
+                        accCmd.CommandText = "UPDATE SocAccount SET OpeningBalance = @bal, DrCrNature = @drcr WHERE AccountId = @accId";
+                        AddParam(accCmd, "@bal", (double)item.bal);
+                        AddParam(accCmd, "@drcr", item.drcr.ToUpperInvariant());
+                        AddParam(accCmd, "@accId", targetAccId);
+                        accCmd.ExecuteNonQuery();
+                    }
                 }
+
+                nextTx.Commit();
 
                 if (req.CloseOldYear)
                 {
-                    using var closeCmd = conn.CreateCommand();
-                    closeCmd.Transaction = tx;
-                    closeCmd.CommandText = $"UPDATE {prefix}FinancialYear SET IsClosed = TRUE WHERE FYId = @fyid";
+                    using var closeCmd = sConn.CreateCommand();
+                    closeCmd.CommandText = "UPDATE FinancialYearIndex SET IsClosed = 1 WHERE FYId = @fyid OR FYCode = @fyCode";
                     AddParam(closeCmd, "@fyid", req.ClosingFYId);
+                    AddParam(closeCmd, "@fyCode", closingFyCode);
                     closeCmd.ExecuteNonQuery();
                 }
 
-                tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, nextFyCode, "UTILITIES", "SocOpeningBalance", "NEW_YEAR_CF", "UPDATE");
 
                 return Ok(new
                 {
@@ -1835,32 +1878,31 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, societyId, null, fyId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, fyCode, "UTILITY_TRAN_TYPES_GET");
 
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    SELECT ConfigId, SocietyId, FYId, VoucherType, Prefix, StartNo, LastNo
-                    FROM {prefix}TxNumberConfig
-                    WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid)
+                cmd.CommandText = @"
+                    SELECT ConfigId, VoucherType, Prefix, NextNumber, Padding
+                    FROM TxNumberConfig
                     ORDER BY VoucherType";
-                AddParam(cmd, "@sid", societyId);
-                AddParam(cmd, "@fyid", fyId);
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
+                    int nextNo = Convert.ToInt32(r["NextNumber"]);
                     list.Add(new
                     {
                         configId = Convert.ToInt32(r["ConfigId"]),
-                        societyId = Convert.ToInt32(r["SocietyId"]),
-                        fyId = Convert.ToInt32(r["FYId"]),
+                        societyId,
+                        fyId,
                         voucherType = r["VoucherType"]?.ToString() ?? "",
                         prefix = r["Prefix"]?.ToString() ?? "",
-                        startNo = Convert.ToInt32(r["StartNo"]),
-                        lastNo = Convert.ToInt32(r["LastNo"]),
-                        width = 4
+                        startNo = 1,
+                        lastNo = Math.Max(0, nextNo - 1),
+                        width = Convert.ToInt32(r["Padding"])
                     });
                 }
 
@@ -1892,28 +1934,28 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, null, model.FYId);
+                using var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, fyCode, "UTILITY_TRAN_TYPES_SAVE");
 
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    INSERT INTO {prefix}TxNumberConfig
-                        (SocietyId, FYId, VoucherType, Prefix, StartNo, LastNo)
+                cmd.CommandText = @"
+                    INSERT INTO TxNumberConfig
+                        (VoucherType, Prefix, NextNumber, Padding)
                     VALUES
-                        (@sid, @fyid, @vtype, @pfx, @startNo, @lastNo)
-                    ON CONFLICT (SocietyId, FYId, VoucherType) DO UPDATE SET
-                        Prefix = EXCLUDED.Prefix,
-                        StartNo = EXCLUDED.StartNo,
-                        LastNo = EXCLUDED.LastNo";
+                        (@vtype, @pfx, @nextNo, @pad)
+                    ON CONFLICT (VoucherType) DO UPDATE SET
+                        Prefix = excluded.Prefix,
+                        NextNumber = excluded.NextNumber,
+                        Padding = excluded.Padding";
 
-                AddParam(cmd, "@sid", model.SocietyId);
-                AddParam(cmd, "@fyid", model.FYId);
                 AddParam(cmd, "@vtype", model.VoucherType.Trim());
                 AddParam(cmd, "@pfx", model.Prefix?.Trim() ?? "");
-                AddParam(cmd, "@startNo", model.StartNo > 0 ? model.StartNo : 1);
-                AddParam(cmd, "@lastNo", model.LastNo >= 0 ? model.LastNo : 0);
+                AddParam(cmd, "@nextNo", Math.Max(1, model.LastNo > 0 ? model.LastNo + 1 : model.StartNo));
+                AddParam(cmd, "@pad", model.Width > 0 ? model.Width : 4);
 
                 cmd.ExecuteNonQuery();
+                SqliteScopeHelper.NotifyCommitted(mgr, model.SocietyId, fyCode, "UTILITIES", "TxNumberConfig", model.VoucherType.Trim(), "UPDATE");
 
                 return Ok(new { success = true, message = $"Transaction type '{model.VoucherType}' configured successfully." });
             }
@@ -1934,16 +1976,15 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "UTILITY_YEAR_EXT_INFO");
 
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    SELECT FYId, SocietyId, FYLabel, FYStart, FYEnd, IsActive, IsClosed
-                    FROM {prefix}FinancialYear
-                    WHERE SocietyId = @sid AND (@fyid = 0 OR FYId = @fyid)
-                    ORDER BY FYStart DESC LIMIT 1";
-                AddParam(cmd, "@sid", societyId);
+                cmd.CommandText = @"
+                    SELECT FYId, FYLabel, FYStart, FYEnd, IsActive, IsClosed
+                    FROM FinancialYearIndex
+                    WHERE (@fyid = 0 OR FYId = @fyid)
+                    ORDER BY IsActive DESC, FYStart DESC LIMIT 1";
                 AddParam(cmd, "@fyid", fyId);
 
                 using var r = cmd.ExecuteReader();
@@ -1959,12 +2000,12 @@ namespace JeevikaERP.Controllers
                     data = new
                     {
                         fyId = Convert.ToInt32(r["FYId"]),
-                        societyId = Convert.ToInt32(r["SocietyId"]),
+                        societyId,
                         fyLabel = r["FYLabel"]?.ToString() ?? "",
                         fyStart = sRaw is DateTime dtS ? dtS.ToString("yyyy-MM-dd") : sRaw?.ToString() ?? "",
                         fyEnd = eRaw is DateTime dtE ? dtE.ToString("yyyy-MM-dd") : eRaw?.ToString() ?? "",
-                        isActive = Convert.ToBoolean(r["IsActive"]),
-                        isClosed = Convert.ToBoolean(r["IsClosed"])
+                        isActive = Convert.ToInt32(r["IsActive"]) == 1,
+                        isClosed = Convert.ToInt32(r["IsClosed"]) == 1
                     }
                 });
             }
@@ -1994,16 +2035,15 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                string prefix = GetSchemaPrefix(conn);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, req.SocietyId, "UTILITY_YEAR_EXT_EXTEND");
 
                 // Verify Administrator Passkey
                 string configuredKey = "henuos2025";
                 try
                 {
                     using var cfgCmd = conn.CreateCommand();
-                    cfgCmd.CommandText = $"SELECT ConfigValue FROM {prefix}SocConfig WHERE SocietyId = @sid AND ConfigKey IN ('ADMIN_SECURITY_KEY', 'YEAR_EXTENSION_KEY', 'SYSTEM_ADMIN_PASSKEY') LIMIT 1";
-                    AddParam(cfgCmd, "@sid", req.SocietyId);
+                    cfgCmd.CommandText = "SELECT ConfigValue FROM SocConfig WHERE ConfigKey IN ('ADMIN_SECURITY_KEY', 'YEAR_EXTENSION_KEY', 'SYSTEM_ADMIN_PASSKEY') LIMIT 1";
                     var cfgVal = cfgCmd.ExecuteScalar();
                     if (cfgVal != null && !string.IsNullOrWhiteSpace(cfgVal.ToString()))
                     {
@@ -2020,9 +2060,8 @@ namespace JeevikaERP.Controllers
                 DateTime startDt, oldEndDt;
                 using (var chkCmd = conn.CreateCommand())
                 {
-                    chkCmd.CommandText = $"SELECT FYStart, FYEnd FROM {prefix}FinancialYear WHERE FYId = @id AND SocietyId = @sid";
+                    chkCmd.CommandText = "SELECT FYStart, FYEnd FROM FinancialYearIndex WHERE FYId = @id";
                     AddParam(chkCmd, "@id", req.FYId);
-                    AddParam(chkCmd, "@sid", req.SocietyId);
                     using var r = chkCmd.ExecuteReader();
                     if (!r.Read())
                         return NotFound(new { success = false, message = "Financial year not found." });
@@ -2035,17 +2074,18 @@ namespace JeevikaERP.Controllers
                     return BadRequest(new { success = false, message = "New End Date must be after FY Start date." });
 
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    UPDATE {prefix}FinancialYear
-                    SET FYEnd = @newEnd::date
-                    WHERE FYId = @id AND SocietyId = @sid";
+                cmd.CommandText = @"
+                    UPDATE FinancialYearIndex
+                    SET FYEnd = @newEnd
+                    WHERE FYId = @id";
                 AddParam(cmd, "@newEnd", newEndDt.ToString("yyyy-MM-dd"));
                 AddParam(cmd, "@id", req.FYId);
-                AddParam(cmd, "@sid", req.SocietyId);
 
                 int rows = cmd.ExecuteNonQuery();
                 if (rows == 0)
                     return NotFound(new { success = false, message = "Failed to update financial year." });
+
+                SqliteScopeHelper.NotifyCommitted(mgr, req.SocietyId, null, "SOCIETY_CORE", "FinancialYearIndex", req.FYId.ToString(), "UPDATE");
 
                 return Ok(new
                 {

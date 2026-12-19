@@ -47,7 +47,7 @@ namespace JeevikaERP.Controllers
 
         public static string GetSchemaPrefix(DbConnection conn)
         {
-            return conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) ? "jeevika_erp." : "";
+            return "";
         }
 
         public static string GetEncryptionKey()
@@ -433,7 +433,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -511,7 +512,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -580,7 +582,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -621,7 +624,8 @@ namespace JeevikaERP.Controllers
                 // If not provided in body, load from DB
                 if (string.IsNullOrWhiteSpace(host) && req.SocietyId > 0)
                 {
-                    using var conn = DbHelper.GetConn();
+                    var mgr = SqliteScopeHelper.GetManager();
+                    using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                     EnsureCommunicationTables(conn);
                     string prefix = GetSchemaPrefix(conn);
                     using var cmd = conn.CreateCommand();
@@ -690,7 +694,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -797,7 +802,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -873,7 +879,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -952,7 +959,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -996,7 +1004,8 @@ namespace JeevikaERP.Controllers
 
                 if ((string.IsNullOrWhiteSpace(phoneId) || string.IsNullOrWhiteSpace(token)) && req.SocietyId > 0)
                 {
-                    using var conn = DbHelper.GetConn();
+                    var mgr = SqliteScopeHelper.GetManager();
+                    using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                     EnsureCommunicationTables(conn);
                     string prefix = GetSchemaPrefix(conn);
                     using var cmd = conn.CreateCommand();
@@ -1063,7 +1072,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1199,7 +1209,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1266,7 +1277,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1328,7 +1340,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1351,7 +1364,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1480,7 +1494,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1500,7 +1515,7 @@ namespace JeevikaERP.Controllers
                 }
                 if (!string.IsNullOrWhiteSpace(search))
                 {
-                    sql += " AND (c.contact_name ILIKE @srch OR c.phone_number ILIKE @srch OR m.MemName ILIKE @srch OR m.FlatNo ILIKE @srch)";
+                    sql += " AND (c.contact_name LIKE @srch OR c.phone_number LIKE @srch OR m.MemName LIKE @srch OR m.FlatNo LIKE @srch)";
                     AddParam(cmd, "@srch", $"%{search.Trim()}%");
                 }
 
@@ -1555,7 +1570,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1609,7 +1625,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1670,7 +1687,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1869,7 +1887,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1918,7 +1937,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1974,7 +1994,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2135,7 +2156,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2196,7 +2218,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2233,7 +2256,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2268,7 +2292,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2291,7 +2316,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2312,7 +2338,7 @@ namespace JeevikaERP.Controllers
                 }
                 if (!string.IsNullOrWhiteSpace(phone))
                 {
-                    sql += " AND (m.phone_number ILIKE @ph OR c.contact_name ILIKE @ph)";
+                    sql += " AND (m.phone_number LIKE @ph OR c.contact_name LIKE @ph)";
                     AddParam(cmd, "@ph", $"%{phone.Trim()}%");
                 }
 
@@ -2423,7 +2449,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 string prefix = GetSchemaPrefix(conn);
 
                 using var cmd = conn.CreateCommand();
@@ -2432,7 +2459,7 @@ namespace JeevikaERP.Controllers
                            m.ContactNo, m.Email,
                            COALESCE(m.OpPrincipal, 0) + COALESCE(m.OpInterest, 0) AS OpeningBal
                     FROM {prefix}SocMember m
-                    WHERE m.SocietyId = @sid AND m.IsDeleted = FALSE";
+                    WHERE m.SocietyId = @sid AND COALESCE(m.IsDeleted, 0) = 0";
 
                 if (!string.IsNullOrWhiteSpace(wing) && wing != "ALL")
                 {
@@ -2504,7 +2531,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 string prefix = GetSchemaPrefix(conn);
 
                 using var cmd = conn.CreateCommand();
@@ -2512,7 +2540,7 @@ namespace JeevikaERP.Controllers
                     SELECT CommitteeId, SocietyId, FYId, MemberName, Designation,
                            FromDate, ToDate, ContactNo, Email, IsActive
                     FROM {prefix}SocCommittee
-                    WHERE SocietyId = @sid AND IsActive = TRUE";
+                    WHERE SocietyId = @sid AND COALESCE(IsActive, 1) = 1";
 
                 if (!string.IsNullOrWhiteSpace(designation) && designation != "ALL")
                 {
@@ -2609,7 +2637,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 string prefix = GetSchemaPrefix(conn);
 
                 int effectiveMid = req.MemberId > 0 ? req.MemberId : req.SampleMemberId;
@@ -2637,7 +2666,7 @@ namespace JeevikaERP.Controllers
                         SELECT MemberId, MemName, FlatNo, Wing, Email, ContactNo,
                                COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS OpBal
                         FROM {prefix}SocMember
-                        WHERE SocietyId = @sid AND IsDeleted = FALSE {(effectiveMid > 0 ? "AND MemberId = @mid" : "")}
+                        WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0 {(effectiveMid > 0 ? "AND MemberId = @mid" : "")}
                         ORDER BY MemberId ASC LIMIT 1";
                     AddParam(mCmd, "@sid", req.SocietyId);
                     if (effectiveMid > 0) AddParam(mCmd, "@mid", effectiveMid);
@@ -2787,7 +2816,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 string prefix = GetSchemaPrefix(conn);
 
                 string socName = "HENU CO-OP HOUSING SOCIETY LTD.";
@@ -2806,7 +2836,7 @@ namespace JeevikaERP.Controllers
                 {
                     cCmd.CommandText = cid > 0
                         ? $"SELECT MemberName, Designation, Email, ContactNo FROM {prefix}SocCommittee WHERE SocietyId = @sid AND CommitteeId = @cid"
-                        : $"SELECT MemberName, Designation, Email, ContactNo FROM {prefix}SocCommittee WHERE SocietyId = @sid AND IsActive = TRUE LIMIT 1";
+                        : $"SELECT MemberName, Designation, Email, ContactNo FROM {prefix}SocCommittee WHERE SocietyId = @sid AND COALESCE(IsActive, 1) = 1 LIMIT 1";
                     AddParam(cCmd, "@sid", sid);
                     if (cid > 0) AddParam(cCmd, "@cid", cid);
 
@@ -2905,7 +2935,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2917,7 +2948,7 @@ namespace JeevikaERP.Controllers
                 if (validIds.Count == 0)
                 {
                     using var allCmd = conn.CreateCommand();
-                    allCmd.CommandText = $"SELECT MemberId FROM {prefix}SocMember WHERE (@sid <= 0 OR SocietyId = @sid) AND IsDeleted = FALSE LIMIT 10";
+                    allCmd.CommandText = $"SELECT MemberId FROM {prefix}SocMember WHERE (@sid <= 0 OR SocietyId = @sid) AND COALESCE(IsDeleted, 0) = 0 LIMIT 10";
                     AddParam(allCmd, "@sid", sid);
                     using var rAll = allCmd.ExecuteReader();
                     while (rAll.Read()) validIds.Add(Convert.ToInt32(rAll["MemberId"]));
@@ -3071,7 +3102,8 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, Convert.ToInt32(req.SocietyId) > 0 ? Convert.ToInt32(req.SocietyId) : 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -3083,7 +3115,7 @@ namespace JeevikaERP.Controllers
                 if (validIds.Count == 0)
                 {
                     using var allCmd = conn.CreateCommand();
-                    allCmd.CommandText = $"SELECT CommitteeId FROM {prefix}SocCommittee WHERE (@sid <= 0 OR SocietyId = @sid) AND IsActive = TRUE LIMIT 10";
+                    allCmd.CommandText = $"SELECT CommitteeId FROM {prefix}SocCommittee WHERE (@sid <= 0 OR SocietyId = @sid) AND COALESCE(IsActive, 1) = 1 LIMIT 10";
                     AddParam(allCmd, "@sid", sid);
                     using var rAll = allCmd.ExecuteReader();
                     while (rAll.Read()) validIds.Add(Convert.ToInt32(rAll["CommitteeId"]));
@@ -3255,7 +3287,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -3621,7 +3654,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -3685,7 +3719,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, (societyId > 0 ? societyId : 1), "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -3746,7 +3781,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -3789,7 +3825,8 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                using var conn = SqliteScopeHelper.OpenSociety(mgr, 1, "COMMUNICATION");
                 EnsureCommunicationTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 

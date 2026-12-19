@@ -1,20 +1,18 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — FinancialYearController
-// Provider-agnostic Financial Year Controller (PostgreSQL & SQLite)
-// GET    /api/financial-years?societyId=X  → list FYs
-// GET    /api/financial-years/{id}          → get one FY
+// JEEVIKA ERP v2 — FinancialYearController (3-Tier SQLite)
+// GET    /api/financial-years?societyId=X   → list FYs for society
+// GET    /api/financial-years/{id}          → get single FY
 // POST   /api/financial-years               → create FY
 // PUT    /api/financial-years/{id}          → update FY
-// DELETE /api/financial-years/{id}          → delete FY
-// POST   /api/financial-years/{id}/close    → mark FY as closed
+// DELETE /api/financial-years/{id}          → delete FY (if no txns)
+// POST   /api/financial-years/{id}/close    → close FY
 // ═══════════════════════════════════════════════════════════
 
-using System;
-using System.Collections.Generic;
-using System.Data;
 using System.Data.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.Sqlite;
+using JeevikaERP.Database.Foundation;
 
 namespace JeevikaERP.Controllers
 {
@@ -23,96 +21,6 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class FinancialYearController : ControllerBase
     {
-        private static string GetSchemaPrefix(DbConnection conn)
-        {
-            return conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) ? "jeevika_erp." : "";
-        }
-
-        private static (bool Initialized, string FyCode, string? StoragePath, string? Error) EnsureFyLocalStorage(
-            DbConnection conn, string prefix, int legacySocietyId, string fyLabel, DateTime startDt, DateTime endDt)
-        {
-            var fyCode = JeevikaERP.Database.Foundation.DatabasePathResolver.NormalizeFyCode($"{startDt:yyyy}_{endDt:yy}");
-            try
-            {
-                string? socCode = null;
-                string? socName = null;
-                string? regNo = null;
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = $"SELECT SocietyCode, SocietyName, RegistrationNo FROM {prefix}SocietyInfo WHERE SocietyId = @sid LIMIT 1";
-                    AddParameter(cmd, "@sid", legacySocietyId);
-                    using var r = cmd.ExecuteReader();
-                    if (r.Read())
-                    {
-                        socCode = r.IsDBNull(0) ? null : r.GetString(0).Trim();
-                        socName = r.IsDBNull(1) ? null : r.GetString(1).Trim();
-                        regNo = r.IsDBNull(2) ? null : r.GetString(2).Trim();
-                    }
-                }
-
-                if (string.IsNullOrWhiteSpace(socCode))
-                    return (false, fyCode, null, $"SocietyCode not found for society ID {legacySocietyId}.");
-
-                var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                var regSoc = mgr.Registry.ListSocieties()
-                    .Find(s => string.Equals(s.SocietyCode, socCode, StringComparison.OrdinalIgnoreCase));
-
-                int sqliteSocId;
-                if (regSoc != null)
-                {
-                    sqliteSocId = regSoc.SocietyId;
-                }
-                else
-                {
-                    var initSoc = mgr.RegisterAndInitializeSociety(socCode, socName ?? socCode, regNo);
-                    sqliteSocId = initSoc.SocietyId;
-                }
-
-                var existingFy = mgr.Registry.GetDatabaseEntry(JeevikaERP.Database.Foundation.DatabaseTier.FinancialYear, sqliteSocId, fyCode);
-                string resolvedFyCode;
-                string resolvedDbPath;
-                if (existingFy != null)
-                {
-                    mgr.EnsureExistingFinancialYearStructure(sqliteSocId, fyCode);
-                    resolvedFyCode = fyCode;
-                    resolvedDbPath = existingFy.RelativeDbPath;
-                }
-                else
-                {
-                    var created = mgr.CreateFinancialYearDatabase(
-                        sqliteSocId, fyCode, fyLabel,
-                        startDt.ToString("yyyy-MM-dd"), endDt.ToString("yyyy-MM-dd"), setActive: true);
-                    resolvedFyCode = created.NormalizedFyCode;
-                    resolvedDbPath = created.RelativeDbPath;
-                }
-
-                // Write read-only data.json snapshots into all module & sub-module folders
-                try
-                {
-                    new JeevikaERP.Database.ExportImport.ModuleSnapshotExporter(mgr).ExportAll(sqliteSocId, resolvedFyCode);
-                }
-                catch (Exception snapEx)
-                {
-                    Console.WriteLine($"[FinancialYearController] Snapshot export warning for '{resolvedFyCode}': {snapEx.Message}");
-                }
-
-                return (true, resolvedFyCode, resolvedDbPath, null);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[FinancialYearController] FY local storage initialization failed for '{fyCode}': {ex.Message}");
-                return (false, fyCode, null, ex.Message);
-            }
-        }
-
-        private static void AddParameter(DbCommand cmd, string paramName, object? value)
-        {
-            var p = cmd.CreateParameter();
-            p.ParameterName = paramName;
-            p.Value = value ?? DBNull.Value;
-            cmd.Parameters.Add(p);
-        }
-
         // ── GET /api/financial-years?societyId=X ─────────
         [HttpGet]
         [AllowAnonymous]
@@ -123,18 +31,18 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                if (conn.State != ConnectionState.Open) conn.Open();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedSocId = SqliteScopeHelper.ResolveSocietyId(mgr, societyId);
+                if (mgr.Registry.GetSociety(resolvedSocId) == null)
+                    return Ok(new { success = true, data = new List<object>(), count = 0 });
 
-                string prefix = GetSchemaPrefix(conn);
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    SELECT FYId, SocietyId, FYLabel, FYStart, FYEnd,
-                           IsActive, IsClosed, CreatedAt
-                    FROM {prefix}FinancialYear
-                    WHERE SocietyId = @sid
-                    ORDER BY FYStart DESC";
-                AddParameter(cmd, "@sid", societyId);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, resolvedSocId, "FY_LIST");
+                using var cmd = sConn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT FYId, @sid AS SocietyId, FYCode, FYLabel, FYStart, FYEnd, IsActive, IsClosed
+                    FROM FinancialYearIndex
+                    ORDER BY FYStart DESC;";
+                cmd.Parameters.AddWithValue("@sid", resolvedSocId);
 
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
@@ -150,19 +58,24 @@ namespace JeevikaERP.Controllers
 
         // ── GET /api/financial-years/{id} ────────────────
         [HttpGet("{id:int}")]
-        public IActionResult GetById(int id)
+        public IActionResult GetById(int id, [FromQuery] int societyId = 0)
         {
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                if (conn.State != ConnectionState.Open) conn.Open();
+                var mgr = SqliteScopeHelper.GetManager();
+                var targetSocId = ResolveSocietyForFyId(mgr, societyId, id);
+                if (targetSocId <= 0)
+                    return NotFound(new { success = false, message = "Financial year not found." });
 
-                string prefix = GetSchemaPrefix(conn);
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    SELECT * FROM {prefix}FinancialYear
-                    WHERE FYId = @id LIMIT 1";
-                AddParameter(cmd, "@id", id);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, targetSocId, "FY_GET");
+                using var cmd = sConn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT FYId, @sid AS SocietyId, FYCode, FYLabel, FYStart, FYEnd, IsActive, IsClosed
+                    FROM FinancialYearIndex
+                    WHERE FYId = @id
+                    LIMIT 1;";
+                cmd.Parameters.AddWithValue("@sid", targetSocId);
+                cmd.Parameters.AddWithValue("@id", id);
 
                 using var r = cmd.ExecuteReader();
                 if (!r.Read())
@@ -187,60 +100,34 @@ namespace JeevikaERP.Controllers
             if (model.SocietyId <= 0 || string.IsNullOrWhiteSpace(model.FYLabel))
                 return BadRequest(new { success = false, message = "SocietyId and FYLabel are required." });
 
-            DateTime startDt;
-            if (model.FYStart is DateTime dtS) startDt = dtS;
-            else if (DateTime.TryParse(model.FYStart?.ToString(), out var pS)) startDt = pS;
-            else startDt = new DateTime(2026, 4, 1);
-
-            DateTime endDt;
-            if (model.FYEnd is DateTime dtE) endDt = dtE;
-            else if (DateTime.TryParse(model.FYEnd?.ToString(), out var pE)) endDt = pE;
-            else endDt = new DateTime(2027, 3, 31);
+            DateTime startDt = ParseDate(model.FYStart, new DateTime(2026, 4, 1));
+            DateTime endDt = ParseDate(model.FYEnd, new DateTime(2027, 3, 31));
 
             if (startDt >= endDt)
                 return BadRequest(new { success = false, message = "FY End date must be after FY Start date." });
 
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                if (conn.State != ConnectionState.Open) conn.Open();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedSocId = SqliteScopeHelper.ResolveSocietyId(mgr, model.SocietyId);
+                if (mgr.Registry.GetSociety(resolvedSocId) == null)
+                    return BadRequest(new { success = false, message = $"Selected society (ID: {model.SocietyId}) does not exist." });
 
-                string prefix = GetSchemaPrefix(conn);
+                var labelTrim = model.FYLabel.Trim();
+                var fyCode = DatabasePathResolver.NormalizeFyCode($"{startDt:yyyy}_{endDt:yy}");
 
-                // 1. Verify society exists
-                using (var checkSoc = conn.CreateCommand())
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, resolvedSocId, "FY_CREATE_CHECK"))
+                using (var checkDup = sConn.CreateCommand())
                 {
-                    checkSoc.CommandText = $"SELECT COUNT(*) FROM {prefix}SocietyInfo WHERE SocietyId = @sid";
-                    AddParameter(checkSoc, "@sid", model.SocietyId);
-                    var socCount = Convert.ToInt64(checkSoc.ExecuteScalar() ?? 0L);
-                    if (socCount == 0)
-                        return BadRequest(new { success = false, message = $"Selected society (ID: {model.SocietyId}) does not exist." });
-                }
-
-                bool isPostgres = prefix.Length > 0;
-
-                // 2. Duplicate Check: Ensure financial year doesn't already exist for this society
-                using (var checkDup = conn.CreateCommand())
-                {
-                    if (isPostgres)
-                    {
-                        checkDup.CommandText = $@"
-                            SELECT COUNT(*) FROM {prefix}FinancialYear 
-                            WHERE SocietyId = @sid 
-                              AND (UPPER(FYLabel) = @label OR (FYStart = @start::date AND FYEnd = @end::date))";
-                    }
-                    else
-                    {
-                        checkDup.CommandText = $@"
-                            SELECT COUNT(*) FROM FinancialYear 
-                            WHERE SocietyId = @sid 
-                              AND (UPPER(FYLabel) = @label OR (FYStart = @start AND FYEnd = @end))";
-                    }
-
-                    AddParameter(checkDup, "@sid", model.SocietyId);
-                    AddParameter(checkDup, "@label", model.FYLabel.Trim().ToUpperInvariant());
-                    AddParameter(checkDup, "@start", startDt.ToString("yyyy-MM-dd"));
-                    AddParameter(checkDup, "@end", endDt.ToString("yyyy-MM-dd"));
+                    checkDup.CommandText = @"
+                        SELECT COUNT(*) FROM FinancialYearIndex
+                        WHERE UPPER(FYLabel) = @label
+                           OR UPPER(FYCode) = @code
+                           OR (FYStart = @start AND FYEnd = @end);";
+                    checkDup.Parameters.AddWithValue("@label", labelTrim.ToUpperInvariant());
+                    checkDup.Parameters.AddWithValue("@code", fyCode.ToUpperInvariant());
+                    checkDup.Parameters.AddWithValue("@start", startDt.ToString("yyyy-MM-dd"));
+                    checkDup.Parameters.AddWithValue("@end", endDt.ToString("yyyy-MM-dd"));
 
                     var dupCount = Convert.ToInt64(checkDup.ExecuteScalar() ?? 0L);
                     if (dupCount > 0)
@@ -253,85 +140,54 @@ namespace JeevikaERP.Controllers
                     }
                 }
 
-                // 3. Insert new Financial Year (Provider-specific SQL)
-                using var insertCmd = conn.CreateCommand();
+                var created = mgr.CreateFinancialYearDatabase(
+                    resolvedSocId, fyCode, labelTrim,
+                    startDt.ToString("yyyy-MM-dd"), endDt.ToString("yyyy-MM-dd"),
+                    setActive: model.IsActive);
 
-                if (isPostgres)
+                try
                 {
-                    insertCmd.CommandText = $@"
-                        INSERT INTO {prefix}FinancialYear
-                            (SocietyId, FYLabel, FYStart, FYEnd, IsActive, IsClosed, CreatedAt)
-                        VALUES
-                            (@sid, @label, @start::date, @end::date, TRUE, FALSE, NOW())
-                        RETURNING FYId";
-                    AddParameter(insertCmd, "@sid", model.SocietyId);
-                    AddParameter(insertCmd, "@label", model.FYLabel.Trim());
-                    AddParameter(insertCmd, "@start", startDt.ToString("yyyy-MM-dd"));
-                    AddParameter(insertCmd, "@end", endDt.ToString("yyyy-MM-dd"));
-
-                    var newId = Convert.ToInt32(insertCmd.ExecuteScalar());
-                    var (storageInitialized, fyCodeCreated, storagePath, storageError) = EnsureFyLocalStorage(conn, prefix, model.SocietyId, model.FYLabel.Trim(), startDt, endDt);
-                    return Ok(new
-                    {
-                        success = true,
-                        message = storageInitialized
-                            ? "Financial year created and local storage initialized successfully."
-                            : $"Financial year created, but local storage initialization failed: {storageError}",
-                        fYId = newId,
-                        storageInitialized,
-                        storageError,
-                        data = new
-                        {
-                            fYId = newId,
-                            societyId = model.SocietyId,
-                            fYLabel = model.FYLabel.Trim(),
-                            fYCode = fyCodeCreated,
-                            fYStart = startDt.ToString("yyyy-MM-dd"),
-                            fYEnd = endDt.ToString("yyyy-MM-dd"),
-                            storagePath,
-                            isActive = true,
-                            isClosed = false
-                        }
-                    });
+                    using var fyConn = SqliteScopeHelper.OpenFy(mgr, resolvedSocId, created.NormalizedFyCode, "FY_SEED_DEFAULTS");
+                    GroupController.EnsureDefaultGroups(fyConn);
+                    AccountController.EnsureDefaultAccounts(fyConn);
+                    BillTypeController.EnsureDefaultBillTypes(fyConn);
                 }
-                else
+                catch (Exception seedEx)
                 {
-                    insertCmd.CommandText = $@"
-                        INSERT INTO FinancialYear
-                            (SocietyId, FYLabel, FYStart, FYEnd, IsActive, IsClosed, CreatedAt)
-                        VALUES
-                            (@sid, @label, @start, @end, 1, 0, CURRENT_TIMESTAMP);
-                        SELECT last_insert_rowid();";
-                    AddParameter(insertCmd, "@sid", model.SocietyId);
-                    AddParameter(insertCmd, "@label", model.FYLabel.Trim());
-                    AddParameter(insertCmd, "@start", startDt.ToString("yyyy-MM-dd"));
-                    AddParameter(insertCmd, "@end", endDt.ToString("yyyy-MM-dd"));
-
-                    var newId = Convert.ToInt32(insertCmd.ExecuteScalar());
-                    var (storageInitialized, fyCodeCreated, storagePath, storageError) = EnsureFyLocalStorage(conn, prefix, model.SocietyId, model.FYLabel.Trim(), startDt, endDt);
-                    return Ok(new
-                    {
-                        success = true,
-                        message = storageInitialized
-                            ? "Financial year created and local storage initialized successfully."
-                            : $"Financial year created, but local storage initialization failed: {storageError}",
-                        fYId = newId,
-                        storageInitialized,
-                        storageError,
-                        data = new
-                        {
-                            fYId = newId,
-                            societyId = model.SocietyId,
-                            fYLabel = model.FYLabel.Trim(),
-                            fYCode = fyCodeCreated,
-                            fYStart = startDt.ToString("yyyy-MM-dd"),
-                            fYEnd = endDt.ToString("yyyy-MM-dd"),
-                            storagePath,
-                            isActive = true,
-                            isClosed = false
-                        }
-                    });
+                    Console.WriteLine($"[FinancialYearController] Default seed warning for '{created.NormalizedFyCode}': {seedEx.Message}");
                 }
+
+                int newId = 0;
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, resolvedSocId, "FY_CREATE_READ"))
+                using (var idCmd = sConn.CreateCommand())
+                {
+                    idCmd.CommandText = "SELECT FYId FROM FinancialYearIndex WHERE FYCode = @code LIMIT 1;";
+                    idCmd.Parameters.AddWithValue("@code", created.NormalizedFyCode);
+                    var res = idCmd.ExecuteScalar();
+                    if (res != null && res != DBNull.Value) newId = Convert.ToInt32(res);
+                }
+
+                SqliteScopeHelper.NotifyCommitted(mgr, resolvedSocId, created.NormalizedFyCode, "SOCIETY_CORE", "FinancialYearIndex", newId.ToString(), "CREATE");
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Financial year created and local storage initialized successfully.",
+                    fYId = newId,
+                    storageInitialized = true,
+                    data = new
+                    {
+                        fYId = newId,
+                        societyId = resolvedSocId,
+                        fYLabel = labelTrim,
+                        fYCode = created.NormalizedFyCode,
+                        fYStart = startDt.ToString("yyyy-MM-dd"),
+                        fYEnd = endDt.ToString("yyyy-MM-dd"),
+                        storagePath = created.RelativeDbPath,
+                        isActive = model.IsActive,
+                        isClosed = false
+                    }
+                });
             }
             catch (Exception ex)
             {
@@ -339,59 +195,40 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        private static DateTime ParseDate(object? raw, DateTime fallback)
-        {
-            if (raw is DateTime dt) return dt;
-            if (raw != null && DateTime.TryParse(raw.ToString(), out var parsed)) return parsed;
-            return fallback;
-        }
-
         // ── PUT /api/financial-years/{id} ────────────────
         [HttpPut("{id:int}")]
-        public IActionResult Update(int id, [FromBody] FYModel model)
+        public IActionResult Update(int id, [FromBody] FYModel model, [FromQuery] int societyId = 0)
         {
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                if (conn.State != ConnectionState.Open) conn.Open();
+                var mgr = SqliteScopeHelper.GetManager();
+                var targetSocId = ResolveSocietyForFyId(mgr, societyId > 0 ? societyId : model.SocietyId, id);
+                if (targetSocId <= 0)
+                    return NotFound(new { success = false, message = "Financial year not found or is closed." });
 
                 DateTime startDt = ParseDate(model.FYStart, new DateTime(2026, 4, 1));
                 DateTime endDt = ParseDate(model.FYEnd, new DateTime(2027, 3, 31));
 
-                string prefix = GetSchemaPrefix(conn);
-                bool isPostgres = prefix.Length > 0;
-                using var cmd = conn.CreateCommand();
-                if (isPostgres)
-                {
-                    cmd.CommandText = $@"
-                        UPDATE {prefix}FinancialYear
-                        SET FYLabel  = @label,
-                            FYStart  = @start::date,
-                            FYEnd    = @end::date,
-                            IsActive = @active
-                        WHERE FYId = @id AND (IsClosed = FALSE OR IsClosed = 0)";
-                }
-                else
-                {
-                    cmd.CommandText = $@"
-                        UPDATE FinancialYear
-                        SET FYLabel  = @label,
-                            FYStart  = @start,
-                            FYEnd    = @end,
-                            IsActive = @active
-                        WHERE FYId = @id AND (IsClosed = 0)";
-                }
-
-                AddParameter(cmd, "@label", model.FYLabel?.Trim() ?? "");
-                AddParameter(cmd, "@start", startDt.ToString("yyyy-MM-dd"));
-                AddParameter(cmd, "@end", endDt.ToString("yyyy-MM-dd"));
-                AddParameter(cmd, "@active", model.IsActive ? 1 : 0);
-                AddParameter(cmd, "@id", id);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, targetSocId, "FY_UPDATE");
+                using var cmd = sConn.CreateCommand();
+                cmd.CommandText = @"
+                    UPDATE FinancialYearIndex
+                    SET FYLabel  = @label,
+                        FYStart  = @start,
+                        FYEnd    = @end,
+                        IsActive = @active
+                    WHERE FYId = @id AND COALESCE(IsClosed, 0) = 0;";
+                cmd.Parameters.AddWithValue("@label", model.FYLabel?.Trim() ?? "");
+                cmd.Parameters.AddWithValue("@start", startDt.ToString("yyyy-MM-dd"));
+                cmd.Parameters.AddWithValue("@end", endDt.ToString("yyyy-MM-dd"));
+                cmd.Parameters.AddWithValue("@active", model.IsActive ? 1 : 0);
+                cmd.Parameters.AddWithValue("@id", id);
 
                 var rows = cmd.ExecuteNonQuery();
                 if (rows == 0)
                     return NotFound(new { success = false, message = "Financial year not found or is closed." });
 
+                SqliteScopeHelper.NotifyCommitted(mgr, targetSocId, null, "SOCIETY_CORE", "FinancialYearIndex", id.ToString(), "UPDATE");
                 return Ok(new { success = true, message = "Financial year updated." });
             }
             catch (Exception ex)
@@ -402,37 +239,51 @@ namespace JeevikaERP.Controllers
 
         // ── DELETE /api/financial-years/{id} ─────────────
         [HttpDelete("{id:int}")]
-        public IActionResult Delete(int id)
+        public IActionResult Delete(int id, [FromQuery] int societyId = 0)
         {
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                if (conn.State != ConnectionState.Open) conn.Open();
-
-                string prefix = GetSchemaPrefix(conn);
-
-                // Check if any transactions exist for this FY
-                using var checkCmd = conn.CreateCommand();
-                checkCmd.CommandText = $@"
-                    SELECT COUNT(*) FROM {prefix}SocVoucherHeader
-                    WHERE FYId = @id";
-                AddParameter(checkCmd, "@id", id);
-                var count = Convert.ToInt64(checkCmd.ExecuteScalar() ?? 0L);
-
-                if (count > 0)
-                    return Conflict(new
-                    {
-                        success = false,
-                        message = $"Cannot delete: {count} transactions exist for this financial year."
-                    });
-
-                using var delCmd = conn.CreateCommand();
-                delCmd.CommandText = $"DELETE FROM {prefix}FinancialYear WHERE FYId = @id AND (IsClosed = FALSE OR IsClosed = 0)";
-                AddParameter(delCmd, "@id", id);
-
-                var rows = delCmd.ExecuteNonQuery();
-                if (rows == 0)
+                var mgr = SqliteScopeHelper.GetManager();
+                var targetSocId = ResolveSocietyForFyId(mgr, societyId, id);
+                if (targetSocId <= 0)
                     return NotFound(new { success = false, message = "Financial year not found or is closed." });
+
+                string? fyCode = null;
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, targetSocId, "FY_DELETE_CHECK"))
+                using (var fCmd = sConn.CreateCommand())
+                {
+                    fCmd.CommandText = "SELECT FYCode FROM FinancialYearIndex WHERE FYId = @id AND COALESCE(IsClosed, 0) = 0 LIMIT 1;";
+                    fCmd.Parameters.AddWithValue("@id", id);
+                    fyCode = fCmd.ExecuteScalar()?.ToString();
+                }
+
+                if (string.IsNullOrWhiteSpace(fyCode))
+                    return NotFound(new { success = false, message = "Financial year not found or is closed." });
+
+                try
+                {
+                    using var fyConn = SqliteScopeHelper.OpenFy(mgr, targetSocId, fyCode, "FY_DELETE_TX_CHECK");
+                    using var checkCmd = fyConn.CreateCommand();
+                    checkCmd.CommandText = "SELECT COUNT(*) FROM SocVoucherHeader WHERE UPPER(COALESCE(Status, '')) != 'DELETED';";
+                    var count = Convert.ToInt64(checkCmd.ExecuteScalar() ?? 0L);
+                    if (count > 0)
+                        return Conflict(new
+                        {
+                            success = false,
+                            message = $"Cannot delete: {count} transactions exist for this financial year."
+                        });
+                }
+                catch { }
+
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, targetSocId, "FY_DELETE"))
+                using (var delCmd = sConn.CreateCommand())
+                {
+                    delCmd.CommandText = "DELETE FROM FinancialYearIndex WHERE FYId = @id AND COALESCE(IsClosed, 0) = 0;";
+                    delCmd.Parameters.AddWithValue("@id", id);
+                    var rows = delCmd.ExecuteNonQuery();
+                    if (rows == 0)
+                        return NotFound(new { success = false, message = "Financial year not found or is closed." });
+                }
 
                 return Ok(new { success = true, message = "Financial year deleted." });
             }
@@ -444,25 +295,28 @@ namespace JeevikaERP.Controllers
 
         // ── POST /api/financial-years/{id}/close ─────────
         [HttpPost("{id:int}/close")]
-        public IActionResult Close(int id)
+        public IActionResult Close(int id, [FromQuery] int societyId = 0)
         {
             try
             {
-                using var conn = DbHelper.GetDbConnection();
-                if (conn.State != ConnectionState.Open) conn.Open();
+                var mgr = SqliteScopeHelper.GetManager();
+                var targetSocId = ResolveSocietyForFyId(mgr, societyId, id);
+                if (targetSocId <= 0)
+                    return NotFound(new { success = false, message = "Financial year not found." });
 
-                string prefix = GetSchemaPrefix(conn);
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = $@"
-                    UPDATE {prefix}FinancialYear
-                    SET IsClosed = TRUE, IsActive = FALSE
-                    WHERE FYId = @id";
-                AddParameter(cmd, "@id", id);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, targetSocId, "FY_CLOSE");
+                using var cmd = sConn.CreateCommand();
+                cmd.CommandText = @"
+                    UPDATE FinancialYearIndex
+                    SET IsClosed = 1, IsActive = 0
+                    WHERE FYId = @id;";
+                cmd.Parameters.AddWithValue("@id", id);
 
                 var rows = cmd.ExecuteNonQuery();
                 if (rows == 0)
                     return NotFound(new { success = false, message = "Financial year not found." });
 
+                SqliteScopeHelper.NotifyCommitted(mgr, targetSocId, null, "SOCIETY_CORE", "FinancialYearIndex", id.ToString(), "UPDATE");
                 return Ok(new { success = true, message = "Financial year closed successfully." });
             }
             catch (Exception ex)
@@ -471,45 +325,64 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── Helper: Map reader → object ───────────────────
+        private static int ResolveSocietyForFyId(DatabaseManager mgr, int societyId, int fyId)
+        {
+            if (societyId > 0)
+                return SqliteScopeHelper.ResolveSocietyId(mgr, societyId);
+
+            foreach (var soc in mgr.Registry.ListSocieties())
+            {
+                try
+                {
+                    using var sConn = SqliteScopeHelper.OpenSociety(mgr, soc.SocietyId, "FY_RESOLVE_SOC");
+                    using var cmd = sConn.CreateCommand();
+                    cmd.CommandText = "SELECT 1 FROM FinancialYearIndex WHERE FYId = @id LIMIT 1;";
+                    cmd.Parameters.AddWithValue("@id", fyId);
+                    if (cmd.ExecuteScalar() != null)
+                        return soc.SocietyId;
+                }
+                catch { }
+            }
+            return 0;
+        }
+
+        private static DateTime ParseDate(object? raw, DateTime fallback)
+        {
+            if (raw is DateTime dt) return dt;
+            if (raw != null && DateTime.TryParse(raw.ToString(), out var parsed)) return parsed;
+            return fallback;
+        }
+
         private static object MapFY(DbDataReader r)
         {
             var rawStart = r["FYStart"];
             var rawEnd = r["FYEnd"];
-            string? fYStart = null;
-            string? fYEnd = null;
-
-            if (rawStart != DBNull.Value && rawStart != null)
-            {
-                if (rawStart is DateTime dt) fYStart = dt.ToString("yyyy-MM-dd");
-                else fYStart = rawStart.ToString();
-            }
-
-            if (rawEnd != DBNull.Value && rawEnd != null)
-            {
-                if (rawEnd is DateTime dt) fYEnd = dt.ToString("yyyy-MM-dd");
-                else fYEnd = rawEnd.ToString();
-            }
+            string? fYStart = rawStart != DBNull.Value && rawStart != null
+                ? (rawStart is DateTime dtS ? dtS.ToString("yyyy-MM-dd") : rawStart.ToString())
+                : null;
+            string? fYEnd = rawEnd != DBNull.Value && rawEnd != null
+                ? (rawEnd is DateTime dtE ? dtE.ToString("yyyy-MM-dd") : rawEnd.ToString())
+                : null;
 
             var rawActive = r["IsActive"];
-            bool isActive = true;
-            if (rawActive is bool bActive) isActive = bActive;
-            else if (rawActive != null && rawActive != DBNull.Value) isActive = Convert.ToInt32(rawActive) == 1;
+            bool isActive = rawActive is bool bActive ? bActive : (rawActive != null && rawActive != DBNull.Value && Convert.ToInt32(rawActive) == 1);
 
             var rawClosed = r["IsClosed"];
-            bool isClosed = false;
-            if (rawClosed is bool bClosed) isClosed = bClosed;
-            else if (rawClosed != null && rawClosed != DBNull.Value) isClosed = Convert.ToInt32(rawClosed) == 1;
+            bool isClosed = rawClosed is bool bClosed ? bClosed : (rawClosed != null && rawClosed != DBNull.Value && Convert.ToInt32(rawClosed) == 1);
+
+            string? fyCode = null;
+            try { fyCode = r["FYCode"]?.ToString(); } catch { }
 
             return new
             {
                 fYId = Convert.ToInt32(r["FYId"]),
                 societyId = Convert.ToInt32(r["SocietyId"]),
+                fYCode = fyCode,
                 fYLabel = r["FYLabel"]?.ToString() ?? "",
-                fYStart = fYStart,
-                fYEnd = fYEnd,
-                isActive = isActive,
-                isClosed = isClosed
+                fYStart,
+                fYEnd,
+                isActive,
+                isClosed
             };
         }
     }

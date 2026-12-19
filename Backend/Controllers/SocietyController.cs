@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-// JEEVIKA ERP v2 — SocietyController
+// JEEVIKA ERP v2 — SocietyController (3-Tier SQLite)
 // GET    /api/societies        → list all societies
 // GET    /api/societies/{id}   → get one society by ID
 // POST   /api/societies        → create society
@@ -7,9 +7,12 @@
 // DELETE /api/societies/{id}   → soft-delete society
 // ═══════════════════════════════════════════════════════════
 
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Npgsql;
+using Microsoft.Data.Sqlite;
+using JeevikaERP.Database.Foundation;
 
 namespace JeevikaERP.Controllers
 {
@@ -18,6 +21,8 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class SocietyController : ControllerBase
     {
+        private const string ProfileConfigKey = "SOCIETY_PROFILE_JSON";
+
         // ── GET /api/societies ────────────────────────────
         [HttpGet]
         [AllowAnonymous]
@@ -25,32 +30,47 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd  = conn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT SocietyId, SocietyCode, SocietyName, SocMarName,
-                           StartingYear, Address, City, Pincode, Phone, Email,
-                           RegistrationNo, PANNumber, TAN, PTNo, UIDNumber,
-                           AreaType, AreaCategory, AreaUnit,
-                           GSTApplicable, GSTNumber, HSNCode, CGSTCode, SGSTCode,
-                           CGSTPct, SGSTPct, IntDuesGST, ExemptLimit, ExemptAmount,
-                           ChairmanName, SecretaryName, TreasurerName,
-                           HonChairman, HonSecretary, HonTreasurer,
-                           ContactName1, ContactPhone1, ContactEmail1,
-                           ContactName2, ContactPhone2, ContactEmail2,
-                           CommWhatsApp, CommSMS, CommRCS, CommEmail, CommNotification,
-                           BankName, BankAccountNo, BankBranch, IFSCCode,
-                           LogoPath, IsActive, CreatedAt, UpdatedAt
-                    FROM jeevika_erp.SocietyInfo
-                    WHERE IsActive = TRUE
-                    ORDER BY SocietyName";
+                var mgr = SqliteScopeHelper.GetManager();
+                var list = new List<(string Name, object Item)>();
 
-                var list = new List<object>();
-                using var reader = cmd.ExecuteReader();
-                while (reader.Read())
-                    list.Add(MapSociety(reader));
+                using var sysConn = SqliteScopeHelper.OpenGlobal(mgr, "SOCIETY_LIST");
+                var activeIds = new List<int>();
+                using (var sysCmd = sysConn.CreateCommand())
+                {
+                    sysCmd.CommandText = @"
+                        SELECT SocietyId
+                        FROM SocietyRegistry
+                        WHERE IsActive = 1 AND UPPER(COALESCE(Status, 'READY')) != 'DELETED'
+                        ORDER BY SocietyName;";
+                    using var sr = sysCmd.ExecuteReader();
+                    while (sr.Read())
+                        activeIds.Add(Convert.ToInt32(sr[0]));
+                }
 
-                return Ok(new { success = true, data = list, count = list.Count });
+                foreach (var sid in activeIds)
+                {
+                    try
+                    {
+                        using var socConn = SqliteScopeHelper.OpenSociety(mgr, sid, "SOCIETY_LIST_READ");
+                        var mapped = ReadSocietyFromSqlite(socConn, sid);
+                        if (mapped != null)
+                        {
+                            var nameProp = mapped.GetType().GetProperty("societyName")?.GetValue(mapped)?.ToString() ?? "";
+                            list.Add((nameProp, mapped));
+                        }
+                    }
+                    catch (Exception exSoc)
+                    {
+                        Console.WriteLine($"[SocietyController] Skipping society {sid} in GetAll: {exSoc.Message}");
+                    }
+                }
+
+                var ordered = list
+                    .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(x => x.Item)
+                    .ToList();
+
+                return Ok(new { success = true, data = ordered, count = ordered.Count });
             }
             catch (Exception ex)
             {
@@ -64,19 +84,17 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var cmd  = conn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT * FROM jeevika_erp.SocietyInfo
-                    WHERE SocietyId = @id AND IsActive = TRUE
-                    LIMIT 1";
-                cmd.Parameters.AddWithValue("@id", id);
-
-                using var reader = cmd.ExecuteReader();
-                if (!reader.Read())
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedId = SqliteScopeHelper.ResolveSocietyId(mgr, id);
+                if (mgr.Registry.GetSociety(resolvedId) == null)
                     return NotFound(new { success = false, message = "Society not found." });
 
-                return Ok(new { success = true, data = MapSociety(reader) });
+                using var socConn = SqliteScopeHelper.OpenSociety(mgr, resolvedId, "SOCIETY_GET");
+                var mapped = ReadSocietyFromSqlite(socConn, resolvedId);
+                if (mapped == null)
+                    return NotFound(new { success = false, message = "Society not found." });
+
+                return Ok(new { success = true, data = mapped });
             }
             catch (Exception ex)
             {
@@ -84,7 +102,6 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── POST /api/societies ───────────────────────────
         // ── POST /api/societies ───────────────────────────
         [HttpPost]
         public IActionResult Create([FromBody] SocietyModel model)
@@ -94,219 +111,120 @@ namespace JeevikaERP.Controllers
                 return BadRequest(new { success = false, message = "Society Code and Name are required." });
 
             var codeTrim = model.SocietyCode.Trim();
+            var nameTrim = model.SocietyName.Trim();
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
 
-                // 1. Check if an ACTIVE society already exists with this code
-                using (var checkActive = conn.CreateCommand())
+                using (var sysConn = SqliteScopeHelper.OpenGlobal(mgr, "SOCIETY_CREATE_CHECK"))
+                using (var chk = sysConn.CreateCommand())
                 {
-                    checkActive.CommandText = "SELECT SocietyId FROM jeevika_erp.SocietyInfo WHERE UPPER(TRIM(SocietyCode)) = UPPER(TRIM(@code)) AND IsActive = TRUE LIMIT 1";
-                    checkActive.Parameters.AddWithValue("@code", codeTrim);
-                    var existingActive = checkActive.ExecuteScalar();
-                    if (existingActive != null)
-                    {
+                    chk.CommandText = @"
+                        SELECT SocietyId
+                        FROM SocietyRegistry
+                        WHERE UPPER(TRIM(SocietyCode)) = UPPER(TRIM(@code))
+                          AND IsActive = 1
+                          AND UPPER(COALESCE(Status, 'READY')) != 'DELETED'
+                        LIMIT 1;";
+                    chk.Parameters.AddWithValue("@code", codeTrim);
+                    if (chk.ExecuteScalar() != null)
                         return Conflict(new { success = false, message = "Society code already exists." });
-                    }
                 }
 
-                // 2. Clean up any inactive zombie records with this code so they never block creation
-                using (var checkInactive = conn.CreateCommand())
+                var init = mgr.RegisterAndInitializeSociety(codeTrim, nameTrim, model.RegistrationNo);
+                int newId = init.SocietyId;
+                string storageFolder = init.RelativeFolderPath;
+
+                using (var socConn = SqliteScopeHelper.OpenSociety(mgr, newId, "SOCIETY_CREATE_WRITE"))
                 {
-                    checkInactive.CommandText = "SELECT SocietyId FROM jeevika_erp.SocietyInfo WHERE UPPER(TRIM(SocietyCode)) = UPPER(TRIM(@code)) AND IsActive = FALSE";
-                    checkInactive.Parameters.AddWithValue("@code", codeTrim);
-                    var inactiveIds = new List<int>();
-                    using (var reader = checkInactive.ExecuteReader())
-                    {
-                        while (reader.Read())
-                            inactiveIds.Add(Convert.ToInt32(reader[0]));
-                    }
-                    foreach (var oldId in inactiveIds)
-                    {
-                        HardDeleteSociety(conn, oldId);
-                    }
+                    UpsertSocietyInfoAndConfig(socConn, newId, model, codeTrim, nameTrim);
                 }
-
-                using var cmd  = conn.CreateCommand();
-                cmd.CommandText = @"
-                    INSERT INTO jeevika_erp.SocietyInfo
-                        (SocietyCode, SocietyName, SocMarName,
-                         StartingYear, Address, City, Pincode, Phone, Email,
-                         RegistrationNo, PANNumber, TAN, PTNo, UIDNumber,
-                         AreaType, AreaCategory, AreaUnit,
-                         GSTApplicable, GSTNumber, HSNCode, CGSTCode, SGSTCode,
-                         CGSTPct, SGSTPct, IntDuesGST, ExemptLimit, ExemptAmount,
-                         ChairmanName, SecretaryName, TreasurerName,
-                         HonChairman, HonSecretary, HonTreasurer,
-                         ContactName1, ContactPhone1, ContactEmail1,
-                         ContactName2, ContactPhone2, ContactEmail2,
-                         CommWhatsApp, CommSMS, CommRCS, CommEmail, CommNotification,
-                         BankName, BankAccountNo, BankBranch, IFSCCode,
-                         IsActive, CreatedAt, UpdatedAt)
-                    VALUES
-                        (@code, @name, @marname,
-                         @startyear, @addr, @city, @pin, @phone, @email,
-                         @regno, @pan, @tan, @ptno, @uid,
-                         @areatype, @areacat, @areaunit,
-                         @gstapp, @gstno, @hsn, @cgstcode, @sgstcode,
-                         @cgstpct, @sgstpct, @intdues, @exemptlimit, @exemptamt,
-                         @chair, @sec, @trea, @honchair, @honsec, @hontrea,
-                         @cn1, @cp1, @ce1, @cn2, @cp2, @ce2,
-                         @cwa, @csms, @crcs, @cemail, @cnotif,
-                         @bank, @bankno, @branch, @ifsc,
-                         TRUE, NOW(), NOW())
-                    RETURNING SocietyId";
-
-                AddParams(cmd, model);
-                var newId = Convert.ToInt32(cmd.ExecuteScalar());
 
                 // Auto-create user's selected Starting Financial Year for this new society
-                string? createdFyLabel = null;
-                DateTime? createdFyStart = null;
-                DateTime? createdFyEnd = null;
+                bool fyStorageInitialized = false;
+                string? fyStorageCode = null;
                 object? createdActiveFy = null;
+
                 if (!string.IsNullOrWhiteSpace(model.StartingYear))
                 {
                     var fyLabel = model.StartingYear.Trim();
                     DateTime fyStart = new DateTime(DateTime.Now.Year, 4, 1);
-                    DateTime fyEnd   = new DateTime(DateTime.Now.Year + 1, 3, 31);
+                    DateTime fyEnd = new DateTime(DateTime.Now.Year + 1, 3, 31);
 
-                    var match = System.Text.RegularExpressions.Regex.Match(fyLabel, @"^(\d{4})");
+                    var match = Regex.Match(fyLabel, @"^(\d{4})");
                     if (match.Success && int.TryParse(match.Groups[1].Value, out int startYr))
                     {
                         fyStart = new DateTime(startYr, 4, 1);
-                        fyEnd   = new DateTime(startYr + 1, 3, 31);
+                        fyEnd = new DateTime(startYr + 1, 3, 31);
                     }
 
-                    using var fyCmd = conn.CreateCommand();
-                    fyCmd.CommandText = @"
-                        INSERT INTO jeevika_erp.FinancialYear
-                            (SocietyId, FYLabel, FYStart, FYEnd, IsActive, IsClosed, CreatedAt)
-                        VALUES
-                            (@sid, @label, @start, @end, TRUE, FALSE, NOW())
-                        ON CONFLICT (SocietyId, FYLabel) DO NOTHING";
-                    fyCmd.Parameters.AddWithValue("@sid",   newId);
-                    fyCmd.Parameters.AddWithValue("@label", fyLabel);
-                    fyCmd.Parameters.AddWithValue("@start", fyStart);
-                    fyCmd.Parameters.AddWithValue("@end",   fyEnd);
-                    fyCmd.ExecuteNonQuery();
-
-                    createdFyLabel = fyLabel;
-                    createdFyStart = fyStart;
-                    createdFyEnd   = fyEnd;
-
-                    using var getFyCmd = conn.CreateCommand();
-                    getFyCmd.CommandText = "SELECT FYId, FYLabel, FYStart, FYEnd FROM jeevika_erp.FinancialYear WHERE SocietyId = @sid AND FYLabel = @label LIMIT 1";
-                    getFyCmd.Parameters.AddWithValue("@sid", newId);
-                    getFyCmd.Parameters.AddWithValue("@label", fyLabel);
-                    using var rFy = getFyCmd.ExecuteReader();
-                    if (rFy.Read())
+                    var normFy = DatabasePathResolver.NormalizeFyCode($"{fyStart:yyyy}_{fyEnd:yy}");
+                    var existingFy = mgr.Registry.GetDatabaseEntry(DatabaseTier.FinancialYear, newId, normFy);
+                    if (existingFy != null)
                     {
-                        createdActiveFy = new
-                        {
-                            fYId = Convert.ToInt32(rFy["FYId"]),
-                            fYLabel = rFy["FYLabel"].ToString() ?? fyLabel,
-                            fYStart = ((DateTime)rFy["FYStart"]).ToString("yyyy-MM-dd"),
-                            fYEnd = ((DateTime)rFy["FYEnd"]).ToString("yyyy-MM-dd")
-                        };
-                    }
-                }
-
-                // Auto-seed independent default Groups & Accounts for this new society with 0 balances
-                try
-                {
-                    GroupController.EnsureDefaultGroups(conn, newId);
-                    AccountController.EnsureDefaultAccounts(conn, newId);
-                }
-                catch { }
-
-                // Auto-initialize 3-tier SQLite Society Core storage, starting FY database, folder hierarchy & metadata
-                bool storageInitialized = false;
-                bool fyStorageInitialized = false;
-                string? storageFolder = null;
-                string? fyStorageCode = null;
-                string? storageError = null;
-                try
-                {
-                    var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                    var existing = mgr.Registry.ListSocieties()
-                        .FirstOrDefault(s => string.Equals(s.SocietyCode, codeTrim, StringComparison.OrdinalIgnoreCase));
-                    int sqliteSocId;
-                    if (existing != null)
-                    {
-                        mgr.EnsureExistingSocietyStructure(existing.SocietyId);
-                        sqliteSocId = existing.SocietyId;
-                        storageFolder = existing.RelativeFolderPath;
-                        storageInitialized = true;
+                        mgr.EnsureExistingFinancialYearStructure(newId, normFy);
+                        fyStorageCode = normFy;
+                        fyStorageInitialized = true;
                     }
                     else
                     {
-                        var init = mgr.RegisterAndInitializeSociety(codeTrim, model.SocietyName.Trim(), model.RegistrationNo);
-                        sqliteSocId = init.SocietyId;
-                        storageFolder = init.RelativeFolderPath;
-                        storageInitialized = true;
+                        var fyInit = mgr.CreateFinancialYearDatabase(
+                            newId, normFy, fyLabel,
+                            fyStart.ToString("yyyy-MM-dd"),
+                            fyEnd.ToString("yyyy-MM-dd"),
+                            setActive: true);
+                        fyStorageCode = fyInit.NormalizedFyCode;
+                        fyStorageInitialized = true;
                     }
 
-                    // Ensure Starting Financial Year DB and all module/sub-module folders are created immediately
-                    if (!string.IsNullOrWhiteSpace(createdFyLabel) && createdFyStart.HasValue && createdFyEnd.HasValue)
-                    {
-                        var normFy = JeevikaERP.Database.Foundation.DatabasePathResolver.NormalizeFyCode(
-                            $"{createdFyStart.Value:yyyy}_{createdFyEnd.Value:yy}");
-                        var existingFy = mgr.Registry.GetDatabaseEntry(
-                            JeevikaERP.Database.Foundation.DatabaseTier.FinancialYear, sqliteSocId, normFy);
-                        if (existingFy != null)
-                        {
-                            mgr.EnsureExistingFinancialYearStructure(sqliteSocId, normFy);
-                            fyStorageCode = normFy;
-                            fyStorageInitialized = true;
-                        }
-                        else
-                        {
-                            var fyInit = mgr.CreateFinancialYearDatabase(
-                                sqliteSocId, normFy, createdFyLabel,
-                                createdFyStart.Value.ToString("yyyy-MM-dd"),
-                                createdFyEnd.Value.ToString("yyyy-MM-dd"),
-                                setActive: true);
-                            fyStorageCode = fyInit.NormalizedFyCode;
-                            fyStorageInitialized = true;
-                        }
-                    }
-
-                    // Write read-only data.json snapshots into all module & sub-module folders
+                    // Auto-seed default Groups & Accounts inside the FY SQLite DB
                     try
                     {
-                        new JeevikaERP.Database.ExportImport.ModuleSnapshotExporter(mgr).ExportAll(sqliteSocId, fyStorageCode);
+                        using var fyConn = SqliteScopeHelper.OpenFy(mgr, newId, fyStorageCode!, "SOCIETY_SEED_ACCOUNTS");
+                        GroupController.EnsureDefaultGroups(fyConn);
+                        AccountController.EnsureDefaultAccounts(fyConn);
+                        BillTypeController.EnsureDefaultBillTypes(fyConn);
                     }
-                    catch (Exception snapEx)
+                    catch (Exception seedEx)
                     {
-                        Console.WriteLine($"[SocietyController] Snapshot export warning for '{codeTrim}': {snapEx.Message}");
+                        Console.WriteLine($"[SocietyController] Default accounts seed warning for '{codeTrim}': {seedEx.Message}");
+                    }
+
+                    using (var socConn = SqliteScopeHelper.OpenSociety(mgr, newId, "SOCIETY_FY_READ"))
+                    using (var getFyCmd = socConn.CreateCommand())
+                    {
+                        getFyCmd.CommandText = "SELECT FYId, FYLabel, FYStart, FYEnd FROM FinancialYearIndex WHERE FYCode = @code LIMIT 1;";
+                        getFyCmd.Parameters.AddWithValue("@code", fyStorageCode!);
+                        using var rFy = getFyCmd.ExecuteReader();
+                        if (rFy.Read())
+                        {
+                            createdActiveFy = new
+                            {
+                                fYId = Convert.ToInt32(rFy["FYId"]),
+                                fYLabel = rFy["FYLabel"]?.ToString() ?? fyLabel,
+                                fYStart = rFy["FYStart"]?.ToString() ?? fyStart.ToString("yyyy-MM-dd"),
+                                fYEnd = rFy["FYEnd"]?.ToString() ?? fyEnd.ToString("yyyy-MM-dd")
+                            };
+                        }
                     }
                 }
-                catch (Exception storageEx)
-                {
-                    storageError = storageEx.Message;
-                    Console.WriteLine($"[SocietyController] Storage initialization failed for '{codeTrim}': {storageEx}");
-                }
+
+                SqliteScopeHelper.NotifyCommitted(mgr, newId, fyStorageCode, "SOCIETY_CORE", "SocietyInfo", newId.ToString(), "CREATE");
 
                 return Ok(new
                 {
                     success = true,
-                    message = storageInitialized && (string.IsNullOrWhiteSpace(createdFyLabel) || fyStorageInitialized)
+                    message = string.IsNullOrWhiteSpace(model.StartingYear) || fyStorageInitialized
                         ? "Society created and local storage (including Financial Year module folders) initialized successfully."
-                        : $"Society created, but local storage initialization was incomplete: {storageError ?? "Financial Year folder was not initialized."}",
+                        : "Society created, but Financial Year folder was not initialized.",
                     societyId = newId,
-                    storageInitialized,
+                    storageInitialized = true,
                     storageFolder,
                     fyStorageInitialized,
                     fyCode = fyStorageCode,
-                    activeFY = createdActiveFy,
-                    storageError
+                    activeFY = createdActiveFy
                 });
-            }
-            catch (PostgresException ex) when (ex.SqlState == "23505")
-            {
-                return Conflict(new { success = false, message = "Society code already exists." });
             }
             catch (Exception ex)
             {
@@ -320,191 +238,94 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                string? oldCode = null;
-                using (var oldCmd = conn.CreateCommand())
-                {
-                    oldCmd.CommandText = "SELECT SocietyCode FROM jeevika_erp.SocietyInfo WHERE SocietyId = @id AND IsActive = TRUE LIMIT 1";
-                    oldCmd.Parameters.AddWithValue("@id", id);
-                    oldCode = oldCmd.ExecuteScalar()?.ToString()?.Trim();
-                }
-
-                // If SocietyCode is provided, check if another active society uses it
-                if (!string.IsNullOrWhiteSpace(model.SocietyCode))
-                {
-                    using var chk = conn.CreateCommand();
-                    chk.CommandText = "SELECT SocietyId FROM jeevika_erp.SocietyInfo WHERE UPPER(TRIM(SocietyCode)) = UPPER(TRIM(@code)) AND SocietyId != @id AND IsActive = TRUE LIMIT 1";
-                    chk.Parameters.AddWithValue("@code", model.SocietyCode.Trim());
-                    chk.Parameters.AddWithValue("@id", id);
-                    if (chk.ExecuteScalar() != null)
-                    {
-                        return Conflict(new { success = false, message = "Society code already exists." });
-                    }
-                }
-
-                using var cmd  = conn.CreateCommand();
-                cmd.CommandText = @"
-                    UPDATE jeevika_erp.SocietyInfo SET
-                        SocietyCode   = COALESCE(NULLIF(@code, ''), SocietyCode),
-                        SocietyName   = @name,       SocMarName    = @marname,
-                        StartingYear  = @startyear,
-                        Address       = @addr,        City          = @city,
-                        Pincode       = @pin,         Phone         = @phone,
-                        Email         = @email,       RegistrationNo= @regno,
-                        PANNumber     = @pan,         TAN           = @tan,
-                        PTNo          = @ptno,        UIDNumber     = @uid,
-                        AreaType      = @areatype,    AreaCategory  = @areacat,
-                        AreaUnit      = @areaunit,
-                        GSTApplicable = @gstapp,      GSTNumber     = @gstno,
-                        HSNCode       = @hsn,         CGSTCode      = @cgstcode,
-                        SGSTCode      = @sgstcode,    CGSTPct       = @cgstpct,
-                        SGSTPct       = @sgstpct,     IntDuesGST    = @intdues,
-                        ExemptLimit   = @exemptlimit, ExemptAmount  = @exemptamt,
-                        ChairmanName  = @chair,       SecretaryName = @sec,
-                        TreasurerName = @trea,        HonChairman   = @honchair,
-                        HonSecretary  = @honsec,      HonTreasurer  = @hontrea,
-                        ContactName1  = @cn1,         ContactPhone1 = @cp1,
-                        ContactEmail1 = @ce1,         ContactName2  = @cn2,
-                        ContactPhone2 = @cp2,         ContactEmail2 = @ce2,
-                        CommWhatsApp  = @cwa,         CommSMS       = @csms,
-                        CommRCS       = @crcs,        CommEmail     = @cemail,
-                        CommNotification = @cnotif,
-                        BankName      = @bank,        BankAccountNo = @bankno,
-                        BankBranch    = @branch,      IFSCCode      = @ifsc,
-                        UpdatedAt     = NOW()
-                    WHERE SocietyId = @id AND IsActive = TRUE";
-
-                AddParams(cmd, model);
-                cmd.Parameters.AddWithValue("@id", id);
-
-                var rows = cmd.ExecuteNonQuery();
-                if (rows == 0)
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedId = SqliteScopeHelper.ResolveSocietyId(mgr, id);
+                var existing = mgr.Registry.GetSociety(resolvedId);
+                if (existing == null)
                     return NotFound(new { success = false, message = "Society not found." });
 
-                // Auto-create/ensure active FinancialYear for updated StartingYear
+                var newCode = string.IsNullOrWhiteSpace(model.SocietyCode) ? existing.SocietyCode : model.SocietyCode.Trim();
+                var newName = string.IsNullOrWhiteSpace(model.SocietyName) ? existing.SocietyName : model.SocietyName.Trim();
+
+                if (!string.IsNullOrWhiteSpace(model.SocietyCode))
+                {
+                    using var sysConn = SqliteScopeHelper.OpenGlobal(mgr, "SOCIETY_UPDATE_CHECK");
+                    using var chk = sysConn.CreateCommand();
+                    chk.CommandText = @"
+                        SELECT SocietyId
+                        FROM SocietyRegistry
+                        WHERE UPPER(TRIM(SocietyCode)) = UPPER(TRIM(@code))
+                          AND SocietyId != @id
+                          AND IsActive = 1
+                          AND UPPER(COALESCE(Status, 'READY')) != 'DELETED'
+                        LIMIT 1;";
+                    chk.Parameters.AddWithValue("@code", newCode);
+                    chk.Parameters.AddWithValue("@id", resolvedId);
+                    if (chk.ExecuteScalar() != null)
+                        return Conflict(new { success = false, message = "Society code already exists." });
+                }
+
+                using (var sysConn = SqliteScopeHelper.OpenGlobal(mgr, "SOCIETY_UPDATE_REG"))
+                using (var sysCmd = sysConn.CreateCommand())
+                {
+                    sysCmd.CommandText = "UPDATE SocietyRegistry SET SocietyCode = @code, SocietyName = @name WHERE SocietyId = @sid;";
+                    sysCmd.Parameters.AddWithValue("@code", newCode);
+                    sysCmd.Parameters.AddWithValue("@name", newName);
+                    sysCmd.Parameters.AddWithValue("@sid", resolvedId);
+                    sysCmd.ExecuteNonQuery();
+                }
+
+                using (var socConn = SqliteScopeHelper.OpenSociety(mgr, resolvedId, "SOCIETY_UPDATE"))
+                {
+                    UpsertSocietyInfoAndConfig(socConn, resolvedId, model, newCode, newName);
+                }
+
                 object? activeFY = null;
                 if (!string.IsNullOrWhiteSpace(model.StartingYear))
                 {
                     string rawYear = model.StartingYear.Trim();
-                    var match = System.Text.RegularExpressions.Regex.Match(rawYear, @"^(\d{4})");
+                    var match = Regex.Match(rawYear, @"^(\d{4})");
                     int startYr = match.Success && int.TryParse(match.Groups[1].Value, out int sy) ? sy : DateTime.Now.Year;
                     int endYr = startYr + 1;
                     string fyLabel = $"{startYr}-{(endYr % 100):D2}";
                     DateTime fyStart = new DateTime(startYr, 4, 1);
                     DateTime fyEnd = new DateTime(endYr, 3, 31);
+                    var normFy = DatabasePathResolver.NormalizeFyCode($"{startYr}_{endYr % 100:D2}");
 
-                    using var fyCmd = conn.CreateCommand();
-                    fyCmd.CommandText = @"
-                        INSERT INTO jeevika_erp.FinancialYear
-                            (SocietyId, FYLabel, FYStart, FYEnd, IsActive, IsClosed, CreatedAt)
-                        VALUES
-                            (@sid, @label, @start, @end, TRUE, FALSE, NOW())
-                        ON CONFLICT (SocietyId, FYLabel) DO UPDATE
-                        SET IsActive = TRUE";
-                    fyCmd.Parameters.AddWithValue("@sid", id);
-                    fyCmd.Parameters.AddWithValue("@label", fyLabel);
-                    fyCmd.Parameters.AddWithValue("@start", fyStart);
-                    fyCmd.Parameters.AddWithValue("@end",   fyEnd);
-                    fyCmd.ExecuteNonQuery();
+                    var existingFy = mgr.Registry.GetDatabaseEntry(DatabaseTier.FinancialYear, resolvedId, normFy);
+                    if (existingFy == null)
+                    {
+                        mgr.CreateFinancialYearDatabase(
+                            resolvedId, normFy, fyLabel,
+                            fyStart.ToString("yyyy-MM-dd"),
+                            fyEnd.ToString("yyyy-MM-dd"),
+                            setActive: true);
+                    }
 
-                    using var getIdCmd = conn.CreateCommand();
-                    getIdCmd.CommandText = "SELECT FYId, FYLabel, FYStart, FYEnd FROM jeevika_erp.FinancialYear WHERE SocietyId = @sid AND FYLabel = @label LIMIT 1";
-                    getIdCmd.Parameters.AddWithValue("@sid", id);
-                    getIdCmd.Parameters.AddWithValue("@label", fyLabel);
+                    using var socConn = SqliteScopeHelper.OpenSociety(mgr, resolvedId, "SOCIETY_FY_ACTIVATE");
+                    using (var actCmd = socConn.CreateCommand())
+                    {
+                        actCmd.CommandText = "UPDATE FinancialYearIndex SET IsActive = CASE WHEN FYCode = @code THEN 1 ELSE 0 END;";
+                        actCmd.Parameters.AddWithValue("@code", normFy);
+                        actCmd.ExecuteNonQuery();
+                    }
+                    using var getIdCmd = socConn.CreateCommand();
+                    getIdCmd.CommandText = "SELECT FYId, FYLabel, FYStart, FYEnd FROM FinancialYearIndex WHERE FYCode = @code LIMIT 1;";
+                    getIdCmd.Parameters.AddWithValue("@code", normFy);
                     using var rFy = getIdCmd.ExecuteReader();
                     if (rFy.Read())
                     {
                         activeFY = new
                         {
                             fYId = Convert.ToInt32(rFy["FYId"]),
-                            fYLabel = rFy["FYLabel"].ToString() ?? fyLabel,
-                            fYStart = ((DateTime)rFy["FYStart"]).ToString("yyyy-MM-dd"),
-                            fYEnd = ((DateTime)rFy["FYEnd"]).ToString("yyyy-MM-dd")
+                            fYLabel = rFy["FYLabel"]?.ToString() ?? fyLabel,
+                            fYStart = rFy["FYStart"]?.ToString() ?? fyStart.ToString("yyyy-MM-dd"),
+                            fYEnd = rFy["FYEnd"]?.ToString() ?? fyEnd.ToString("yyyy-MM-dd")
                         };
                     }
                 }
 
-                // Sync Society update & GST config to 3-tier SQLite
-                try
-                {
-                    var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                    var targetCode = !string.IsNullOrWhiteSpace(oldCode) ? oldCode : (model.SocietyCode?.Trim() ?? "");
-                    var existing = mgr.Registry.ListSocieties()
-                        .FirstOrDefault(s =>
-                            string.Equals(s.SocietyCode, targetCode, StringComparison.OrdinalIgnoreCase) ||
-                            (!string.IsNullOrWhiteSpace(model.SocietyCode) && string.Equals(s.SocietyCode, model.SocietyCode.Trim(), StringComparison.OrdinalIgnoreCase)));
-                    if (existing != null)
-                    {
-                        var newCode = string.IsNullOrWhiteSpace(model.SocietyCode) ? existing.SocietyCode : model.SocietyCode.Trim();
-                        var newName = string.IsNullOrWhiteSpace(model.SocietyName) ? existing.SocietyName : model.SocietyName.Trim();
-
-                        using (var sysConn = mgr.OpenConnection(new JeevikaERP.Database.Foundation.DatabaseOperationContext
-                        {
-                            Tier = JeevikaERP.Database.Foundation.DatabaseTier.System,
-                            OperationType = "SOCIETY_UPDATE"
-                        }))
-                        using (var sysCmd = sysConn.CreateCommand())
-                        {
-                            sysCmd.CommandText = "UPDATE SocietyRegistry SET SocietyCode = @code, SocietyName = @name WHERE SocietyId = @sid;";
-                            sysCmd.Parameters.AddWithValue("@code", newCode);
-                            sysCmd.Parameters.AddWithValue("@name", newName);
-                            sysCmd.Parameters.AddWithValue("@sid", existing.SocietyId);
-                            sysCmd.ExecuteNonQuery();
-                        }
-
-                        using (var socConn = SqliteScopeHelper.OpenSociety(mgr, existing.SocietyId, "SOCIETY_UPDATE"))
-                        using (var tx = socConn.BeginTransaction())
-                        {
-                            using (var uCmd = socConn.CreateCommand())
-                            {
-                                uCmd.Transaction = tx;
-                                uCmd.CommandText = @"
-                                    UPDATE SocietyInfo
-                                    SET SocietyCode = @code,
-                                        SocietyName = @name,
-                                        RegNo = COALESCE(@reg, RegNo),
-                                        PanNo = COALESCE(@pan, PanNo),
-                                        TanNo = COALESCE(@tan, TanNo),
-                                        GstNo = COALESCE(@gst, GstNo),
-                                        Address = COALESCE(@addr, Address),
-                                        Email = COALESCE(@email, Email),
-                                        UpdatedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                                    WHERE SocietyId = @sid;";
-                                uCmd.Parameters.AddWithValue("@code", newCode);
-                                uCmd.Parameters.AddWithValue("@name", newName);
-                                uCmd.Parameters.AddWithValue("@reg", (object?)model.RegistrationNo ?? DBNull.Value);
-                                uCmd.Parameters.AddWithValue("@pan", (object?)model.PANNumber ?? DBNull.Value);
-                                uCmd.Parameters.AddWithValue("@tan", (object?)model.TAN ?? DBNull.Value);
-                                uCmd.Parameters.AddWithValue("@gst", (object?)model.GSTNumber ?? DBNull.Value);
-                                uCmd.Parameters.AddWithValue("@addr", (object?)model.Address ?? DBNull.Value);
-                                uCmd.Parameters.AddWithValue("@email", (object?)model.Email ?? DBNull.Value);
-                                uCmd.Parameters.AddWithValue("@sid", existing.SocietyId);
-                                uCmd.ExecuteNonQuery();
-                            }
-
-                            using (var cfgCmd = socConn.CreateCommand())
-                            {
-                                cfgCmd.Transaction = tx;
-                                cfgCmd.CommandText = @"
-                                    INSERT INTO SocConfig (ConfigKey, ConfigValue, UpdatedAtUtc)
-                                    VALUES ('GST.Applicable', @val, datetime('now'))
-                                    ON CONFLICT(ConfigKey) DO UPDATE SET
-                                        ConfigValue = excluded.ConfigValue,
-                                        UpdatedAtUtc = excluded.UpdatedAtUtc;";
-                                cfgCmd.Parameters.AddWithValue("@val", model.GSTApplicable ? "true" : "false");
-                                cfgCmd.ExecuteNonQuery();
-                            }
-                            tx.Commit();
-                        }
-
-                        SqliteScopeHelper.NotifyCommitted(mgr, existing.SocietyId, null, "SOCIETY_CORE", "SocietyInfo", existing.SocietyId.ToString(), "UPDATE");
-                    }
-                }
-                catch (Exception syncEx)
-                {
-                    Console.WriteLine($"[SocietyController] SQLite update sync warning for id={id}: {syncEx.Message}");
-                }
+                SqliteScopeHelper.NotifyCommitted(mgr, resolvedId, null, "SOCIETY_CORE", "SocietyInfo", resolvedId.ToString(), "UPDATE");
 
                 return Ok(new { success = true, message = "Society updated successfully.", activeFY });
             }
@@ -520,62 +341,34 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-
-                string? socCode = null;
-                using (var codeCmd = conn.CreateCommand())
-                {
-                    codeCmd.CommandText = "SELECT SocietyCode FROM jeevika_erp.SocietyInfo WHERE SocietyId = @id LIMIT 1";
-                    codeCmd.Parameters.AddWithValue("@id", id);
-                    socCode = codeCmd.ExecuteScalar()?.ToString()?.Trim();
-                }
-
-                var deleted = HardDeleteSociety(conn, id);
-                if (!deleted)
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedId = SqliteScopeHelper.ResolveSocietyId(mgr, id);
+                if (mgr.Registry.GetSociety(resolvedId) == null)
                     return NotFound(new { success = false, message = "Society not found." });
 
-                // Sync soft-delete to 3-tier SQLite registry & core DB
-                if (!string.IsNullOrWhiteSpace(socCode))
+                using (var sysConn = SqliteScopeHelper.OpenGlobal(mgr, "SOCIETY_DELETE"))
+                using (var sysCmd = sysConn.CreateCommand())
                 {
-                    try
-                    {
-                        var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                        var existing = mgr.Registry.ListSocieties()
-                            .FirstOrDefault(s => string.Equals(s.SocietyCode, socCode, StringComparison.OrdinalIgnoreCase));
-                        if (existing != null)
-                        {
-                            using (var sysConn = mgr.OpenConnection(new JeevikaERP.Database.Foundation.DatabaseOperationContext
-                            {
-                                Tier = JeevikaERP.Database.Foundation.DatabaseTier.System,
-                                OperationType = "SOCIETY_DELETE"
-                            }))
-                            using (var sysCmd = sysConn.CreateCommand())
-                            {
-                                sysCmd.CommandText = "UPDATE SocietyRegistry SET Status = 'DELETED', IsActive = 0 WHERE SocietyId = @sid;";
-                                sysCmd.Parameters.AddWithValue("@sid", existing.SocietyId);
-                                sysCmd.ExecuteNonQuery();
-                            }
+                    sysCmd.CommandText = "UPDATE SocietyRegistry SET Status = 'DELETED', IsActive = 0 WHERE SocietyId = @sid;";
+                    sysCmd.Parameters.AddWithValue("@sid", resolvedId);
+                    var affected = sysCmd.ExecuteNonQuery();
+                    if (affected == 0)
+                        return NotFound(new { success = false, message = "Society not found." });
+                }
 
-                            using (var socConn = SqliteScopeHelper.OpenSociety(mgr, existing.SocietyId, "SOCIETY_DELETE"))
-                            using (var socCmd = socConn.CreateCommand())
-                            {
-                                socCmd.CommandText = @"
-                                    UPDATE SocietyInfo
-                                    SET IsActive = 0,
-                                        IsDeleted = 1,
-                                        Status = 'DELETED',
-                                        DeletedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-                                        UpdatedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                                    WHERE SocietyId = @sid;";
-                                socCmd.Parameters.AddWithValue("@sid", existing.SocietyId);
-                                socCmd.ExecuteNonQuery();
-                            }
-                        }
-                    }
-                    catch (Exception syncEx)
-                    {
-                        Console.WriteLine($"[SocietyController] SQLite delete sync warning for '{socCode}': {syncEx.Message}");
-                    }
+                using (var socConn = SqliteScopeHelper.OpenSociety(mgr, resolvedId, "SOCIETY_DELETE"))
+                using (var socCmd = socConn.CreateCommand())
+                {
+                    socCmd.CommandText = @"
+                        UPDATE SocietyInfo
+                        SET IsActive = 0,
+                            IsDeleted = 1,
+                            Status = 'DELETED',
+                            DeletedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                            UpdatedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                        WHERE SocietyId = @sid;";
+                    socCmd.Parameters.AddWithValue("@sid", resolvedId);
+                    socCmd.ExecuteNonQuery();
                 }
 
                 return Ok(new { success = true, message = "Society deleted successfully from database." });
@@ -586,250 +379,179 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── Comprehensive Hard-Delete for Society ───────────
-        public static bool HardDeleteSociety(NpgsqlConnection conn, int id)
+        private static void UpsertSocietyInfoAndConfig(SqliteConnection socConn, int societyId, SocietyModel m, string code, string name)
         {
-            using var tx = conn.BeginTransaction();
-            try
+            using var tx = socConn.BeginTransaction();
+
+            using (var uCmd = socConn.CreateCommand())
             {
-                void Exec(string sql)
-                {
-                    try
-                    {
-                        using var c = conn.CreateCommand();
-                        c.Transaction = tx;
-                        c.CommandText = sql;
-                        c.ExecuteNonQuery();
-                    }
-                    catch { }
-                }
-
-                // 1. Communication tables
-                Exec($"DELETE FROM jeevika_erp.communication_outbox WHERE society_id = {id}");
-                Exec($"DELETE FROM jeevika_erp.communication_messages WHERE society_id = {id}");
-                Exec($"DELETE FROM jeevika_erp.communication_conversations WHERE society_id = {id}");
-                Exec($"DELETE FROM jeevika_erp.communication_logs WHERE society_id = {id}");
-                Exec($"DELETE FROM jeevika_erp.communication_quick_replies WHERE society_id = {id}");
-                Exec($"DELETE FROM jeevika_erp.communication_templates WHERE society_id = {id}");
-                Exec($"DELETE FROM jeevika_erp.communication_configurations WHERE society_id = {id}");
-
-                // 2. Report configs
-                Exec($"DELETE FROM jeevika_erp.socmultireportsetting WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socsavedreportconfig WHERE societyid = {id}");
-
-                // 3. Taxes & TDS
-                Exec($"DELETE FROM jeevika_erp.soctdstransaction WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.soctdschallan WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.soctdsdeductee WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.soctdsrule WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socgstchargemap WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socgstrule WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socgstcategory WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socgstrate WHERE societyid = {id}");
-
-                // 4. Funds
-                Exec($"DELETE FROM jeevika_erp.socfundinvestment WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socfundtransaction WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socfundmaster WHERE societyid = {id}");
-
-                // 5. Purchase Orders
-                Exec($"DELETE FROM jeevika_erp.socpurchaseorderitem WHERE poid IN (SELECT poid FROM jeevika_erp.socpurchaseorder WHERE societyid = {id})");
-                Exec($"DELETE FROM jeevika_erp.socpurchaseorder WHERE societyid = {id}");
-
-                // 6. Member transactions, bills, overrides
-                Exec($"DELETE FROM jeevika_erp.socmemberbillitem WHERE billid IN (SELECT billid FROM jeevika_erp.socmemberbill WHERE societyid = {id})");
-                Exec($"DELETE FROM jeevika_erp.socmemberbill WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmembernote WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmemberbilloverride WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socbillingmatrix WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socbillingsetting WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmemberopbalance WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmembertenant WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmembernominee WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmemberlien WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmembertransfer WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.soctenant WHERE societyid = {id}");
-
-                // 7. Vouchers
-                Exec($"DELETE FROM jeevika_erp.socvoucherdetail WHERE voucherid IN (SELECT voucherid FROM jeevika_erp.socvoucherheader WHERE societyid = {id})");
-                Exec($"DELETE FROM jeevika_erp.socvoucherheader WHERE societyid = {id}");
-
-                // 8. Bill Types
-                Exec($"DELETE FROM jeevika_erp.socbillingmaster WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socbilltypenote WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socbilltypehead WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socbilltype WHERE societyid = {id}");
-
-                // 9. Banking & Balances
-                Exec($"DELETE FROM jeevika_erp.socopeningbankreco WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socopeningbalance WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socfixeddeposit WHERE societyid = {id}");
-
-                // 10. Staff, Committee, Vendor, Member
-                Exec($"DELETE FROM jeevika_erp.socstaff WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.soccommittee WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socvendor WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socmember WHERE societyid = {id}");
-
-                // 11. Accounts & Groups
-                Exec($"DELETE FROM jeevika_erp.socaccount WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.socgroup WHERE societyid = {id}");
-
-                // 12. Configs & FY & Audit
-                Exec($"DELETE FROM jeevika_erp.txnumberconfig WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.financialyear WHERE societyid = {id}");
-                Exec($"DELETE FROM jeevika_erp.auditlog WHERE societyid = {id}");
-
-                // 13. Finally delete the society row itself
-                using var delCmd = conn.CreateCommand();
-                delCmd.Transaction = tx;
-                delCmd.CommandText = "DELETE FROM jeevika_erp.SocietyInfo WHERE SocietyId = @id";
-                delCmd.Parameters.AddWithValue("@id", id);
-                var rows = delCmd.ExecuteNonQuery();
-
-                tx.Commit();
-                return rows > 0;
+                uCmd.Transaction = tx;
+                uCmd.CommandText = @"
+                    UPDATE SocietyInfo
+                    SET SocietyCode = @code,
+                        SocietyName = @name,
+                        RegionalName = COALESCE(@marname, RegionalName),
+                        RegNo = COALESCE(@reg, RegNo),
+                        PanNo = COALESCE(@pan, PanNo),
+                        TanNo = COALESCE(@tan, TanNo),
+                        GstNo = COALESCE(@gst, GstNo),
+                        Address = COALESCE(@addr, Address),
+                        City = COALESCE(@city, City),
+                        PinCode = COALESCE(@pin, PinCode),
+                        Phone = COALESCE(@phone, Phone),
+                        Email = COALESCE(@email, Email),
+                        BankName = COALESCE(@bank, BankName),
+                        BankAccountNo = COALESCE(@bankno, BankAccountNo),
+                        BankIfsc = COALESCE(@ifsc, BankIfsc),
+                        UpdatedAtUtc = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE SocietyId = @sid;";
+                uCmd.Parameters.AddWithValue("@code", code);
+                uCmd.Parameters.AddWithValue("@name", name);
+                uCmd.Parameters.AddWithValue("@marname", (object?)m.SocMarName ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@reg", (object?)m.RegistrationNo ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@pan", (object?)m.PANNumber ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@tan", (object?)m.TAN ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@gst", (object?)m.GSTNumber ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@addr", (object?)m.Address ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@city", (object?)m.City ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@pin", (object?)m.Pincode ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@phone", (object?)m.Phone ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@email", (object?)m.Email ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@bank", (object?)m.BankName ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@bankno", (object?)m.BankAccountNo ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@ifsc", (object?)m.IFSCCode ?? DBNull.Value);
+                uCmd.Parameters.AddWithValue("@sid", societyId);
+                uCmd.ExecuteNonQuery();
             }
-            catch
+
+            var profileJson = JsonSerializer.Serialize(m);
+            using (var cfgCmd = socConn.CreateCommand())
             {
-                tx.Rollback();
-                throw;
+                cfgCmd.Transaction = tx;
+                cfgCmd.CommandText = @"
+                    INSERT INTO SocConfig (ConfigKey, ConfigValue, UpdatedAtUtc)
+                    VALUES (@k, @v, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    ON CONFLICT(ConfigKey) DO UPDATE SET
+                        ConfigValue = excluded.ConfigValue,
+                        UpdatedAtUtc = excluded.UpdatedAtUtc;";
+                cfgCmd.Parameters.AddWithValue("@k", ProfileConfigKey);
+                cfgCmd.Parameters.AddWithValue("@v", profileJson);
+                cfgCmd.ExecuteNonQuery();
             }
+
+            using (var gstCmd = socConn.CreateCommand())
+            {
+                gstCmd.Transaction = tx;
+                gstCmd.CommandText = @"
+                    INSERT INTO SocConfig (ConfigKey, ConfigValue, UpdatedAtUtc)
+                    VALUES ('GST.Applicable', @val, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    ON CONFLICT(ConfigKey) DO UPDATE SET
+                        ConfigValue = excluded.ConfigValue,
+                        UpdatedAtUtc = excluded.UpdatedAtUtc;";
+                gstCmd.Parameters.AddWithValue("@val", m.GSTApplicable ? "true" : "false");
+                gstCmd.ExecuteNonQuery();
+            }
+
+            tx.Commit();
         }
 
-        // ── Helper: Map reader → anonymous object ─────────
-        private static object MapSociety(NpgsqlDataReader r)
+        private static object? ReadSocietyFromSqlite(SqliteConnection socConn, int societyId)
         {
+            SocietyModel? extra = null;
+            using (var cfgCmd = socConn.CreateCommand())
+            {
+                cfgCmd.CommandText = "SELECT ConfigValue FROM SocConfig WHERE ConfigKey = @k LIMIT 1;";
+                cfgCmd.Parameters.AddWithValue("@k", ProfileConfigKey);
+                var raw = cfgCmd.ExecuteScalar()?.ToString();
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    try { extra = JsonSerializer.Deserialize<SocietyModel>(raw); }
+                    catch { }
+                }
+            }
+
+            bool? gstFlag = null;
+            using (var gstCmd = socConn.CreateCommand())
+            {
+                gstCmd.CommandText = "SELECT ConfigValue FROM SocConfig WHERE ConfigKey = 'GST.Applicable' LIMIT 1;";
+                var raw = gstCmd.ExecuteScalar()?.ToString();
+                if (bool.TryParse(raw, out var parsedGst))
+                    gstFlag = parsedGst;
+            }
+
+            using var cmd = socConn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT SocietyId, SocietyCode, SocietyName, RegionalName,
+                       RegNo, PanNo, TanNo, GstNo, Address, City, PinCode,
+                       Phone, Email, BankName, BankAccountNo, BankIfsc, LogoRef, IsActive
+                FROM SocietyInfo
+                WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0 AND IsActive = 1
+                LIMIT 1;";
+            cmd.Parameters.AddWithValue("@sid", societyId);
+
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return null;
+
             string S(string col)
             {
                 try { var v = r[col]; return v == DBNull.Value ? "" : v.ToString() ?? ""; }
                 catch { return ""; }
             }
-            bool B(string col)
-            {
-                try { var v = r[col]; return v != DBNull.Value && Convert.ToBoolean(v); }
-                catch { return false; }
-            }
-            decimal D(string col)
-            {
-                try { var v = r[col]; return v == DBNull.Value ? 0 : Convert.ToDecimal(v); }
-                catch { return 0; }
-            }
-            int I(string col)
-            {
-                try { var v = r[col]; return v == DBNull.Value ? 0 : Convert.ToInt32(v); }
-                catch { return 0; }
-            }
 
             return new
             {
-                societyId         = I("SocietyId"),
-                societyCode       = S("SocietyCode"),
-                societyName       = S("SocietyName"),
-                socMarName        = S("SocMarName"),
-                startingYear      = S("StartingYear"),
-                address           = S("Address"),
-                city              = S("City"),
-                pincode           = S("Pincode"),
-                phone             = S("Phone"),
-                email             = S("Email"),
-                registrationNo    = S("RegistrationNo"),
-                panNumber         = S("PANNumber"),
-                tan               = S("TAN"),
-                ptNo              = S("PTNo"),
-                uidNumber         = S("UIDNumber"),
-                areaType          = S("AreaType"),
-                areaCategory      = S("AreaCategory"),
-                areaUnit          = S("AreaUnit"),
-                gstApplicable     = B("GSTApplicable"),
-                gstNumber         = S("GSTNumber"),
-                hsnCode           = S("HSNCode"),
-                cgstCode          = S("CGSTCode"),
-                sgstCode          = S("SGSTCode"),
-                cgstPct           = D("CGSTPct"),
-                sgstPct           = D("SGSTPct"),
-                intDuesGST        = S("IntDuesGST"),
-                exemptLimit       = D("ExemptLimit"),
-                exemptAmount      = D("ExemptAmount"),
-                chairmanName      = S("ChairmanName"),
-                secretaryName     = S("SecretaryName"),
-                treasurerName     = S("TreasurerName"),
-                honChairman       = S("HonChairman"),
-                honSecretary      = S("HonSecretary"),
-                honTreasurer      = S("HonTreasurer"),
-                contactName1      = S("ContactName1"),
-                contactPhone1     = S("ContactPhone1"),
-                contactEmail1     = S("ContactEmail1"),
-                contactName2      = S("ContactName2"),
-                contactPhone2     = S("ContactPhone2"),
-                contactEmail2     = S("ContactEmail2"),
-                commWhatsApp      = S("CommWhatsApp"),
-                commSMS           = S("CommSMS"),
-                commRCS           = S("CommRCS"),
-                commEmail         = S("CommEmail"),
-                commNotification  = S("CommNotification"),
-                bankName          = S("BankName"),
-                bankAccountNo     = S("BankAccountNo"),
-                bankBranch        = S("BankBranch"),
-                ifscCode          = S("IFSCCode"),
-                logoPath          = S("LogoPath"),
-                isActive          = B("IsActive")
+                societyId = Convert.ToInt32(r["SocietyId"]),
+                societyCode = S("SocietyCode"),
+                societyName = S("SocietyName"),
+                socMarName = !string.IsNullOrEmpty(S("RegionalName")) ? S("RegionalName") : (extra?.SocMarName ?? ""),
+                startingYear = extra?.StartingYear ?? "",
+                address = !string.IsNullOrEmpty(S("Address")) ? S("Address") : (extra?.Address ?? ""),
+                city = !string.IsNullOrEmpty(S("City")) ? S("City") : (extra?.City ?? ""),
+                pincode = !string.IsNullOrEmpty(S("PinCode")) ? S("PinCode") : (extra?.Pincode ?? ""),
+                phone = !string.IsNullOrEmpty(S("Phone")) ? S("Phone") : (extra?.Phone ?? ""),
+                email = !string.IsNullOrEmpty(S("Email")) ? S("Email") : (extra?.Email ?? ""),
+                registrationNo = !string.IsNullOrEmpty(S("RegNo")) ? S("RegNo") : (extra?.RegistrationNo ?? ""),
+                panNumber = !string.IsNullOrEmpty(S("PanNo")) ? S("PanNo") : (extra?.PANNumber ?? ""),
+                tan = !string.IsNullOrEmpty(S("TanNo")) ? S("TanNo") : (extra?.TAN ?? ""),
+                ptNo = extra?.PTNo ?? "",
+                uidNumber = extra?.UIDNumber ?? "",
+                areaType = extra?.AreaType ?? "",
+                areaCategory = extra?.AreaCategory ?? "",
+                areaUnit = extra?.AreaUnit ?? "Sq.Ft",
+                gstApplicable = gstFlag ?? extra?.GSTApplicable ?? false,
+                gstNumber = !string.IsNullOrEmpty(S("GstNo")) ? S("GstNo") : (extra?.GSTNumber ?? ""),
+                hsnCode = extra?.HSNCode ?? "",
+                cgstCode = extra?.CGSTCode ?? "",
+                sgstCode = extra?.SGSTCode ?? "",
+                cgstPct = extra?.CGSTPct ?? 9m,
+                sgstPct = extra?.SGSTPct ?? 9m,
+                intDuesGST = extra?.IntDuesGST ?? "No",
+                exemptLimit = extra?.ExemptLimit ?? 7500m,
+                exemptAmount = extra?.ExemptAmount ?? 7500m,
+                chairmanName = extra?.ChairmanName ?? "",
+                secretaryName = extra?.SecretaryName ?? "",
+                treasurerName = extra?.TreasurerName ?? "",
+                honChairman = extra?.HonChairman ?? "",
+                honSecretary = extra?.HonSecretary ?? "",
+                honTreasurer = extra?.HonTreasurer ?? "",
+                contactName1 = extra?.ContactName1 ?? "",
+                contactPhone1 = extra?.ContactPhone1 ?? "",
+                contactEmail1 = extra?.ContactEmail1 ?? "",
+                contactName2 = extra?.ContactName2 ?? "",
+                contactPhone2 = extra?.ContactPhone2 ?? "",
+                contactEmail2 = extra?.ContactEmail2 ?? "",
+                commWhatsApp = extra?.CommWhatsApp ?? "N",
+                commSMS = extra?.CommSMS ?? "N",
+                commRCS = extra?.CommRCS ?? "N",
+                commEmail = extra?.CommEmail ?? "N",
+                commNotification = extra?.CommNotification ?? "N",
+                bankName = !string.IsNullOrEmpty(S("BankName")) ? S("BankName") : (extra?.BankName ?? ""),
+                bankAccountNo = !string.IsNullOrEmpty(S("BankAccountNo")) ? S("BankAccountNo") : (extra?.BankAccountNo ?? ""),
+                bankBranch = extra?.BankBranch ?? "",
+                ifscCode = !string.IsNullOrEmpty(S("BankIfsc")) ? S("BankIfsc") : (extra?.IFSCCode ?? ""),
+                logoPath = S("LogoRef"),
+                isActive = Convert.ToInt32(r["IsActive"]) == 1
             };
-        }
-
-        // ── Helper: Bind all model params to command ──────
-        private static void AddParams(NpgsqlCommand cmd, SocietyModel m)
-        {
-            void P(string k, object? v) => cmd.Parameters.AddWithValue(k, v ?? DBNull.Value);
-
-            P("@code",        m.SocietyCode);
-            P("@name",        m.SocietyName);
-            P("@marname",     m.SocMarName);
-            P("@startyear",   m.StartingYear);
-            P("@addr",        m.Address);
-            P("@city",        m.City);
-            P("@pin",         m.Pincode);
-            P("@phone",       m.Phone);
-            P("@email",       m.Email);
-            P("@regno",       m.RegistrationNo);
-            P("@pan",         m.PANNumber);
-            P("@tan",         m.TAN);
-            P("@ptno",        m.PTNo);
-            P("@uid",         m.UIDNumber);
-            P("@areatype",    m.AreaType);
-            P("@areacat",     m.AreaCategory);
-            P("@areaunit",    m.AreaUnit ?? "Sq.Ft");
-            cmd.Parameters.AddWithValue("@gstapp", m.GSTApplicable);
-            P("@gstno",       m.GSTNumber);
-            P("@hsn",         m.HSNCode);
-            P("@cgstcode",    m.CGSTCode);
-            P("@sgstcode",    m.SGSTCode);
-            cmd.Parameters.AddWithValue("@cgstpct",      m.CGSTPct);
-            cmd.Parameters.AddWithValue("@sgstpct",      m.SGSTPct);
-            P("@intdues",     m.IntDuesGST ?? "No");
-            cmd.Parameters.AddWithValue("@exemptlimit",  m.ExemptLimit);
-            cmd.Parameters.AddWithValue("@exemptamt",    m.ExemptAmount);
-            P("@chair",       m.ChairmanName);
-            P("@sec",         m.SecretaryName);
-            P("@trea",        m.TreasurerName);
-            P("@honchair",    m.HonChairman);
-            P("@honsec",      m.HonSecretary);
-            P("@hontrea",     m.HonTreasurer);
-            P("@cn1",         m.ContactName1);
-            P("@cp1",         m.ContactPhone1);
-            P("@ce1",         m.ContactEmail1);
-            P("@cn2",         m.ContactName2);
-            P("@cp2",         m.ContactPhone2);
-            P("@ce2",         m.ContactEmail2);
-            P("@cwa",         m.CommWhatsApp ?? "N");
-            P("@csms",        m.CommSMS      ?? "N");
-            P("@crcs",        m.CommRCS      ?? "N");
-            P("@cemail",      m.CommEmail    ?? "N");
-            P("@cnotif",      m.CommNotification ?? "N");
-            P("@bank",        m.BankName);
-            P("@bankno",      m.BankAccountNo);
-            P("@branch",      m.BankBranch);
-            P("@ifsc",        m.IFSCCode);
         }
     }
 

@@ -342,29 +342,6 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        [Obsolete("Legacy PostgreSQL shim kept only for unmigrated SocietyController. Remove when SocietyController migrates to SQLite.")]
-        public static void EnsureDefaultGroups(Npgsql.NpgsqlConnection conn, int societyId)
-        {
-            if (societyId <= 0) return;
-            foreach (var g in DefaultGroups)
-            {
-                using var ins = conn.CreateCommand();
-                ins.CommandText = @"
-                    INSERT INTO jeevika_erp.SocGroup
-                        (SocietyId, GrpCode, GrpName, GrpMainId, GrpPrimaryName, GrpType, GrpSubtotal, IsDeleted, CreatedAt)
-                    SELECT @sid, @code, @name, @mainId, @name, 2, FALSE, FALSE, NOW()
-                    WHERE NOT EXISTS (
-                        SELECT 1 FROM jeevika_erp.SocGroup
-                        WHERE SocietyId = @sid AND GrpCode = @code
-                    );";
-                ins.Parameters.AddWithValue("@sid", societyId);
-                ins.Parameters.AddWithValue("@code", g.code);
-                ins.Parameters.AddWithValue("@name", g.name);
-                ins.Parameters.AddWithValue("@mainId", g.mainId);
-                ins.ExecuteNonQuery();
-            }
-        }
-
         public static void EnsureDefaultGroups(SqliteConnection conn)
         {
             using var tx = conn.BeginTransaction();

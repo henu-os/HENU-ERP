@@ -105,7 +105,7 @@ namespace JeevikaERP.Controllers
             return (byId, byUid);
         }
 
-        private static void EnsureMemberBillSchema(SqliteConnection conn)
+        internal static void EnsureMemberBillSchema(SqliteConnection conn)
         {
             var billCols = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             using (var info = conn.CreateCommand())

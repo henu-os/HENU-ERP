@@ -124,14 +124,15 @@ namespace JeevikaERP.Controllers
         [AllowAnonymous]
         public IActionResult Status()
         {
-            var (ok, msg) = DbHelper.TestConnection();
+            var st = DatabaseManagementHost.LastStartupStatus;
+            var ok = st.State is "EXISTING_VERIFIED" or "FIRST_RUN_INITIALIZED" or "READY";
             return Ok(new
             {
                 success = true,
                 app = "JEEVIKA ERP",
                 version = "2.0.0",
                 database = ok ? "connected" : "error",
-                dbMessage = msg,
+                dbMessage = st.Message,
                 time = DateTime.Now
             });
         }

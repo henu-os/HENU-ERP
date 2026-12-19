@@ -291,7 +291,7 @@
       html += '<div class="member-card-ui">';
       html += '  <div class="member-card-title-ui">' + fullMemTitle + '</div>';
       html += '  <div class="table-wrap-ui">';
-      html += '    <table class="headwise-table-ui" style="min-width:' + (isAccumulate ? '1350px' : '100%') + ';">';
+      html += '    <table class="headwise-table-ui" style="min-width:' + ((isAccumulate || cols.length > 6) ? '1350px' : '100%') + ';">';
       html += '      <thead><tr>';
       html += '        <th style="width:90px;">DATE</th>';
       html += '        <th style="width:130px;">TYPE-NO</th>';
@@ -327,7 +327,7 @@
 
       cols.forEach(function (c) {
         var opAmt = (op.headWise && op.headWise[c.headName]) ? op.headWise[c.headName] : 0.00;
-        html += '        <td class="col-right">' + (opAmt > 0 ? formatMoney(opAmt) : '—') + '</td>';
+        html += '        <td class="col-right">' + (opAmt !== 0 ? formatMoney(opAmt) : '—') + '</td>';
       });
 
       html += '        <td class="col-right">—</td>';
@@ -344,8 +344,13 @@
         var drAmt = parseFloat(t.totalDebit) || 0;
         var crAmt = parseFloat(t.totalCredit) || 0;
         var hAmts = t.headAmounts || {};
-        var intAmt = parseFloat(hAmts['Interest'] || hAmts['INTEREST'] || 0);
-        var princAmt = drAmt > 0 ? (drAmt - intAmt) : 0;
+        var intAmt = parseFloat(t.interestAmount || hAmts['Interest'] || hAmts['INTEREST'] || 0);
+        var princAmt = parseFloat(t.principalAmount || 0);
+        if (drAmt > 0 && princAmt === 0 && intAmt === 0) {
+          princAmt = drAmt;
+        } else if (drAmt > 0 && princAmt === 0) {
+          princAmt = drAmt - intAmt;
+        }
 
         if (drAmt > 0) {
           curAccPrinc += princAmt;
@@ -353,18 +358,23 @@
         }
 
         if (crAmt > 0) {
-          var remCredit = crAmt;
-          if (curAccInt > 0) {
-            if (remCredit <= curAccInt) {
-              curAccInt -= remCredit;
-              remCredit = 0;
+          if (intAmt > 0 || princAmt > 0) {
+            curAccInt -= intAmt;
+            curAccPrinc -= princAmt;
+          } else {
+            var remCredit = crAmt;
+            if (curAccInt > 0) {
+              if (remCredit <= curAccInt) {
+                curAccInt -= remCredit;
+                remCredit = 0;
+              } else {
+                remCredit -= curAccInt;
+                curAccInt = 0;
+                curAccPrinc -= remCredit;
+              }
             } else {
-              remCredit -= curAccInt;
-              curAccInt = 0;
               curAccPrinc -= remCredit;
             }
-          } else {
-            curAccPrinc -= remCredit;
           }
         }
 
@@ -375,7 +385,7 @@
 
         cols.forEach(function (c) {
           var amt = (t.headAmounts && t.headAmounts[c.headName]) ? t.headAmounts[c.headName] : 0.00;
-          html += '        <td class="col-right">' + (amt > 0 ? formatMoney(amt) : '—') + '</td>';
+          html += '        <td class="col-right">' + (amt !== 0 ? formatMoney(amt) : '—') + '</td>';
         });
 
         html += '        <td class="col-right">' + (drAmt > 0 ? formatMoney(drAmt) : '—') + '</td>';
@@ -396,7 +406,7 @@
 
       cols.forEach(function (c) {
         var clAmt = (cl.headWiseTotals && cl.headWiseTotals[c.headName]) ? cl.headWiseTotals[c.headName] : 0.00;
-        html += '        <td class="col-right bold-num">' + (clAmt > 0 ? formatMoney(clAmt) : '—') + '</td>';
+        html += '        <td class="col-right bold-num">' + (clAmt !== 0 ? formatMoney(clAmt) : '—') + '</td>';
       });
 
       html += '        <td class="col-right bold-num">' + (cl.grandTotalDebit > 0 ? formatMoney(cl.grandTotalDebit) : '—') + '</td>';
@@ -474,7 +484,7 @@
 
       cols.forEach(function (c) {
         var opAmt = (op.headWise && op.headWise[c.headName]) ? op.headWise[c.headName] : 0.00;
-        html += '        <td>' + (opAmt > 0 ? formatMoney(opAmt) : '—') + '</td>';
+        html += '        <td>' + (opAmt !== 0 ? formatMoney(opAmt) : '—') + '</td>';
       });
 
       html += '        <td>—</td>';
@@ -491,7 +501,7 @@
 
         cols.forEach(function (c) {
           var amt = (t.headAmounts && t.headAmounts[c.headName]) ? t.headAmounts[c.headName] : 0.00;
-          html += '        <td>' + (amt > 0 ? formatMoney(amt) : '—') + '</td>';
+          html += '        <td>' + (amt !== 0 ? formatMoney(amt) : '—') + '</td>';
         });
 
         html += '        <td>' + (t.totalDebit > 0 ? formatMoney(t.totalDebit) : '—') + '</td>';
@@ -508,7 +518,7 @@
 
       cols.forEach(function (c) {
         var clAmt = (cl.headWiseTotals && cl.headWiseTotals[c.headName]) ? cl.headWiseTotals[c.headName] : 0.00;
-        html += '        <td>' + (clAmt > 0 ? formatMoney(clAmt) : '—') + '</td>';
+        html += '        <td>' + (clAmt !== 0 ? formatMoney(clAmt) : '—') + '</td>';
       });
 
       html += '        <td>' + (cl.grandTotalDebit > 0 ? formatMoney(cl.grandTotalDebit) : '0.00') + '</td>';

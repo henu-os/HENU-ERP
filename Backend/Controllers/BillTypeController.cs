@@ -411,7 +411,7 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        private static void EnsureDefaultBillTypes(SqliteConnection conn, SqliteTransaction? tx = null)
+        public static void EnsureDefaultBillTypes(SqliteConnection conn, SqliteTransaction? tx = null)
         {
             using var chk = conn.CreateCommand();
             if (tx != null) chk.Transaction = tx;

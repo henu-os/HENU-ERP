@@ -9,7 +9,8 @@ using System.Collections.Generic;
 using System.Data;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Npgsql;
+using Microsoft.Data.Sqlite;
+using JeevikaERP.Controllers;
 
 namespace JeevikaERP.Services
 {
@@ -21,55 +22,61 @@ namespace JeevikaERP.Services
         // HELPERS: Society Metadata, Fiscal Year & Number in Words
         // ──────────────────────────────────────────────────────────
 
-        public static Dictionary<string, object> GetSocietyMeta(NpgsqlConnection conn, int societyId)
+        public static Dictionary<string, object> GetSocietyMeta(SqliteConnection conn, int societyId)
         {
             var dict = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                SELECT SocietyId, SocietyCode, SocietyName, SocMarName, StartingYear,
-                       Address, City, Pincode, Phone, Email, RegistrationNo,
-                       PANNumber, TAN, PTNo, UIDNumber, AreaType, AreaCategory, AreaUnit,
-                       GSTApplicable, GSTNumber, HSNCode, CGSTCode, SGSTCode,
-                       CGSTPct, SGSTPct, IntDuesGST, ExemptLimit, ExemptAmount,
-                       ChairmanName, SecretaryName, TreasurerName,
-                       HonChairman, HonSecretary, HonTreasurer,
-                       BankName, BankAccountNo, BankBranch, IFSCCode, LogoPath
-                FROM jeevika_erp.SocietyInfo
-                WHERE SocietyId = @sid OR (@sid <= 0 AND IsActive = TRUE)
-                ORDER BY SocietyId ASC LIMIT 1";
-            cmd.Parameters.AddWithValue("@sid", societyId);
-
-            using var r = cmd.ExecuteReader();
-            if (r.Read())
+            try
             {
-                for (int i = 0; i < r.FieldCount; i++)
+                var mgr = SqliteScopeHelper.GetManager();
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId > 0 ? societyId : 1, "MR_SOC_META");
+                using var cmd = sConn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT SocietyId, SocietyCode, SocietyName, COALESCE(RegionalName, '') AS SocMarName,
+                           Address, City, PinCode AS Pincode, Phone, Email, RegNo AS RegistrationNo,
+                           PanNo AS PANNumber, TanNo AS TAN, GstNo AS GSTNumber,
+                           BankName, BankAccountNo, BankIfsc AS IFSCCode, LogoRef AS LogoPath
+                    FROM SocietyInfo
+                    WHERE COALESCE(IsActive, 1) = 1
+                    ORDER BY SocietyId ASC LIMIT 1";
+
+                using var r = cmd.ExecuteReader();
+                if (r.Read())
                 {
-                    var name = r.GetName(i);
-                    dict[name] = r.IsDBNull(i) ? "" : r.GetValue(i);
+                    for (int i = 0; i < r.FieldCount; i++)
+                    {
+                        var name = r.GetName(i);
+                        dict[name] = r.IsDBNull(i) ? "" : r.GetValue(i);
+                    }
                 }
             }
+            catch { }
             return dict;
         }
 
-        public static (DateTime start, DateTime end, string label) GetFiscalYearBounds(NpgsqlConnection conn, int societyId, int fyId)
+        public static (DateTime start, DateTime end, string label) GetFiscalYearBounds(SqliteConnection conn, int societyId, int fyId)
         {
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"
-                SELECT FYId, FYLabel, FYStart, FYEnd
-                FROM jeevika_erp.FinancialYear
-                WHERE (SocietyId = @sid OR @sid <= 0) AND (FYId = @fyid OR @fyid <= 0)
-                ORDER BY FYStart DESC LIMIT 1";
-            cmd.Parameters.AddWithValue("@sid", societyId);
-            cmd.Parameters.AddWithValue("@fyid", fyId);
-
-            using var r = cmd.ExecuteReader();
-            if (r.Read())
+            try
             {
-                var s = Convert.ToDateTime(r["FYStart"]);
-                var e = Convert.ToDateTime(r["FYEnd"]);
-                var lbl = r["FYLabel"]?.ToString() ?? $"{s.Year}-{e.Year % 100:D2}";
-                return (s, e, lbl);
+                var mgr = SqliteScopeHelper.GetManager();
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId > 0 ? societyId : 1, "MR_FY_BOUNDS");
+                using var cmd = sConn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT FYId, FYLabel, FYStart, FYEnd
+                    FROM FinancialYearIndex
+                    WHERE (@fyid <= 0 OR FYId = @fyid)
+                    ORDER BY IsActive DESC, FYStart DESC LIMIT 1";
+                cmd.Parameters.AddWithValue("@fyid", fyId);
+
+                using var r = cmd.ExecuteReader();
+                if (r.Read())
+                {
+                    var s = DateTime.TryParse(r["FYStart"]?.ToString(), out var fs) ? fs : new DateTime(DateTime.Now.Year, 4, 1);
+                    var e = DateTime.TryParse(r["FYEnd"]?.ToString(), out var fe) ? fe : new DateTime(DateTime.Now.Year + 1, 3, 31);
+                    var lbl = r["FYLabel"]?.ToString() ?? $"{s.Year}-{e.Year % 100:D2}";
+                    return (s, e, lbl);
+                }
             }
+            catch { }
 
             var now = DateTime.Now;
             var curYear = now.Month >= 4 ? now.Year : now.Year - 1;
@@ -111,7 +118,7 @@ namespace JeevikaERP.Services
         // 1. MEMBER_BILL_FORMAT (Bill Format)
         // ═══════════════════════════════════════════════════════════
         public static object GetBillFormat(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string? fromMember,
@@ -140,11 +147,11 @@ namespace JeevikaERP.Services
                        b.BillTypeId, COALESCE(bt.BillTypeName, b.BillType, 'Maintenance') AS BillTypeName,
                        m.MemberId, m.MemCode, m.MemName, m.MemName2, m.Building, m.Wing, m.FlatNo, m.Floor, m.AreaSqft, m.Email, m.ContactNo, m.PANNo,
                        m.OpPrincipal, m.OpInterest
-                FROM jeevika_erp.SocMemberBill b
-                JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
-                LEFT JOIN jeevika_erp.SocBillType bt ON b.BillTypeId = bt.BillTypeId
+                FROM SocMemberBill b
+                JOIN SocMember m ON b.MemberId = m.MemberId
+                LEFT JOIN SocBillType bt ON b.BillTypeId = bt.BillTypeId
                 WHERE (b.SocietyId = @sid OR @sid <= 0)
-                  AND b.IsDeleted = FALSE
+                  AND COALESCE(b.IsDeleted, 0) = 0
                   AND b.BillDate >= @bFrom AND b.BillDate <= @bTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -240,7 +247,7 @@ namespace JeevikaERP.Services
                 using var itemCmd = conn.CreateCommand();
                 itemCmd.CommandText = $@"
                     SELECT ItemId, BillId, AccountCode, AccountName, Amount
-                    FROM jeevika_erp.SocMemberBillItem
+                    FROM SocMemberBillItem
                     WHERE BillId = ANY(@bIds)
                     ORDER BY ItemId ASC";
                 itemCmd.Parameters.AddWithValue("@bIds", billIds.ToArray());
@@ -290,7 +297,7 @@ namespace JeevikaERP.Services
                 pCmd.CommandText = @"
                     SELECT FormatKey, Heading, PrintBldg, ShowSrNo, NewPage, 
                            ShowArrears, ShowReceipt, BlankHead, QrCode, SignType
-                    FROM jeevika_erp.socbillprintsetup
+                    FROM socbillprintsetup
                     WHERE SocietyId = @sid";
                 pCmd.Parameters.AddWithValue("@sid", societyId);
                 using var pr = pCmd.ExecuteReader();
@@ -329,7 +336,7 @@ namespace JeevikaERP.Services
         // 2. MEMBER_RECEIPT (Receipt)
         // ═══════════════════════════════════════════════════════════
         public static object GetReceipt(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string? fromReceiptNo,
@@ -351,11 +358,11 @@ namespace JeevikaERP.Services
                        v.CashBankCode, v.CashBankName, v.ChqNo, v.ChqDate, v.BankName, v.Narration, v.RefNo,
                        v.CreatedBy,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo, m.ContactNo, m.Email, m.PANNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName ILIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName LIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Receipt', 'MemberReceipt', 'MRV', 'RV')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @rFrom AND v.VoucherDate <= @rTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -378,7 +385,7 @@ namespace JeevikaERP.Services
             if (!string.IsNullOrWhiteSpace(paymentMode) && paymentMode != "all")
             {
                 if (paymentMode.Equals("Cash", StringComparison.OrdinalIgnoreCase))
-                    sql += " AND (v.CashBankName ILIKE '%Cash%' OR v.ChqNo IS NULL OR v.ChqNo = '')";
+                    sql += " AND (v.CashBankName LIKE '%Cash%' OR v.ChqNo IS NULL OR v.ChqNo = '')";
                 else if (paymentMode.Equals("Cheque", StringComparison.OrdinalIgnoreCase))
                     sql += " AND (v.ChqNo IS NOT NULL AND v.ChqNo <> '')";
             }
@@ -439,7 +446,7 @@ namespace JeevikaERP.Services
         // 3. MEMBER_DEBIT_NOTE (Debit Note)
         // ═══════════════════════════════════════════════════════════
         public static object GetDebitNote(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string? fromNoteNo,
@@ -456,7 +463,7 @@ namespace JeevikaERP.Services
         // 4. MEMBER_CREDIT_NOTE (Credit Note)
         // ═══════════════════════════════════════════════════════════
         public static object GetCreditNote(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string? fromNoteNo,
@@ -470,7 +477,7 @@ namespace JeevikaERP.Services
         }
 
         private static object GetMemberNotesByType(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string noteType,
@@ -491,11 +498,11 @@ namespace JeevikaERP.Services
             var sql = @"
                 SELECT n.NoteId, n.NoteNo, n.NoteType, n.NoteDate, n.Amount, n.Reason,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo, m.ContactNo, m.Email, m.PANNo
-                FROM jeevika_erp.SocMemberNote n
-                LEFT JOIN jeevika_erp.SocMember m ON n.MemberId = m.MemberId
+                FROM SocMemberNote n
+                LEFT JOIN SocMember m ON n.MemberId = m.MemberId
                 WHERE (n.SocietyId = @sid OR @sid <= 0)
                   AND n.NoteType = @nType
-                  AND n.IsDeleted = FALSE
+                  AND COALESCE(n.IsDeleted, 0) = 0
                   AND n.NoteDate >= @nFrom AND n.NoteDate <= @nTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -568,7 +575,7 @@ namespace JeevikaERP.Services
         // 5. MEMBER_ADJUSTMENT (Adjustment)
         // ═══════════════════════════════════════════════════════════
         public static object GetAdjustment(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string? fromVoucherNo,
@@ -589,11 +596,11 @@ namespace JeevikaERP.Services
                        v.RefNo, v.Narration, v.Particular1, v.Particular2,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo, m.ContactNo, m.ShareCertNo,
                        m.OpPrincipal, m.OpInterest
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName ILIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName LIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Adjustment', 'BillTypeTransfer', 'Journal')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @aFrom AND v.VoucherDate <= @aTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -668,7 +675,7 @@ namespace JeevikaERP.Services
         // 6. MEMBER_CONTROL_ACCOUNT (Member Control Account)
         // ═══════════════════════════════════════════════════════════
         public static object GetControlAccount(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             int? billTypeId,
@@ -686,8 +693,8 @@ namespace JeevikaERP.Services
             {
                 opCmd.CommandText = @"
                     SELECT COALESCE(SUM(OpPrincipal + OpInterest), 0)
-                    FROM jeevika_erp.SocMember
-                    WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE";
+                    FROM SocMember
+                    WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0";
                 opCmd.Parameters.AddWithValue("@sid", societyId);
                 var opRes = opCmd.ExecuteScalar();
                 if (opRes != null && opRes != DBNull.Value) openingDebtors = Convert.ToDecimal(opRes);
@@ -699,8 +706,8 @@ namespace JeevikaERP.Services
             {
                 bCmd.CommandText = @"
                     SELECT TO_CHAR(BillDate, 'YYYY-MM') AS MKey, COALESCE(SUM(TotalAmount), 0) AS TotalBilled
-                    FROM jeevika_erp.SocMemberBill
-                    WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE
+                    FROM SocMemberBill
+                    WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0
                       AND BillDate >= @sDate AND BillDate <= @eDate
                     GROUP BY TO_CHAR(BillDate, 'YYYY-MM')";
                 bCmd.Parameters.AddWithValue("@sid", societyId);
@@ -719,8 +726,8 @@ namespace JeevikaERP.Services
             {
                 rCmd.CommandText = @"
                     SELECT TO_CHAR(VoucherDate, 'YYYY-MM') AS MKey, COALESCE(SUM(Amount), 0) AS TotalReceipts
-                    FROM jeevika_erp.SocVoucherHeader
-                    WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE
+                    FROM SocVoucherHeader
+                    WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0
                       AND VoucherType IN ('Receipt', 'MemberReceipt', 'MRV', 'RV')
                       AND VoucherDate >= @sDate AND VoucherDate <= @eDate
                     GROUP BY TO_CHAR(VoucherDate, 'YYYY-MM')";
@@ -741,8 +748,8 @@ namespace JeevikaERP.Services
             {
                 nCmd.CommandText = @"
                     SELECT NoteType, TO_CHAR(NoteDate, 'YYYY-MM') AS MKey, COALESCE(SUM(Amount), 0) AS TotalNotes
-                    FROM jeevika_erp.SocMemberNote
-                    WHERE (SocietyId = @sid OR @sid <= 0) AND IsDeleted = FALSE
+                    FROM SocMemberNote
+                    WHERE (SocietyId = @sid OR @sid <= 0) AND COALESCE(IsDeleted, 0) = 0
                       AND NoteDate >= @sDate AND NoteDate <= @eDate
                     GROUP BY NoteType, TO_CHAR(NoteDate, 'YYYY-MM')";
                 nCmd.Parameters.AddWithValue("@sid", societyId);
@@ -840,7 +847,7 @@ namespace JeevikaERP.Services
         // 7. MEMBER_BALANCE_CONFIRMATION (Balance Confirmation Letter)
         // ═══════════════════════════════════════════════════════════
         public static object GetBalanceConfirmation(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? asOnDate,
@@ -857,13 +864,13 @@ namespace JeevikaERP.Services
             var sql = @"
                 SELECT m.MemberId, m.MemCode, m.MemName, m.MemName2, m.Wing, m.FlatNo, m.Building, m.AreaSqft, m.ContactNo, m.Email, m.PANNo,
                        m.OpPrincipal, m.OpInterest,
-                       COALESCE((SELECT SUM(b.TotalAmount) FROM jeevika_erp.SocMemberBill b WHERE b.MemberId = m.MemberId AND b.IsDeleted = FALSE AND b.BillDate <= @tDate), 0) AS TotalBilled,
-                       COALESCE((SELECT SUM(n.Amount) FROM jeevika_erp.SocMemberNote n WHERE n.MemberId = m.MemberId AND n.NoteType = 'DebitNote' AND n.IsDeleted = FALSE AND n.NoteDate <= @tDate), 0) AS TotalDebitNotes,
-                       COALESCE((SELECT SUM(v.Amount) FROM jeevika_erp.SocVoucherHeader v WHERE (v.PersonCode = m.MemCode OR v.RefNo = m.MemCode) AND v.VoucherType IN ('Receipt', 'MemberReceipt') AND v.IsDeleted = FALSE AND v.VoucherDate <= @tDate), 0) AS TotalReceipts,
-                       COALESCE((SELECT SUM(n.Amount) FROM jeevika_erp.SocMemberNote n WHERE n.MemberId = m.MemberId AND n.NoteType = 'CreditNote' AND n.IsDeleted = FALSE AND n.NoteDate <= @tDate), 0) AS TotalCreditNotes
-                FROM jeevika_erp.SocMember m
+                       COALESCE((SELECT SUM(b.TotalAmount) FROM SocMemberBill b WHERE b.MemberId = m.MemberId AND COALESCE(b.IsDeleted, 0) = 0 AND b.BillDate <= @tDate), 0) AS TotalBilled,
+                       COALESCE((SELECT SUM(n.Amount) FROM SocMemberNote n WHERE n.MemberId = m.MemberId AND n.NoteType = 'DebitNote' AND COALESCE(n.IsDeleted, 0) = 0 AND n.NoteDate <= @tDate), 0) AS TotalDebitNotes,
+                       COALESCE((SELECT SUM(v.Amount) FROM SocVoucherHeader v WHERE (v.PersonCode = m.MemCode OR v.RefNo = m.MemCode) AND v.VoucherType IN ('Receipt', 'MemberReceipt') AND COALESCE(v.IsDeleted, 0) = 0 AND v.VoucherDate <= @tDate), 0) AS TotalReceipts,
+                       COALESCE((SELECT SUM(n.Amount) FROM SocMemberNote n WHERE n.MemberId = m.MemberId AND n.NoteType = 'CreditNote' AND COALESCE(n.IsDeleted, 0) = 0 AND n.NoteDate <= @tDate), 0) AS TotalCreditNotes
+                FROM SocMember m
                 WHERE (m.SocietyId = @sid OR @sid <= 0)
-                  AND m.IsDeleted = FALSE";
+                  AND COALESCE(m.IsDeleted, 0) = 0";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
             cmd.Parameters.AddWithValue("@tDate", targetDate);
@@ -945,7 +952,7 @@ namespace JeevikaERP.Services
         // 8. MEMBER_BANK_DEPOSIT (Bank Deposite List)
         // ═══════════════════════════════════════════════════════════
         public static object GetBankDepositList(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string? bankName,
@@ -964,11 +971,11 @@ namespace JeevikaERP.Services
                        v.CashBankCode, v.CashBankName, v.ChqNo, v.ChqDate, v.BankName, v.Narration,
                        (v.ClearingDate IS NOT NULL) AS IsCleared, v.ClearingDate,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName ILIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName LIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Receipt', 'MemberReceipt', 'MRV', 'RV')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @dFrom AND v.VoucherDate <= @dTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -977,7 +984,7 @@ namespace JeevikaERP.Services
 
             if (!string.IsNullOrWhiteSpace(bankName) && bankName != "all")
             {
-                sql += " AND (v.CashBankName ILIKE @bName OR v.BankName ILIKE @bName)";
+                sql += " AND (v.CashBankName LIKE @bName OR v.BankName LIKE @bName)";
                 cmd.Parameters.AddWithValue("@bName", $"%{bankName.Trim()}%");
             }
 
@@ -1044,7 +1051,7 @@ namespace JeevikaERP.Services
         // 9. MEMBER_DATA_SHEET (Data Sheet — Bill & Collection Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetDataSheet(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId = 0,
             DateTime? fromDate = null,
@@ -1070,8 +1077,8 @@ namespace JeevikaERP.Services
             {
                 btCmd.CommandText = @"
                     SELECT BillTypeId, BillTypeName 
-                    FROM jeevika_erp.SocBillType 
-                    WHERE (SocietyId = @sid OR SocietyId = 0) AND IsActive = TRUE 
+                    FROM SocBillType 
+                    WHERE (SocietyId = @sid OR SocietyId = 0) AND COALESCE(IsActive, 1) = 1 
                     ORDER BY CASE WHEN LOWER(TRIM(BillTypeName)) = 'maintenance' THEN 0 ELSE 1 END, BillTypeName ASC";
                 btCmd.Parameters.AddWithValue("@sid", societyId);
                 using var rBt = btCmd.ExecuteReader();
@@ -1093,11 +1100,11 @@ namespace JeevikaERP.Services
                        b.BillTypeId, COALESCE(bt.BillTypeName, b.BillType, 'Maintenance') AS BillTypeName,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo, COALESCE(m.AreaSqft, 0) AS AreaSqft,
                        COALESCE(m.OpPrincipal, 0) AS OpPrincipal, COALESCE(m.OpInterest, 0) AS OpInterest
-                FROM jeevika_erp.SocMemberBill b
-                JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
-                LEFT JOIN jeevika_erp.SocBillType bt ON b.BillTypeId = bt.BillTypeId
+                FROM SocMemberBill b
+                JOIN SocMember m ON b.MemberId = m.MemberId
+                LEFT JOIN SocBillType bt ON b.BillTypeId = bt.BillTypeId
                 WHERE (b.SocietyId = @sid OR @sid <= 0)
-                  AND b.IsDeleted = FALSE
+                  AND COALESCE(b.IsDeleted, 0) = 0
                   AND b.BillDate >= @bFrom AND b.BillDate <= @bTo";
 
             cmdBills.Parameters.AddWithValue("@sid", societyId);
@@ -1168,17 +1175,17 @@ namespace JeevikaERP.Services
                 SELECT v.VoucherId, v.VoucherNo, v.VoucherDate, v.Amount, v.PersonName, v.PersonCode,
                        v.CashBankCode, v.CashBankName, v.ChqNo, v.ChqDate, v.BankName, v.Narration, v.RefNo,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (
                     (m.SocietyId = v.SocietyId OR v.SocietyId <= 0) AND (
                         UPPER(TRIM(COALESCE(v.PersonCode, ''))) = UPPER(TRIM(COALESCE(m.MemCode, ''))) 
                         OR UPPER(TRIM(COALESCE(v.RefNo, ''))) = UPPER(TRIM(COALESCE(m.MemCode, ''))) 
-                        OR (v.PersonName IS NOT NULL AND m.MemName IS NOT NULL AND v.PersonName ILIKE '%' || m.MemName || '%')
+                        OR (v.PersonName IS NOT NULL AND m.MemName IS NOT NULL AND v.PersonName LIKE '%' || m.MemName || '%')
                     )
                 )
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Receipt', 'MemberReceipt', 'MRV', 'RV')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @bFrom AND v.VoucherDate <= @bTo";
 
             cmdRcpt.Parameters.AddWithValue("@sid", societyId);
@@ -1443,7 +1450,7 @@ namespace JeevikaERP.Services
         // 10. MEMBER_BILL_REGISTER (Bill Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetBillRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -1457,7 +1464,7 @@ namespace JeevikaERP.Services
             try
             {
                 using var migCmd = conn.CreateCommand();
-                migCmd.CommandText = "ALTER TABLE jeevika_erp.SocMember ADD COLUMN IF NOT EXISTS GSTIN VARCHAR(50);";
+                migCmd.CommandText = "ALTER TABLE SocMember ADD COLUMN IF NOT EXISTS GSTIN VARCHAR(50);";
                 migCmd.ExecuteNonQuery();
             }
             catch { }
@@ -1484,8 +1491,8 @@ namespace JeevikaERP.Services
             {
                 btCmd.CommandText = @"
                     SELECT BillTypeId, BillTypeName 
-                    FROM jeevika_erp.SocBillType 
-                    WHERE (SocietyId = @sid OR SocietyId = 0) AND IsActive = TRUE 
+                    FROM SocBillType 
+                    WHERE (SocietyId = @sid OR SocietyId = 0) AND COALESCE(IsActive, 1) = 1 
                     ORDER BY CASE WHEN LOWER(TRIM(BillTypeName)) = 'maintenance' THEN 0 ELSE 1 END, BillTypeName ASC";
                 btCmd.Parameters.AddWithValue("@sid", societyId);
                 using var rBt = btCmd.ExecuteReader();
@@ -1505,7 +1512,7 @@ namespace JeevikaERP.Services
             {
                 hCmd.CommandText = @"
                     SELECT AccountCode, AccountName, GSTExempted, GSTApplicable 
-                    FROM jeevika_erp.SocBillTypeHead 
+                    FROM SocBillTypeHead 
                     WHERE SocietyId = @sid OR SocietyId = 0";
                 hCmd.Parameters.AddWithValue("@sid", societyId);
                 using var rH = hCmd.ExecuteReader();
@@ -1538,11 +1545,11 @@ namespace JeevikaERP.Services
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo, COALESCE(m.AreaSqft, 0) AS AreaSqft,
                        COALESCE(m.GSTIN, '') AS MemberGSTIN,
                        COALESCE(m.OpPrincipal, 0) AS OpPrincipal, COALESCE(m.OpInterest, 0) AS OpInterest
-                FROM jeevika_erp.SocMemberBill b
-                JOIN jeevika_erp.SocMember m ON b.MemberId = m.MemberId
-                LEFT JOIN jeevika_erp.SocBillType bt ON b.BillTypeId = bt.BillTypeId
+                FROM SocMemberBill b
+                JOIN SocMember m ON b.MemberId = m.MemberId
+                LEFT JOIN SocBillType bt ON b.BillTypeId = bt.BillTypeId
                 WHERE (b.SocietyId = @sid OR @sid <= 0)
-                  AND b.IsDeleted = FALSE
+                  AND COALESCE(b.IsDeleted, 0) = 0
                   AND b.BillDate >= @bFrom AND b.BillDate <= @bTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -1624,7 +1631,7 @@ namespace JeevikaERP.Services
                     opCmd.CommandText = @"
                         SELECT MemberId, LOWER(TRIM(COALESCE(BillType, ''))) AS BType,
                                COALESCE(OpPrincipal, 0) AS OpPrincipal, COALESCE(OpInterest, 0) AS OpInterest
-                        FROM jeevika_erp.SocMemberOpBalance
+                        FROM SocMemberOpBalance
                         WHERE (SocietyId = @sid OR @sid <= 0)
                           AND MemberId = ANY(@mids)";
                     opCmd.Parameters.AddWithValue("@sid", societyId);
@@ -1650,10 +1657,10 @@ namespace JeevikaERP.Services
                         SELECT b.BillId, b.MemberId, b.BillDate, b.BillTypeId,
                                COALESCE(bt.BillTypeName, b.BillType, 'Maintenance') AS BillTypeName,
                                b.PrincipalAmount, b.InterestAmount
-                        FROM jeevika_erp.SocMemberBill b
-                        LEFT JOIN jeevika_erp.SocBillType bt ON b.BillTypeId = bt.BillTypeId
+                        FROM SocMemberBill b
+                        LEFT JOIN SocBillType bt ON b.BillTypeId = bt.BillTypeId
                         WHERE (b.SocietyId = @sid OR @sid <= 0)
-                          AND b.IsDeleted = FALSE
+                          AND COALESCE(b.IsDeleted, 0) = 0
                           AND b.MemberId = ANY(@mids)
                           AND b.BillDate <= @bTo
                         ORDER BY b.BillDate ASC, b.BillId ASC";
@@ -1681,9 +1688,9 @@ namespace JeevikaERP.Services
                 {
                     rcCmd.CommandText = @"
                         SELECT VoucherDate, VoucherType, COALESCE(NULLIF(TRIM(PersonCode), ''), NULLIF(TRIM(RefNo), ''), '') AS MCode, Amount
-                        FROM jeevika_erp.SocVoucherHeader
+                        FROM SocVoucherHeader
                         WHERE (SocietyId = @sid OR @sid <= 0)
-                          AND IsDeleted = FALSE
+                          AND COALESCE(IsDeleted, 0) = 0
                           AND VoucherType IN ('MemberReceipt', 'Receipt', 'DebitNote', 'CreditNote')
                           AND VoucherDate <= @bTo";
                     rcCmd.Parameters.AddWithValue("@sid", societyId);
@@ -1711,7 +1718,7 @@ namespace JeevikaERP.Services
                 using var itemCmd = conn.CreateCommand();
                 itemCmd.CommandText = @"
                     SELECT BillId, AccountCode, AccountName, Amount 
-                    FROM jeevika_erp.SocMemberBillItem 
+                    FROM SocMemberBillItem 
                     WHERE BillId = ANY(@bids)
                     ORDER BY ItemId ASC";
                 itemCmd.Parameters.AddWithValue("@bids", billIdList.ToArray());
@@ -2087,7 +2094,7 @@ namespace JeevikaERP.Services
         // 11. MEMBER_RECEIPT_REGISTER (Receipt Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetReceiptRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -2106,17 +2113,17 @@ namespace JeevikaERP.Services
                 SELECT v.VoucherId, v.VoucherNo, v.VoucherDate, v.Amount, v.PersonName, v.PersonCode,
                        v.CashBankCode, v.CashBankName, v.ChqNo, v.ChqDate, v.BankName, v.Narration,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (
                     (m.SocietyId = v.SocietyId OR v.SocietyId <= 0) AND (
                         UPPER(TRIM(COALESCE(v.PersonCode, ''))) = UPPER(TRIM(COALESCE(m.MemCode, ''))) 
                         OR UPPER(TRIM(COALESCE(v.RefNo, ''))) = UPPER(TRIM(COALESCE(m.MemCode, ''))) 
-                        OR (v.PersonName IS NOT NULL AND m.MemName IS NOT NULL AND v.PersonName ILIKE '%' || m.MemName || '%')
+                        OR (v.PersonName IS NOT NULL AND m.MemName IS NOT NULL AND v.PersonName LIKE '%' || m.MemName || '%')
                     )
                 )
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Receipt', 'MemberReceipt', 'MRV', 'RV')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @rFrom AND v.VoucherDate <= @rTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -2131,7 +2138,7 @@ namespace JeevikaERP.Services
 
             if (!string.IsNullOrWhiteSpace(bankName) && bankName != "all")
             {
-                sql += " AND (v.CashBankName ILIKE @bName OR v.BankName ILIKE @bName)";
+                sql += " AND (v.CashBankName LIKE @bName OR v.BankName LIKE @bName)";
                 cmd.Parameters.AddWithValue("@bName", $"%{bankName.Trim()}%");
             }
 
@@ -2261,7 +2268,7 @@ namespace JeevikaERP.Services
         // 12. MEMBER_DEBIT_NOTE_REGISTER (Debit Note Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetDebitNoteRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -2277,7 +2284,7 @@ namespace JeevikaERP.Services
         // 13. MEMBER_CREDIT_NOTE_REGISTER (Credit Note Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetCreditNoteRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -2290,7 +2297,7 @@ namespace JeevikaERP.Services
         }
 
         private static object GetNotesRegisterByType(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             string noteType,
@@ -2310,11 +2317,11 @@ namespace JeevikaERP.Services
             var sql = @"
                 SELECT n.NoteId, n.NoteNo, n.NoteType, n.NoteDate, n.Amount, n.Reason,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocMemberNote n
-                LEFT JOIN jeevika_erp.SocMember m ON n.MemberId = m.MemberId
+                FROM SocMemberNote n
+                LEFT JOIN SocMember m ON n.MemberId = m.MemberId
                 WHERE (n.SocietyId = @sid OR @sid <= 0)
                   AND n.NoteType = @nType
-                  AND n.IsDeleted = FALSE
+                  AND COALESCE(n.IsDeleted, 0) = 0
                   AND n.NoteDate >= @nFrom AND n.NoteDate <= @nTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -2382,7 +2389,7 @@ namespace JeevikaERP.Services
         // 14. MEMBER_ADJUSTMENT_REGISTER (Adjustment Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetAdjustmentRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -2401,11 +2408,11 @@ namespace JeevikaERP.Services
                 SELECT v.VoucherId, v.VoucherNo, v.VoucherDate, v.Amount, v.PersonName, v.PersonCode,
                        v.RefNo, v.Narration, v.Particular1, v.Particular2,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName ILIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName LIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Adjustment', 'BillTypeTransfer')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @aFrom AND v.VoucherDate <= @aTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -2476,7 +2483,7 @@ namespace JeevikaERP.Services
         // 15. MEMBER_JV_REGISTER (Member JV Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetMemberJVRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -2495,11 +2502,11 @@ namespace JeevikaERP.Services
                 SELECT v.VoucherId, v.VoucherNo, v.VoucherDate, v.Amount, v.PersonName, v.PersonCode,
                        v.RefNo, v.Narration,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName ILIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName LIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType IN ('Journal', 'JV')
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @jFrom AND v.VoucherDate <= @jTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -2561,7 +2568,7 @@ namespace JeevikaERP.Services
                 using var dCmd = conn.CreateCommand();
                 dCmd.CommandText = @"
                     SELECT DetailId, VoucherId, AccountCode, AccountName, Debit, Credit, Narration
-                    FROM jeevika_erp.SocVoucherDetail
+                    FROM SocVoucherDetail
                     WHERE VoucherId = ANY(@vIds)
                     ORDER BY SrNo ASC, DetailId ASC";
                 dCmd.Parameters.AddWithValue("@vIds", vIds.ToArray());
@@ -2621,7 +2628,7 @@ namespace JeevikaERP.Services
         // 16. BILL_TYPE_TRF_REGISTER (Bill Type Transfer Register)
         // ═══════════════════════════════════════════════════════════
         public static object GetBillTypeTransferRegister(
-            NpgsqlConnection conn,
+            SqliteConnection conn,
             int societyId,
             int fyId,
             DateTime? fromDate,
@@ -2640,11 +2647,11 @@ namespace JeevikaERP.Services
                 SELECT v.VoucherId, v.VoucherNo, v.VoucherDate, v.Amount, v.PersonName, v.PersonCode,
                        v.RefNo, v.Narration, v.Particular1, v.Particular2, v.Status,
                        m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                FROM jeevika_erp.SocVoucherHeader v
-                LEFT JOIN jeevika_erp.SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName ILIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
+                FROM SocVoucherHeader v
+                LEFT JOIN SocMember m ON (UPPER(TRIM(v.PersonCode)) = UPPER(TRIM(m.MemCode)) OR UPPER(TRIM(v.RefNo)) = UPPER(TRIM(m.MemCode)) OR v.PersonName LIKE '%' || m.MemName || '%') AND (m.SocietyId = v.SocietyId)
                 WHERE (v.SocietyId = @sid OR @sid <= 0)
                   AND v.VoucherType = 'BillTypeTransfer'
-                  AND v.IsDeleted = FALSE
+                  AND COALESCE(v.IsDeleted, 0) = 0
                   AND v.VoucherDate >= @aFrom AND v.VoucherDate <= @aTo";
 
             cmd.Parameters.AddWithValue("@sid", societyId);
@@ -2728,13 +2735,13 @@ namespace JeevikaERP.Services
         // REPORT CONFIGURATION & HENU OS DESIGN STUDIO CRUD
         // ═══════════════════════════════════════════════════════════
 
-        public static List<Dictionary<string, object>> GetReportDefinitions(NpgsqlConnection conn)
+        public static List<Dictionary<string, object>> GetReportDefinitions(SqliteConnection conn)
         {
             var list = new List<Dictionary<string, object>>();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT id, report_key, report_name, category, COALESCE(parent_group, '') AS parent_group, description, source_type, active
-                FROM jeevika_erp.report_definitions
+                FROM report_definitions
                 ORDER BY id ASC";
 
             using var r = cmd.ExecuteReader();
@@ -2755,13 +2762,13 @@ namespace JeevikaERP.Services
             return list;
         }
 
-        public static List<Dictionary<string, object>> GetTemplates(NpgsqlConnection conn, string reportKey)
+        public static List<Dictionary<string, object>> GetTemplates(SqliteConnection conn, string reportKey)
         {
             var list = new List<Dictionary<string, object>>();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT id, report_key, template_key, template_name, template_version, template_json, is_system_template, is_active, updated_at
-                FROM jeevika_erp.report_templates
+                FROM report_templates
                 WHERE report_key = @rKey OR @rKey = 'ALL'
                 ORDER BY id ASC";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
@@ -2785,17 +2792,17 @@ namespace JeevikaERP.Services
             return list;
         }
 
-        public static bool SaveTemplate(NpgsqlConnection conn, string reportKey, string templateKey, string templateName, string templateJson, bool isSystem, string updatedBy = "SYSTEM")
+        public static bool SaveTemplate(SqliteConnection conn, string reportKey, string templateKey, string templateName, string templateJson, bool isSystem, string updatedBy = "SYSTEM")
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
-                INSERT INTO jeevika_erp.report_templates (report_key, template_key, template_name, template_json, is_system_template, is_active, updated_at)
-                VALUES (@rKey, @tKey, @tName, @tJson, @isSys, TRUE, NOW())
+                INSERT INTO report_templates (report_key, template_key, template_name, template_json, is_system_template, is_active, updated_at)
+                VALUES (@rKey, @tKey, @tName, @tJson, @isSys, TRUE, datetime('now'))
                 ON CONFLICT (report_key, template_key) DO UPDATE SET
                     template_name = EXCLUDED.template_name,
                     template_json = EXCLUDED.template_json,
-                    template_version = jeevika_erp.report_templates.template_version + 1,
-                    updated_at = NOW()
+                    template_version = report_templates.template_version + 1,
+                    updated_at = datetime('now')
                 RETURNING id, template_version;";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmd.Parameters.AddWithValue("@tKey", templateKey.ToLower().Trim());
@@ -2818,8 +2825,8 @@ namespace JeevikaERP.Services
             {
                 using var vCmd = conn.CreateCommand();
                 vCmd.CommandText = @"
-                    INSERT INTO jeevika_erp.report_template_versions (template_id, version_no, template_json, created_by, is_published, created_at)
-                    VALUES (@tId, @vNo, @tJson, @uBy, FALSE, NOW())";
+                    INSERT INTO report_template_versions (template_id, version_no, template_json, created_by, is_published, created_at)
+                    VALUES (@tId, @vNo, @tJson, @uBy, FALSE, datetime('now'))";
                 vCmd.Parameters.AddWithValue("@tId", templateId);
                 vCmd.Parameters.AddWithValue("@vNo", versionNo);
                 vCmd.Parameters.AddWithValue("@tJson", templateJson);
@@ -2832,7 +2839,7 @@ namespace JeevikaERP.Services
             return templateId > 0;
         }
 
-        public static bool PublishTemplate(NpgsqlConnection conn, string reportKey, string templateKey, string templateName, string templateJson, string publishedBy = "ADMIN")
+        public static bool PublishTemplate(SqliteConnection conn, string reportKey, string templateKey, string templateName, string templateJson, string publishedBy = "ADMIN")
         {
             // Save & increment template
             SaveTemplate(conn, reportKey, templateKey, templateName, templateJson, false, publishedBy);
@@ -2843,10 +2850,10 @@ namespace JeevikaERP.Services
             // Mark latest version as published
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
-                UPDATE jeevika_erp.report_template_versions
+                UPDATE report_template_versions
                 SET is_published = TRUE
-                WHERE template_id IN (SELECT id FROM jeevika_erp.report_templates WHERE report_key = @rKey AND template_key = @tKey)
-                  AND version_no = (SELECT template_version FROM jeevika_erp.report_templates WHERE report_key = @rKey AND template_key = @tKey);";
+                WHERE template_id IN (SELECT id FROM report_templates WHERE report_key = @rKey AND template_key = @tKey)
+                  AND version_no = (SELECT template_version FROM report_templates WHERE report_key = @rKey AND template_key = @tKey);";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmd.Parameters.AddWithValue("@tKey", templateKey.ToLower().Trim());
             cmd.ExecuteNonQuery();
@@ -2855,12 +2862,12 @@ namespace JeevikaERP.Services
             return true;
         }
 
-        public static bool DuplicateTemplate(NpgsqlConnection conn, string reportKey, string sourceTemplateKey, string newTemplateKey, string newTemplateName, string createdBy = "ADMIN")
+        public static bool DuplicateTemplate(SqliteConnection conn, string reportKey, string sourceTemplateKey, string newTemplateKey, string newTemplateName, string createdBy = "ADMIN")
         {
             string sourceJson = "{}";
             using (var cmdRead = conn.CreateCommand())
             {
-                cmdRead.CommandText = "SELECT template_json FROM jeevika_erp.report_templates WHERE report_key = @rKey AND template_key = @tKey LIMIT 1";
+                cmdRead.CommandText = "SELECT template_json FROM report_templates WHERE report_key = @rKey AND template_key = @tKey LIMIT 1";
                 cmdRead.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
                 cmdRead.Parameters.AddWithValue("@tKey", sourceTemplateKey.ToLower().Trim());
                 var res = cmdRead.ExecuteScalar();
@@ -2870,10 +2877,10 @@ namespace JeevikaERP.Services
             return SaveTemplate(conn, reportKey, newTemplateKey, newTemplateName, sourceJson, false, createdBy);
         }
 
-        public static (bool success, string message) DeleteTemplate(NpgsqlConnection conn, string reportKey, string templateKey)
+        public static (bool success, string message) DeleteTemplate(SqliteConnection conn, string reportKey, string templateKey)
         {
             using var cmdCheck = conn.CreateCommand();
-            cmdCheck.CommandText = "SELECT is_system_template FROM jeevika_erp.report_templates WHERE report_key = @rKey AND template_key = @tKey LIMIT 1";
+            cmdCheck.CommandText = "SELECT is_system_template FROM report_templates WHERE report_key = @rKey AND template_key = @tKey LIMIT 1";
             cmdCheck.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmdCheck.Parameters.AddWithValue("@tKey", templateKey.ToLower().Trim());
             var res = cmdCheck.ExecuteScalar();
@@ -2881,7 +2888,7 @@ namespace JeevikaERP.Services
             if (Convert.ToBoolean(res)) return (false, "System templates are protected and cannot be deleted");
 
             using var cmdDel = conn.CreateCommand();
-            cmdDel.CommandText = "DELETE FROM jeevika_erp.report_templates WHERE report_key = @rKey AND template_key = @tKey";
+            cmdDel.CommandText = "DELETE FROM report_templates WHERE report_key = @rKey AND template_key = @tKey";
             cmdDel.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmdDel.Parameters.AddWithValue("@tKey", templateKey.ToLower().Trim());
             bool ok = cmdDel.ExecuteNonQuery() > 0;
@@ -2889,14 +2896,14 @@ namespace JeevikaERP.Services
             return (ok, ok ? "Template deleted successfully" : "Failed to delete template");
         }
 
-        public static List<Dictionary<string, object>> GetTemplateVersions(NpgsqlConnection conn, string reportKey, string templateKey)
+        public static List<Dictionary<string, object>> GetTemplateVersions(SqliteConnection conn, string reportKey, string templateKey)
         {
             var list = new List<Dictionary<string, object>>();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT v.id, v.version_no, v.template_json, v.created_by, v.is_published, v.created_at
-                FROM jeevika_erp.report_template_versions v
-                JOIN jeevika_erp.report_templates t ON v.template_id = t.id
+                FROM report_template_versions v
+                JOIN report_templates t ON v.template_id = t.id
                 WHERE t.report_key = @rKey AND t.template_key = @tKey
                 ORDER BY v.version_no DESC";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
@@ -2918,15 +2925,15 @@ namespace JeevikaERP.Services
             return list;
         }
 
-        public static bool RollbackTemplateVersion(NpgsqlConnection conn, string reportKey, string templateKey, int versionNo, string restoredBy = "ADMIN")
+        public static bool RollbackTemplateVersion(SqliteConnection conn, string reportKey, string templateKey, int versionNo, string restoredBy = "ADMIN")
         {
             string versionJson = "";
             using (var cmdRead = conn.CreateCommand())
             {
                 cmdRead.CommandText = @"
                     SELECT v.template_json
-                    FROM jeevika_erp.report_template_versions v
-                    JOIN jeevika_erp.report_templates t ON v.template_id = t.id
+                    FROM report_template_versions v
+                    JOIN report_templates t ON v.template_id = t.id
                     WHERE t.report_key = @rKey AND t.template_key = @tKey AND v.version_no = @vNo
                     LIMIT 1";
                 cmdRead.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
@@ -2944,38 +2951,38 @@ namespace JeevikaERP.Services
             return true;
         }
 
-        public static string GetRuntimeSettings(NpgsqlConnection conn, string reportKey)
+        public static string GetRuntimeSettings(SqliteConnection conn, string reportKey)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT setting_json FROM jeevika_erp.report_runtime_settings WHERE report_key = @rKey LIMIT 1";
+            cmd.CommandText = "SELECT setting_json FROM report_runtime_settings WHERE report_key = @rKey LIMIT 1";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             var res = cmd.ExecuteScalar();
             return res?.ToString() ?? "{}";
         }
 
-        public static bool SaveRuntimeSettings(NpgsqlConnection conn, string reportKey, string settingJson, string updatedBy = "SYSTEM")
+        public static bool SaveRuntimeSettings(SqliteConnection conn, string reportKey, string settingJson, string updatedBy = "SYSTEM")
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
-                INSERT INTO jeevika_erp.report_runtime_settings (report_key, setting_json, updated_by, updated_at)
-                VALUES (@rKey, @sJson, @uBy, NOW())
+                INSERT INTO report_runtime_settings (report_key, setting_json, updated_by, updated_at)
+                VALUES (@rKey, @sJson, @uBy, datetime('now'))
                 ON CONFLICT (report_key) DO UPDATE SET
                     setting_json = EXCLUDED.setting_json,
                     updated_by = EXCLUDED.updated_by,
-                    updated_at = NOW()";
+                    updated_at = datetime('now')";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmd.Parameters.AddWithValue("@sJson", settingJson);
             cmd.Parameters.AddWithValue("@uBy", updatedBy);
             return cmd.ExecuteNonQuery() > 0;
         }
 
-        public static List<Dictionary<string, object>> GetAuditLogs(NpgsqlConnection conn, string reportKey)
+        public static List<Dictionary<string, object>> GetAuditLogs(SqliteConnection conn, string reportKey)
         {
             var list = new List<Dictionary<string, object>>();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT id, report_key, action, changed_by, old_value, new_value, version, created_at
-                FROM jeevika_erp.report_audit_log
+                FROM report_audit_log
                 WHERE report_key = @rKey OR @rKey = 'ALL'
                 ORDER BY id DESC LIMIT 100";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
@@ -2998,14 +3005,14 @@ namespace JeevikaERP.Services
             return list;
         }
 
-        public static void AddAuditLog(NpgsqlConnection conn, string reportKey, string action, string changedBy, string oldValue, string newValue, int version = 1)
+        public static void AddAuditLog(SqliteConnection conn, string reportKey, string action, string changedBy, string oldValue, string newValue, int version = 1)
         {
             try
             {
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
-                    INSERT INTO jeevika_erp.report_audit_log (report_key, action, changed_by, old_value, new_value, version, created_at)
-                    VALUES (@rKey, @act, @cBy, @oldVal, @newVal, @vNo, NOW())";
+                    INSERT INTO report_audit_log (report_key, action, changed_by, old_value, new_value, version, created_at)
+                    VALUES (@rKey, @act, @cBy, @oldVal, @newVal, @vNo, datetime('now'))";
                 cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
                 cmd.Parameters.AddWithValue("@act", action);
                 cmd.Parameters.AddWithValue("@cBy", changedBy);
@@ -3020,12 +3027,12 @@ namespace JeevikaERP.Services
             }
         }
 
-        public static bool SaveAsset(NpgsqlConnection conn, string reportKey, string assetType, string fileName, string storagePath, string mimeType, string metadataJson)
+        public static bool SaveAsset(SqliteConnection conn, string reportKey, string assetType, string fileName, string storagePath, string mimeType, string metadataJson)
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
-                INSERT INTO jeevika_erp.report_assets (report_key, asset_type, file_name, storage_path, mime_type, metadata_json, created_at)
-                VALUES (@rKey, @aType, @fName, @sPath, @mMime, @mMeta, NOW())";
+                INSERT INTO report_assets (report_key, asset_type, file_name, storage_path, mime_type, metadata_json, created_at)
+                VALUES (@rKey, @aType, @fName, @sPath, @mMime, @mMeta, datetime('now'))";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmd.Parameters.AddWithValue("@aType", assetType);
             cmd.Parameters.AddWithValue("@fName", fileName);
@@ -3035,13 +3042,13 @@ namespace JeevikaERP.Services
             return cmd.ExecuteNonQuery() > 0;
         }
 
-        public static List<Dictionary<string, object>> GetAssets(NpgsqlConnection conn, string reportKey)
+        public static List<Dictionary<string, object>> GetAssets(SqliteConnection conn, string reportKey)
         {
             var list = new List<Dictionary<string, object>>();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT id, report_key, asset_type, file_name, storage_path, mime_type, metadata_json, created_at
-                FROM jeevika_erp.report_assets
+                FROM report_assets
                 WHERE report_key = @rKey OR @rKey = 'ALL'
                 ORDER BY id DESC";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
@@ -3064,13 +3071,13 @@ namespace JeevikaERP.Services
             return list;
         }
 
-        public static List<Dictionary<string, object>> GetFilterPresets(NpgsqlConnection conn, string reportKey)
+        public static List<Dictionary<string, object>> GetFilterPresets(SqliteConnection conn, string reportKey)
         {
             var list = new List<Dictionary<string, object>>();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
                 SELECT id, report_key, preset_name, filter_json, created_by, created_at
-                FROM jeevika_erp.report_filter_presets
+                FROM report_filter_presets
                 WHERE report_key = @rKey
                 ORDER BY id ASC";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
@@ -3090,16 +3097,16 @@ namespace JeevikaERP.Services
             return list;
         }
 
-        public static bool SaveFilterPreset(NpgsqlConnection conn, string reportKey, string presetName, string filterJson, string createdBy = "USER")
+        public static bool SaveFilterPreset(SqliteConnection conn, string reportKey, string presetName, string filterJson, string createdBy = "USER")
         {
             using var cmd = conn.CreateCommand();
             cmd.CommandText = @"
-                INSERT INTO jeevika_erp.report_filter_presets (report_key, preset_name, filter_json, created_by, created_at)
-                VALUES (@rKey, @pName, @fJson, @cBy, NOW())
+                INSERT INTO report_filter_presets (report_key, preset_name, filter_json, created_by, created_at)
+                VALUES (@rKey, @pName, @fJson, @cBy, datetime('now'))
                 ON CONFLICT (report_key, preset_name) DO UPDATE SET
                     filter_json = EXCLUDED.filter_json,
                     created_by = EXCLUDED.created_by,
-                    created_at = NOW()";
+                    created_at = datetime('now')";
             cmd.Parameters.AddWithValue("@rKey", reportKey.ToUpper().Trim());
             cmd.Parameters.AddWithValue("@pName", presetName.Trim());
             cmd.Parameters.AddWithValue("@fJson", filterJson);

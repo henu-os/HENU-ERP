@@ -40,8 +40,8 @@ namespace JeevikaERP.Database.Integrity
                 conn = DbHelper.GetDbConnection();
                 if (conn.State != ConnectionState.Open) conn.Open();
 
-                string provider = conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) ? "PostgreSQL" : "SQLite";
-                string prefix = provider == "PostgreSQL" ? "jeevika_erp." : "";
+                string provider = "SQLite";
+                string prefix = "";
 
                 results.Add(new ProductionVerificationResult
                 {
