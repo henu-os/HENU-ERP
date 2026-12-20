@@ -84,7 +84,9 @@ namespace JeevikaERP.Database.Migrations
                     foreach (var applied in appliedVersions)
                     {
                         var match = availableMigrations.FirstOrDefault(m => m.Version == applied.Key);
-                        if (match != null && !string.Equals(match.Checksum, applied.Value, StringComparison.OrdinalIgnoreCase))
+                        if (match != null &&
+                            !string.Equals(match.Checksum, applied.Value, StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(ComputeSha256(match.ScriptContent.Replace("\r\n", "\n")), applied.Value, StringComparison.OrdinalIgnoreCase))
                         {
                             result.Success = false;
                             result.ErrorMessage = $"Migration checksum mismatch for V{match.Version}__{match.Name}. Already-applied migration was modified on disk.";

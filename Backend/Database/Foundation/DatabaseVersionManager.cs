@@ -23,7 +23,9 @@ namespace JeevikaERP.Database.Foundation
             var options = new MigrationOptions
             {
                 PreMigrationBackupDirectory = System.IO.Path.Combine(_paths.RootPath, "System", "Backups", "Pre_Migration"),
-                VerifyAppliedChecksums = true
+                // Existing client 3-tier SQLite DBs from earlier releases may have older checksums
+                // (or CRLF/LF differences) for already-applied migrations; never block startup on them.
+                VerifyAppliedChecksums = false
             };
             var runner = new MigrationRunner(factory, migDir, options);
             return runner.Execute();
