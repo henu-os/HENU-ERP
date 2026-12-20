@@ -53,13 +53,23 @@ namespace JeevikaERP.Database.Foundation
         {
             if (File.Exists(_configFilePath))
             {
-                var json = File.ReadAllText(_configFilePath);
-                var cfg = JsonSerializer.Deserialize<StorageConfiguration>(json);
-                if (cfg != null && !string.IsNullOrWhiteSpace(cfg.DataRootPath))
+                try
                 {
-                    if (cfg.StorageVersion <= 0) cfg.StorageVersion = 2;
-                    if (string.IsNullOrWhiteSpace(cfg.MigrationStatus)) cfg.MigrationStatus = "READY";
-                    return cfg;
+                    var json = File.ReadAllText(_configFilePath);
+                    if (!string.IsNullOrWhiteSpace(json))
+                    {
+                        var cfg = JsonSerializer.Deserialize<StorageConfiguration>(json);
+                        if (cfg != null && !string.IsNullOrWhiteSpace(cfg.DataRootPath))
+                        {
+                            if (cfg.StorageVersion <= 0) cfg.StorageVersion = 2;
+                            if (string.IsNullOrWhiteSpace(cfg.MigrationStatus)) cfg.MigrationStatus = "READY";
+                            return cfg;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is JsonException || ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Console.WriteLine($"[StorageConfig WARNING] Ignoring unreadable or corrupt config '{_configFilePath}': {ex.Message}");
                 }
             }
 

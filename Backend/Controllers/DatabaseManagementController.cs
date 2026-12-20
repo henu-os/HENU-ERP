@@ -41,19 +41,33 @@ namespace JeevikaERP.Controllers
                 return _migrationsRoot;
 
             var baseDir = AppContext.BaseDirectory;
-            var rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", ".."));
-            if (!Directory.Exists(Path.Combine(rootDir, "Database")))
-                rootDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), ".."));
+            var candidates = new List<string>();
 
             var envWebRoot = Environment.GetEnvironmentVariable("JEEVIKA_WEB_ROOT");
-            if (!string.IsNullOrEmpty(envWebRoot) && Directory.Exists(Path.Combine(envWebRoot, "Database")))
-                rootDir = envWebRoot;
-            else if (Directory.Exists(Path.Combine(baseDir, "..", "webapp", "Database")))
-                rootDir = Path.GetFullPath(Path.Combine(baseDir, "..", "webapp"));
-            else if (Directory.Exists(Path.Combine(baseDir, "Database")))
-                rootDir = baseDir;
+            if (!string.IsNullOrEmpty(envWebRoot))
+                candidates.Add(envWebRoot);
 
-            _migrationsRoot = Path.Combine(rootDir, "Database", "Local", "migrations");
+            candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "webapp")));
+            candidates.Add(baseDir);
+            candidates.Add(Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..")));
+            candidates.Add(Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..")));
+            candidates.Add(Directory.GetCurrentDirectory());
+
+            foreach (var root in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                var migPath = Path.Combine(root, "Database", "Local", "migrations");
+                if (Directory.Exists(migPath))
+                {
+                    _migrationsRoot = migPath;
+                    return _migrationsRoot;
+                }
+            }
+
+            // Fallback to conventional path even if not yet present so caller gets a clear path in error messages
+            _migrationsRoot = Path.Combine(
+                !string.IsNullOrEmpty(envWebRoot) ? envWebRoot : Path.GetFullPath(Path.Combine(baseDir, "..", "webapp")),
+                "Database", "Local", "migrations");
             return _migrationsRoot;
         }
 
@@ -112,9 +126,20 @@ namespace JeevikaERP.Controllers
                         throw new DirectoryNotFoundException(msg);
                     }
 
-                    _manager = new DatabaseManager(fullRoot, migRoot, _configService);
-                    _manager.InitializeSystemDatabase();
-                    new RolePermissionService(_manager).EnsureDefaultRolesAndPermissions();
+                    DatabaseManager? candidate = null;
+                    try
+                    {
+                        candidate = new DatabaseManager(fullRoot, migRoot, _configService);
+                        candidate.InitializeSystemDatabase();
+                        new RolePermissionService(candidate).EnsureDefaultRolesAndPermissions();
+                        _manager = candidate;
+                    }
+                    catch
+                    {
+                        _manager = null;
+                        try { candidate?.ShutdownSafely(); } catch { }
+                        throw;
+                    }
 
                     LastStartupStatus = new StorageStartupStatus
                     {

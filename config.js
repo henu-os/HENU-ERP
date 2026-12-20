@@ -5,8 +5,13 @@
 // Change API_BASE here → it updates across the ENTIRE project.
 // ═══════════════════════════════════════════════════════════
 
+// Derive origin dynamically when served over HTTP(S) so 127.0.0.1 vs localhost never mismatches
+var _resolvedOrigin = (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol))
+  ? window.location.origin
+  : 'http://127.0.0.1:5002';
+
 window.APP_CONFIG = {
-  API_BASE:             'http://localhost:5002/api',
+  API_BASE:             _resolvedOrigin + '/api',
   APP_NAME:             'JEEVIKA ERP',
   APP_VERSION:          '2.0.0',
   SESSION_TIMEOUT_HOURS: 8,
@@ -21,15 +26,15 @@ window.SUPABASE_CONFIG = {
 };
 
 // Global aliases for legacy & master module helper methods
-window.CONFIG = { apiBase: 'http://localhost:5002', API_BASE: 'http://localhost:5002/api' };
-window.AppConfig = { apiBase: 'http://localhost:5002', API_BASE: 'http://localhost:5002/api' };
-window.API_BASE_URL = 'http://localhost:5002';
+window.CONFIG = { apiBase: _resolvedOrigin, API_BASE: _resolvedOrigin + '/api' };
+window.AppConfig = { apiBase: _resolvedOrigin, API_BASE: _resolvedOrigin + '/api' };
+window.API_BASE_URL = _resolvedOrigin;
 
 window.getApiBaseUrl = function () {
   var b = (window.APP_CONFIG && window.APP_CONFIG.API_BASE) ||
           (window.CONFIG && (window.CONFIG.API_BASE || window.CONFIG.apiBase)) ||
           window.API_BASE_URL ||
-          'http://localhost:5002';
+          _resolvedOrigin;
   return String(b).replace(/\/api\/?$/, '');
 };
 

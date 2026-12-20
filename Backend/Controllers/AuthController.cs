@@ -38,6 +38,9 @@ namespace JeevikaERP.Controllers
             try
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
+                var adminUser = _config["AppSettings:DefaultAdminUser"] ?? "ADMIN";
+                var adminPass = _config["AppSettings:DefaultAdminPassword"] ?? "ADMIN";
+                mgr.EnsureDefaultAdminUser(adminUser, adminPass);
                 using var conn = mgr.OpenConnection(new JeevikaERP.Database.Foundation.DatabaseOperationContext
                 {
                     Tier = JeevikaERP.Database.Foundation.DatabaseTier.System,

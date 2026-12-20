@@ -19,6 +19,9 @@ class BackendManager {
     this.isOwnedByElectron = false;
     this.processPid = null;
     this.hasExited = false;
+    this.lastExitCode = null;
+    this.lastExitSignal = null;
+    this.recentOutput = [];
     this.logStream = null;
   }
 
@@ -102,6 +105,9 @@ class BackendManager {
       this.isOwnedByElectron = true;
       this.processPid = this.managedProcess.pid;
       this.hasExited = false;
+      this.lastExitCode = null;
+      this.lastExitSignal = null;
+      this.recentOutput = [];
 
       console.log(`[BackendManager] Successfully spawned child backend (PID: ${this.processPid})`);
       this._writeLog('INFO', `Spawned child backend PID=${this.processPid}`);
@@ -111,6 +117,8 @@ class BackendManager {
         if (line) {
           console.log(`[Backend stdout] ${line}`);
           this._writeLog('STDOUT', line);
+          this.recentOutput.push(line);
+          if (this.recentOutput.length > 12) this.recentOutput.shift();
         }
       });
 
@@ -119,6 +127,8 @@ class BackendManager {
         if (line) {
           console.error(`[Backend stderr] ${line}`);
           this._writeLog('STDERR', line);
+          this.recentOutput.push(`ERR: ${line}`);
+          if (this.recentOutput.length > 12) this.recentOutput.shift();
         }
       });
 
@@ -126,6 +136,8 @@ class BackendManager {
         console.log(`[BackendManager] Child backend (PID: ${this.processPid}) exited with code ${code}, signal ${signal}`);
         this._writeLog('EXIT', `Child backend PID=${this.processPid} exited with code=${code}, signal=${signal}`);
         this._closeLogStream();
+        this.lastExitCode = code;
+        this.lastExitSignal = signal;
         this.hasExited = true;
         this.managedProcess = null;
       });
@@ -177,8 +189,16 @@ class BackendManager {
     return {
       isOwnedByElectron: this.isOwnedByElectron,
       processPid: this.processPid,
-      isRunning: this.managedProcess !== null && !this.hasExited
+      isRunning: this.managedProcess !== null && !this.hasExited,
+      hasExited: this.hasExited,
+      lastExitCode: this.lastExitCode,
+      lastExitSignal: this.lastExitSignal
     };
+  }
+
+  getExitDiagnostic() {
+    const tail = this.recentOutput.slice(-5).join(' | ');
+    return `Backend process exited unexpectedly (code=${this.lastExitCode}, signal=${this.lastExitSignal}).${tail ? ' Details: ' + tail : ''}`;
   }
 }
 

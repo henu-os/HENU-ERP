@@ -5,6 +5,15 @@
 ; If missing, downloads and silently installs it during setup.
 ; ═══════════════════════════════════════════════════════════
 
+!macro customInit
+  ; Ensure any running HENU ERP / JeevikaERP.exe processes from a previous install are stopped
+  ; so locked binaries are replaced cleanly and stale backends do not hold port 5002.
+  nsExec::ExecToLog 'taskkill /F /IM "HENU ERP.exe" /T'
+  Pop $0
+  nsExec::ExecToLog 'taskkill /F /IM "JeevikaERP.exe" /T'
+  Pop $0
+!macroend
+
 !macro customInstall
   ; Check HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64 -> Installed == 1
   SetRegView 64

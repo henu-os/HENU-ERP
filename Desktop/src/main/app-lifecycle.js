@@ -45,15 +45,22 @@ function initializeApp(config) {
 
       if (started) {
         logStep('Polling backend readiness probe...');
-        const readiness = await readinessCheck.waitForBackendReady(config, (attempt, max) => {
-          logStep(`Probing backend readiness (attempt ${attempt}/${max})...`);
-        });
+        const readiness = await readinessCheck.waitForBackendReady(
+          config,
+          (attempt, max) => {
+            logStep(`Probing backend readiness (attempt ${attempt}/${max})...`);
+          },
+          () => backendManager.hasExited
+        );
 
         isHealthy = readiness.ready;
         logStep(`Readiness probe result: isHealthy=${isHealthy}`);
         if (!isHealthy) {
-          logStep(`Readiness check failed: ${readiness.error}`);
-          windowManager.loadErrorScreen(mainWindow, readiness.error || 'Readiness timeout', config.appEntryUrl);
+          const detail = readiness.aborted
+            ? backendManager.getExitDiagnostic()
+            : (readiness.error || 'Readiness timeout');
+          logStep(`Readiness check failed: ${detail}`);
+          windowManager.loadErrorScreen(mainWindow, detail, config.appEntryUrl);
           return;
         }
       } else {
