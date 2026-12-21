@@ -39,6 +39,18 @@
 
   <!-- Filter Strip -->
   <div class="filter-strip">
+    <div class="filter-group" style="min-width:230px;">
+      <label class="filter-label">Bill &amp; Receipt Format:</label>
+      <select class="filter-select" id="filterFormat">
+        <option value="NON_GST_MULTI_RECEIPT">1. Non-GST — Multiple Receipts</option>
+        <option value="NON_GST_SINGLE_RECEIPT">2. Non-GST — Single Receipt</option>
+        <option value="GST_MULTI_RECEIPT">3. GST — Multiple Receipts</option>
+        <option value="GST_SINGLE_RECEIPT">4. GST — Single Receipt</option>
+        <option value="MARATHI_NON_GST_SINGLE">5. Marathi Non-GST — Single Receipt</option>
+        <option value="MARATHI_NON_GST_MULTI">6. Marathi Non-GST — Multiple Receipts</option>
+      </select>
+    </div>
+
     <div class="filter-group" style="width:140px;">
       <label class="filter-label">Bill Number:</label>
       <input type="text" class="filter-input" id="filterBillNo" placeholder="All Bills">
@@ -95,12 +107,14 @@
 
   <!-- Main Viewport -->
   <main class="report-viewport">
+    <div id="fitWarningBar" class="no-print" style="display:none;width:210mm;margin:0 auto 10px;padding:8px 12px;background:#fef2f2;border:1px solid #ef4444;border-radius:4px;color:#991b1b;font-size:12px;font-weight:600;"></div>
     <div id="billContainer" style="width:100%; display:flex; flex-direction:column; align-items:center;">
       <!-- Dynamic Bill Document rendered here -->
     </div>
   </main>
 
   <script src="../henu-os-report-engine.js"></script>
+  <script src="upi-qr.js"></script>
   <script src="bill-format.js"></script>
 </body>
 </html>

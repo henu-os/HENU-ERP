@@ -38,15 +38,18 @@
     const ctx = HenuOsReportEngine.getSystemContext();
 
     try {
-      const res = await fetch(`${HenuOsReportEngine.API_BASE}/reports/member/data-sheet?societyId=${ctx.societyId}`);
+      const res = await fetch(`${HenuOsReportEngine.API_BASE}/members?societyId=${ctx.societyId}`);
       if (res.ok) {
         const json = await res.json();
-        const members = json.members || [];
+        const members = Array.isArray(json) ? json : (json.data || json.members || []);
         select.innerHTML = '<option value="">-- All Members --</option>';
         members.forEach(m => {
           const opt = document.createElement('option');
-          opt.value = m.memberCode || m.memberId || '';
-          opt.textContent = `${m.flat || ''} ${m.wing ? '(' + m.wing + ')' : ''} - ${m.memberName || ''}`.trim();
+          opt.value = m.memberCode || m.memCode || m.memberId || '';
+          const flat = m.flatNo || m.flat || m.unitNo || '';
+          const wing = m.wing || '';
+          const name = m.memberName || m.memName || m.name || '';
+          opt.textContent = `${flat} ${wing ? '(' + wing + ')' : ''} - ${name}`.trim();
           select.appendChild(opt);
         });
       }

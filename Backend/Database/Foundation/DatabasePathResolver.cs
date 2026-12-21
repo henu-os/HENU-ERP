@@ -26,7 +26,6 @@ namespace JeevikaERP.Database.Foundation
             "Database_Registry",
             "Logs",
             "Backups",
-            "Temporary",
             // Legacy-compatible subfolders preserved
             "Registry",
             "System_Settings",
@@ -49,10 +48,8 @@ namespace JeevikaERP.Database.Foundation
             Path.Combine("Backups", "Manual"),
             Path.Combine("Backups", "Pre_Migration"),
             "Recovery",
-            "Temporary",
             "Configuration",
-            "Metadata",
-            "Temp"
+            "Metadata"
         };
 
         public static readonly string[] PackageSubDirectories = new[]
@@ -334,7 +331,8 @@ namespace JeevikaERP.Database.Foundation
 
         public static string NormalizeFyCode(string fyCode)
         {
-            var cleaned = Regex.Replace((fyCode ?? "").Trim(), @"[^A-Za-z0-9_]+", "_").Trim('_');
+            var raw = Regex.Replace((fyCode ?? "").Trim(), @"^\s*F\.?\s*Y\.?\s*", "", RegexOptions.IgnoreCase);
+            var cleaned = Regex.Replace(raw, @"[^A-Za-z0-9_]+", "_").Trim('_');
             if (!cleaned.StartsWith("FY_", StringComparison.OrdinalIgnoreCase))
                 cleaned = "FY_" + cleaned;
             var m = Regex.Match(cleaned, @"^FY_(\d{4})_(\d{4})$", RegexOptions.IgnoreCase);

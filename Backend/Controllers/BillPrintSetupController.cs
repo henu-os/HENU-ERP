@@ -1,7 +1,11 @@
 // ═══════════════════════════════════════════════════════════
 // JEEVIKA ERP v2 — BillPrintSetupController (SQLite Financial Year)
 // Bill Print Layout settings stored in FY SocBillPrintSetup + JSON layout metadata
-// Supports 4 Formats: GST_DETAILED, GST_RECEIPT, NON_GST, MARATHI
+// Supports 6 A4 Formats:
+//   NON_GST_MULTI_RECEIPT, NON_GST_SINGLE_RECEIPT,
+//   GST_MULTI_RECEIPT, GST_SINGLE_RECEIPT,
+//   MARATHI_NON_GST_SINGLE, MARATHI_NON_GST_MULTI
+// (Backward-compatible aliases: GST_DETAILED, GST_RECEIPT, NON_GST, MARATHI)
 // ═══════════════════════════════════════════════════════════
 
 using System;
@@ -55,6 +59,33 @@ namespace JeevikaERP.Controllers
 
             [JsonPropertyName("sign")]
             public string Sign { get; set; } = "sig";
+
+            [JsonPropertyName("upiId")]
+            public string? UpiId { get; set; }
+
+            [JsonPropertyName("upiPayeeName")]
+            public string? UpiPayeeName { get; set; }
+
+            [JsonPropertyName("bankName")]
+            public string? BankName { get; set; }
+
+            [JsonPropertyName("bankAccountNo")]
+            public string? BankAccountNo { get; set; }
+
+            [JsonPropertyName("ifscCode")]
+            public string? IfscCode { get; set; }
+
+            [JsonPropertyName("showQrLogo")]
+            public bool ShowQrLogo { get; set; } = true;
+
+            [JsonPropertyName("notes")]
+            public string? Notes { get; set; }
+
+            [JsonPropertyName("logoDataUrl")]
+            public string? LogoDataUrl { get; set; }
+
+            [JsonPropertyName("signImageDataUrl")]
+            public string? SignImageDataUrl { get; set; }
         }
 
         [HttpGet]
@@ -67,7 +98,7 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "BILL_PRINT_GET");
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT HeaderTitle, FooterNote, ShowQrCode FROM SocBillPrintSetup WHERE BillTypeId IS NULL ORDER BY SetupId DESC LIMIT 1;";
+                cmd.CommandText = "SELECT HeaderTitle, FooterNote, ShowQrCode FROM SocBillPrintSetup ORDER BY SetupId DESC LIMIT 1;";
                 using var r = cmd.ExecuteReader();
                 if (r.Read())
                 {
@@ -137,10 +168,28 @@ namespace JeevikaERP.Controllers
                 using (var conn = SqliteScopeHelper.OpenFy(mgr, dto.SocietyId, resolvedFy, "BILL_PRINT_SAVE"))
                 using (var tx = conn.BeginTransaction())
                 {
+                    int targetBillTypeId = 0;
+                    using (var btCmd = conn.CreateCommand())
+                    {
+                        btCmd.Transaction = tx;
+                        btCmd.CommandText = "SELECT BillTypeId FROM SocBillType ORDER BY BillTypeId ASC LIMIT 1;";
+                        var obj = btCmd.ExecuteScalar();
+                        if (obj != null && obj != DBNull.Value)
+                            targetBillTypeId = Convert.ToInt32(obj);
+                    }
+                    if (targetBillTypeId <= 0)
+                    {
+                        using var insBt = conn.CreateCommand();
+                        insBt.Transaction = tx;
+                        insBt.CommandText = "INSERT INTO SocBillType (BillTypeName, IsDefault) VALUES ('Maintenance', 1); SELECT last_insert_rowid();";
+                        targetBillTypeId = Convert.ToInt32(insBt.ExecuteScalar());
+                    }
+
                     using (var del = conn.CreateCommand())
                     {
                         del.Transaction = tx;
-                        del.CommandText = "DELETE FROM SocBillPrintSetup WHERE BillTypeId IS NULL;";
+                        del.CommandText = "DELETE FROM SocBillPrintSetup WHERE BillTypeId = @btId;";
+                        del.Parameters.AddWithValue("@btId", targetBillTypeId);
                         del.ExecuteNonQuery();
                     }
                     using (var ins = conn.CreateCommand())
@@ -148,7 +197,8 @@ namespace JeevikaERP.Controllers
                         ins.Transaction = tx;
                         ins.CommandText = @"
                             INSERT INTO SocBillPrintSetup (BillTypeId, HeaderTitle, FooterNote, ShowQrCode)
-                            VALUES (NULL, @head, @footer, @qr);";
+                            VALUES (@btId, @head, @footer, @qr);";
+                        ins.Parameters.AddWithValue("@btId", targetBillTypeId);
                         ins.Parameters.AddWithValue("@head", dto.Heading ?? "MAINTENANCE BILL");
                         ins.Parameters.AddWithValue("@footer", payloadJson);
                         ins.Parameters.AddWithValue("@qr", showQr);

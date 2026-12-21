@@ -76,112 +76,112 @@
   <!-- ── 3. 8 KPI METRIC CARDS (4x2 GRID) ──────────────────────── -->
   <section class="dash-kpi-grid" aria-label="Key Performance Indicators">
     
-    <!-- Card 1: Total Sales / Billing -->
+    <!-- Card 1: Total Billing -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('mr-bill-register')">
       <div class="dash-kpi-top">
-        <span class="dash-kpi-label">TOTAL SALES</span>
-        <span class="dash-kpi-badge trend-up" id="badgeSalesTrend"><i class="bi bi-graph-up-arrow"></i> +14.2%</span>
+        <span class="dash-kpi-label">TOTAL BILLING</span>
+        <span class="dash-kpi-badge neutral" id="badgeSalesTrend">CURRENT FY</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valTotalSales">₹48,25,400</div>
+        <div class="dash-kpi-val" id="valTotalSales">₹0</div>
         <div class="dash-kpi-spark">
           <svg id="sparkSales" viewBox="0 0 76 28"></svg>
         </div>
       </div>
-      <div class="dash-kpi-sub" id="subSales">vs last month (₹42.2L)</div>
+      <div class="dash-kpi-sub" id="subSales">Total billed in active FY</div>
     </div>
 
     <!-- Card 2: Outstanding -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('mr-outstanding-list')">
       <div class="dash-kpi-top">
         <span class="dash-kpi-label">OUTSTANDING</span>
-        <span class="dash-kpi-badge danger" id="badgeOutstanding">8 OVERDUE</span>
+        <span class="dash-kpi-badge neutral" id="badgeOutstanding">0 OVERDUE</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valOutstanding">₹6,40,000</div>
+        <div class="dash-kpi-val" id="valOutstanding">₹0</div>
         <div class="dash-kpi-spark">
           <svg id="sparkOutstanding" viewBox="0 0 76 28"></svg>
         </div>
       </div>
-      <div class="dash-kpi-sub" id="subOutstanding">Action required within 5d</div>
+      <div class="dash-kpi-sub" id="subOutstanding">Unpaid member bill dues</div>
     </div>
 
     <!-- Card 3: Payments Received -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('mr-receipt-register')">
       <div class="dash-kpi-top">
         <span class="dash-kpi-label">PAYMENTS RECEIVED</span>
-        <span class="dash-kpi-badge info" id="badgeReceived">THIS MONTH</span>
+        <span class="dash-kpi-badge info" id="badgeReceived">ACTIVE FY</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valPaymentsReceived">₹32,80,000</div>
+        <div class="dash-kpi-val" id="valPaymentsReceived">₹0</div>
         <div class="dash-kpi-spark">
           <svg id="sparkReceived" viewBox="0 0 76 28"></svg>
         </div>
       </div>
-      <div class="dash-kpi-sub" id="subReceived">87% settlement through gateways</div>
+      <div class="dash-kpi-sub" id="subReceived">Member receipts &amp; collections</div>
     </div>
 
-    <!-- Card 4: Conversion / Recovery Rate -->
+    <!-- Card 4: Collection Rate -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('ar-dues-advance-ledger')">
       <div class="dash-kpi-top">
-        <span class="dash-kpi-label">CONVERSION RATE</span>
-        <span class="dash-kpi-badge purple" id="badgePending">24 PENDING</span>
+        <span class="dash-kpi-label">COLLECTION RATE</span>
+        <span class="dash-kpi-badge neutral" id="badgePending">0 PENDING</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valConversionRate">68.4%</div>
+        <div class="dash-kpi-val" id="valConversionRate">0.0%</div>
         <div class="dash-kpi-spark">
           <svg id="sparkConversion" viewBox="0 0 76 28"></svg>
         </div>
       </div>
-      <div class="dash-kpi-sub" id="subConversion">+4.8% industry average</div>
+      <div class="dash-kpi-sub" id="subConversion">Billed vs. collected ratio</div>
     </div>
 
-    <!-- Card 5: Active Clients / Members -->
+    <!-- Card 5: Active Members -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('member-master')">
       <div class="dash-kpi-top">
-        <span class="dash-kpi-label">ACTIVE CLIENTS</span>
-        <span class="dash-kpi-badge neutral" id="badgeClients">+8 this week</span>
+        <span class="dash-kpi-label">ACTIVE MEMBERS</span>
+        <span class="dash-kpi-badge neutral" id="badgeClients">0 this FY</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valActiveClients">142</div>
+        <div class="dash-kpi-val" id="valActiveClients">0</div>
       </div>
-      <div class="dash-kpi-sub">98.2% enterprise retention</div>
+      <div class="dash-kpi-sub">Registered flats &amp; units</div>
     </div>
 
-    <!-- Card 6: Active Services / Bank & Cash -->
+    <!-- Card 6: Bank & Cash Balance -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('ar-cash-bank-book')">
       <div class="dash-kpi-top">
-        <span class="dash-kpi-label">ACTIVE SERVICES</span>
-        <span class="dash-kpi-badge neutral">In Catalogue</span>
+        <span class="dash-kpi-label">BANK &amp; CASH BAL</span>
+        <span class="dash-kpi-badge neutral">Net Balance</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valActiveServices">28</div>
+        <div class="dash-kpi-val" id="valActiveServices">₹0</div>
       </div>
-      <div class="dash-kpi-sub">Custom engineering &amp; consulting</div>
+      <div class="dash-kpi-sub">Society cash &amp; bank accounts</div>
     </div>
 
-    <!-- Card 7: Products Sold / Posted Vouchers -->
+    <!-- Card 7: Posted Vouchers -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('voucher-check')">
       <div class="dash-kpi-top">
-        <span class="dash-kpi-label">PRODUCTS SOLD</span>
-        <span class="dash-kpi-badge neutral">Digital &amp; Source</span>
+        <span class="dash-kpi-label">POSTED VOUCHERS</span>
+        <span class="dash-kpi-badge neutral">Active FY</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valProductsSold">315</div>
+        <div class="dash-kpi-val" id="valProductsSold">0</div>
       </div>
-      <div class="dash-kpi-sub">Licenses &amp; micro-modules</div>
+      <div class="dash-kpi-sub">Receipts, payments &amp; journals</div>
     </div>
 
-    <!-- Card 8: Orders in Pipeline -->
+    <!-- Card 8: Pending Bills -->
     <div class="dash-kpi-card" onclick="DashboardApp.openModule('mr-outstanding-list')">
       <div class="dash-kpi-top">
-        <span class="dash-kpi-label">ORDERS IN PIPELINE</span>
-        <span class="dash-kpi-badge neutral" id="badgePipeline">₹18.9L value</span>
+        <span class="dash-kpi-label">PENDING BILLS</span>
+        <span class="dash-kpi-badge neutral" id="badgePipeline">₹0 value</span>
       </div>
       <div class="dash-kpi-mid">
-        <div class="dash-kpi-val" id="valOrdersPipeline">19</div>
+        <div class="dash-kpi-val" id="valOrdersPipeline">0</div>
       </div>
-      <div class="dash-kpi-sub">Scheduled for fulfillment</div>
+      <div class="dash-kpi-sub">Awaiting member payment</div>
     </div>
 
   </section>

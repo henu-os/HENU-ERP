@@ -81,7 +81,9 @@ namespace JeevikaERP.Database.Modules
         {
             var credRef = $"COMM_{societyId}_{channel.ToUpperInvariant()}";
             var vaultPath = Path.Combine(_dbManager.Paths.RootPath, "System", "Configuration", $"{credRef}.henuenc");
-            var tempTxt = Path.Combine(_dbManager.Paths.RootPath, "System", "Temp", $"{credRef}.tmp");
+            var tempDir = Path.Combine(Path.GetTempPath(), "HENU_ERP");
+            Directory.CreateDirectory(tempDir);
+            var tempTxt = Path.Combine(tempDir, $"{credRef}.tmp");
             File.WriteAllText(tempTxt, JsonSerializer.Serialize(new { channel, sender, secret = apiSecretOrPassword }));
             new EncryptionService(_dbManager.Paths.RootPath).EncryptFileAesGcm(tempTxt, vaultPath, "HENU_COMM_VAULT_KEY");
             File.Delete(tempTxt);

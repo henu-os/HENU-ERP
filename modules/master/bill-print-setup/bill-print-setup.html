@@ -375,10 +375,12 @@
             <div class="bps-field-row">
               <label for="bps-format">Default Bill Format</label>
               <select class="bps-select" id="bps-format" tabindex="1">
-                <option value="GST_DETAILED">1. GST Format 1 — Full Detailed Tax Invoice</option>
-                <option value="GST_RECEIPT">2. GST Format 2 — Tax Invoice with Receipt Slip</option>
-                <option value="NON_GST">3. Non-GST Format — Standard Maintenance Bill</option>
-                <option value="MARATHI">4. Marathi Format — मराठी देखभाल देयक व पावती</option>
+                <option value="NON_GST_MULTI_RECEIPT">1. Non-GST Bill — Multiple Receipts (One Page)</option>
+                <option value="NON_GST_SINGLE_RECEIPT">2. Non-GST Bill — Single Receipt (One Page)</option>
+                <option value="GST_MULTI_RECEIPT">3. GST Bill — Multiple Receipts (One Page)</option>
+                <option value="GST_SINGLE_RECEIPT">4. GST Bill — Single Receipt (One Page)</option>
+                <option value="MARATHI_NON_GST_SINGLE">5. Marathi Non-GST Bill — Single Receipt (One Page)</option>
+                <option value="MARATHI_NON_GST_MULTI">6. Marathi Non-GST Bill — Multiple Receipts (One Page)</option>
               </select>
             </div>
 
@@ -433,6 +435,66 @@
                 <option value="stamp">Stamp</option>
                 <option value="seal">Seal</option>
               </select>
+            </div>
+
+            <div class="bps-field-row" style="align-items:flex-start;">
+              <label style="padding-top:4px;">Society Logo</label>
+              <div style="flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <input type="file" id="bps-logo-file" accept="image/png,image/jpeg,image/webp" style="font-size:11px;max-width:210px;">
+                <img id="bps-logo-thumb" style="display:none;width:36px;height:36px;object-fit:contain;border:1px solid #cbd5e1;border-radius:3px;background:#fff;padding:2px;" alt="Logo">
+                <button type="button" class="cmd-btn" id="bps-logo-clear" style="padding:3px 8px;font-size:11px;display:none;" onclick="BPS.clearImage('logo')">Remove</button>
+                <div style="width:100%;font-size:10.5px;color:#64748b;">PNG/JPG/WEBP, max 500 KB (square/transparent PNG recommended).</div>
+              </div>
+            </div>
+
+            <div class="bps-field-row" style="align-items:flex-start;">
+              <label style="padding-top:4px;">Signature / Stamp / Seal</label>
+              <div style="flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <input type="file" id="bps-sign-file" accept="image/png,image/jpeg,image/webp" style="font-size:11px;max-width:210px;">
+                <img id="bps-sign-thumb" style="display:none;width:64px;height:32px;object-fit:contain;border:1px solid #cbd5e1;border-radius:3px;background:#fff;padding:2px;" alt="Sign">
+                <button type="button" class="cmd-btn" id="bps-sign-clear" style="padding:3px 8px;font-size:11px;display:none;" onclick="BPS.clearImage('sign')">Remove</button>
+                <div style="width:100%;font-size:10.5px;color:#64748b;">PNG/JPG/WEBP, max 500 KB (transparent PNG recommended). Shown when Show Sign ≠ None.</div>
+              </div>
+            </div>
+
+            <div class="bps-section-heading" style="margin-top:16px;">UPI &amp; Dynamic QR Module (Per Society)</div>
+
+            <div class="bps-field-row">
+              <label for="bps-upi-id">Society UPI ID</label>
+              <input type="text" class="bps-input" id="bps-upi-id" placeholder="e.g. societyname@sbi">
+            </div>
+
+            <div class="bps-field-row">
+              <label for="bps-upi-name">UPI Payee Name</label>
+              <input type="text" class="bps-input" id="bps-upi-name" placeholder="Defaults to Society Name">
+            </div>
+
+            <div class="bps-field-row">
+              <label for="bps-bank-name">Bank Name</label>
+              <input type="text" class="bps-input" id="bps-bank-name" placeholder="e.g. Saraswat Co-op Bank">
+            </div>
+
+            <div class="bps-field-row">
+              <label for="bps-bank-acc">Account No.</label>
+              <input type="text" class="bps-input" id="bps-bank-acc" placeholder="Society Bank Account No.">
+            </div>
+
+            <div class="bps-field-row">
+              <label for="bps-bank-ifsc">IFSC Code</label>
+              <input type="text" class="bps-input" id="bps-bank-ifsc" placeholder="e.g. SRCB0000012">
+            </div>
+
+            <div class="bps-field-row" style="align-items:flex-start;">
+              <label for="bps-notes" style="padding-top:6px;">Notes / Instructions</label>
+              <textarea class="bps-input" id="bps-notes" rows="3" placeholder="1. Please pay on or before due date.&#10;2. Late payment interest applicable as per society rules." style="height:auto;padding:6px 8px;resize:vertical;"></textarea>
+            </div>
+
+            <div id="bps-upi-live-box" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:4px;background:#f8fafc;margin-bottom:10px;margin-top:6px;">
+              <div id="bps-upi-qr-preview" style="width:58px;height:58px;display:flex;align-items:center;justify-content:center;border:1px solid #cbd5e1;background:#fff;border-radius:3px;font-size:9px;color:#64748b;text-align:center;">No UPI ID</div>
+              <div style="font-size:11px;color:#334155;line-height:1.4;">
+                <strong>Dynamic UPI QR Preview (HENU-OS Branded)</strong><br>
+                <span id="bps-upi-uri-preview" style="color:#64748b;word-break:break-all;">Enter a UPI ID above to enable dynamic per-bill QR codes.</span>
+              </div>
             </div>
 
             <div class="bps-section-heading" style="margin-top:16px;">Financial Displays</div>
@@ -497,7 +559,16 @@
         receipt: false,
         blankhead: false,
         qr: 'upi',
-        sign: 'sig'
+        sign: 'sig',
+        upiId: '',
+        upiPayeeName: '',
+        bankName: '',
+        bankAccountNo: '',
+        ifscCode: '',
+        showQrLogo: true,
+        notes: '',
+        logoDataUrl: '',
+        signImageDataUrl: ''
       };
 
       function toast(m, ok) {
@@ -520,7 +591,7 @@
 
       function loadState(state) {
         if (!state) return;
-        if (state.format) document.getElementById('bps-format').value = state.format;
+        if (state.format) document.getElementById('bps-format').value = normalizeBpsFormat(state.format);
         if (state.heading) document.getElementById('bps-heading').value = state.heading;
         document.getElementById('bps-chk-bldg').checked = !!state.bldg;
         document.getElementById('bps-chk-srno').checked = !!state.srno;
@@ -530,28 +601,119 @@
         document.getElementById('bps-chk-blankhead').checked = !!state.blankhead;
         if (state.qr) document.getElementById('bps-qr').value = state.qr;
         if (state.sign) document.getElementById('bps-sign').value = state.sign;
+        document.getElementById('bps-upi-id').value = state.upiId || '';
+        document.getElementById('bps-upi-name').value = state.upiPayeeName || '';
+        document.getElementById('bps-bank-name').value = state.bankName || '';
+        document.getElementById('bps-bank-acc').value = state.bankAccountNo || '';
+        document.getElementById('bps-bank-ifsc').value = state.ifscCode || '';
+        document.getElementById('bps-notes').value = state.notes || '';
+        initialState.logoDataUrl = state.logoDataUrl || '';
+        initialState.signImageDataUrl = state.signImageDataUrl || '';
+        updateImageThumb('logo', initialState.logoDataUrl);
+        updateImageThumb('sign', initialState.signImageDataUrl);
+        refreshLiveUpiPreview();
+      }
+
+      function updateImageThumb(kind, dataUrl) {
+        var img = document.getElementById(kind === 'logo' ? 'bps-logo-thumb' : 'bps-sign-thumb');
+        var clr = document.getElementById(kind === 'logo' ? 'bps-logo-clear' : 'bps-sign-clear');
+        if (dataUrl) {
+          img.src = dataUrl;
+          img.style.display = 'inline-block';
+          clr.style.display = 'inline-block';
+        } else {
+          img.src = '';
+          img.style.display = 'none';
+          clr.style.display = 'none';
+        }
+      }
+
+      function bindImageUpload(inputId, kind) {
+        var el = document.getElementById(inputId);
+        if (!el) return;
+        el.addEventListener('change', function () {
+          var file = this.files && this.files[0];
+          if (!file) return;
+          if (file.size > 512000) {
+            toast('Image exceeds 500 KB limit. Please choose a smaller PNG/JPG/WEBP.', false);
+            this.value = '';
+            return;
+          }
+          var reader = new FileReader();
+          reader.onload = function (ev) {
+            var res = ev.target.result || '';
+            if (kind === 'logo') initialState.logoDataUrl = res;
+            else initialState.signImageDataUrl = res;
+            updateImageThumb(kind, res);
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+      bindImageUpload('bps-logo-file', 'logo');
+      bindImageUpload('bps-sign-file', 'sign');
+
+      function refreshLiveUpiPreview() {
+        var qrMode = (document.getElementById('bps-qr').value || 'upi');
+        var upi = (document.getElementById('bps-upi-id').value || '').trim();
+        var payee = (document.getElementById('bps-upi-name').value || '').trim() || 'Society';
+        var liveBox = document.getElementById('bps-upi-live-box');
+        var box = document.getElementById('bps-upi-qr-preview');
+        var lbl = document.getElementById('bps-upi-uri-preview');
+        if (qrMode === 'none') {
+          if (liveBox) liveBox.style.display = 'none';
+          return;
+        }
+        if (liveBox) liveBox.style.display = 'flex';
+        if (!upi) {
+          box.innerHTML = 'No UPI ID';
+          lbl.textContent = 'Enter a UPI ID above to enable dynamic per-bill QR codes.';
+          return;
+        }
+        var sampleUri = 'upi://pay?pa=' + encodeURIComponent(upi) + '&pn=' + encodeURIComponent(payee) + '&am=1000.00&cu=INR&tn=Bill%20SAMPLE';
+        lbl.textContent = sampleUri;
+        if (window.HenuUpiQr) {
+          box.innerHTML = window.HenuUpiQr.toSvg(sampleUri, { showLogo: true, logoUrl: '../../../HENU-OS.png' });
+        }
+      }
+
+      ['bps-upi-id', 'bps-upi-name', 'bps-qr'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener(id === 'bps-qr' ? 'change' : 'input', refreshLiveUpiPreview);
+      });
+
+      // Normalize legacy 4-format keys into the 6-format standard
+      function normalizeBpsFormat(raw) {
+        if (raw === 'NON_GST') return 'NON_GST_MULTI_RECEIPT';
+        if (raw === 'GST_DETAILED') return 'GST_MULTI_RECEIPT';
+        if (raw === 'GST_RECEIPT') return 'GST_SINGLE_RECEIPT';
+        if (raw === 'MARATHI') return 'MARATHI_NON_GST_SINGLE';
+        return raw || 'NON_GST_MULTI_RECEIPT';
       }
 
       // Auto update heading recommendation on format change
       document.getElementById('bps-format').addEventListener('change', function () {
         var fmt = this.value;
         var headingInput = document.getElementById('bps-heading');
-        if (fmt === 'MARATHI') {
-          headingInput.value = 'मासिक देखभाल देयक';
-        } else if (fmt === 'GST_DETAILED') {
-          headingInput.value = 'TAX INVOICE';
-        } else if (fmt === 'GST_RECEIPT') {
-          headingInput.value = 'TAX INVOICE & RECEIPT';
-        } else if (fmt === 'NON_GST') {
+        if (fmt.indexOf('MARATHI') === 0) {
+          headingInput.value = 'मासिक देखभाल खर्चाचे देयक';
+        } else if (fmt.indexOf('GST_') === 0) {
+          headingInput.value = 'GST INVOICE';
+        } else {
           headingInput.value = 'MAINTENANCE BILL';
         }
       });
 
+      function getActiveFyCode() {
+        return sessionStorage.getItem('activeFYCode') || sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYCode') || localStorage.getItem('activeFYLabel') || '';
+      }
+
       window.BPS = {
         saveConfig: async function () {
           var sid = getActiveSocietyId();
+          var fy = getActiveFyCode();
           initialState = {
             societyId: sid,
+            fyCode: fy || null,
             format: document.getElementById('bps-format').value,
             heading: document.getElementById('bps-heading').value,
             bldg: document.getElementById('bps-chk-bldg').checked,
@@ -561,7 +723,16 @@
             receipt: document.getElementById('bps-chk-receipt').checked,
             blankhead: document.getElementById('bps-chk-blankhead').checked,
             qr: document.getElementById('bps-qr').value,
-            sign: document.getElementById('bps-sign').value
+            sign: document.getElementById('bps-sign').value,
+            upiId: (document.getElementById('bps-upi-id').value || '').trim(),
+            upiPayeeName: (document.getElementById('bps-upi-name').value || '').trim(),
+            bankName: (document.getElementById('bps-bank-name').value || '').trim(),
+            bankAccountNo: (document.getElementById('bps-bank-acc').value || '').trim(),
+            ifscCode: (document.getElementById('bps-bank-ifsc').value || '').trim(),
+            showQrLogo: true,
+            notes: (document.getElementById('bps-notes').value || '').trim(),
+            logoDataUrl: initialState.logoDataUrl || '',
+            signImageDataUrl: initialState.signImageDataUrl || ''
           };
           localStorage.setItem('jeevika_bps_config_' + sid, JSON.stringify(initialState));
           localStorage.setItem('jeevika_bps_config', JSON.stringify(initialState));
@@ -573,13 +744,32 @@
               body: JSON.stringify(initialState)
             });
             if (!res.ok) throw new Error("HTTP " + res.status);
+            initialState._localOnly = false;
+            localStorage.setItem('jeevika_bps_config_' + sid, JSON.stringify(initialState));
+            localStorage.setItem('jeevika_bps_config', JSON.stringify(initialState));
             toast('Bill Print Settings saved successfully in Database.', true);
           } catch (e) {
             console.warn("API error, fallback saved to localStorage:", e);
+            initialState._localOnly = true;
+            localStorage.setItem('jeevika_bps_config_' + sid, JSON.stringify(initialState));
+            localStorage.setItem('jeevika_bps_config', JSON.stringify(initialState));
             toast('Bill Print Settings saved to local cache.', true);
           }
 
           document.getElementById('bps-status-msg').innerHTML = '<i class="bi bi-check-circle-fill" style="color:#2E7D32;"></i> Configuration Saved for Society #' + sid + '.';
+        },
+
+        clearImage: function (kind) {
+          if (kind === 'logo') {
+            initialState.logoDataUrl = '';
+            var f1 = document.getElementById('bps-logo-file');
+            if (f1) f1.value = '';
+          } else {
+            initialState.signImageDataUrl = '';
+            var f2 = document.getElementById('bps-sign-file');
+            if (f2) f2.value = '';
+          }
+          updateImageThumb(kind, '');
         },
 
         resetConfig: function () {
@@ -601,10 +791,10 @@
           var qrOpt = document.getElementById('bps-qr').value;
           var signOpt = document.getElementById('bps-sign').value;
 
-          var isMarathi = format === 'MARATHI';
-          var isGstDetailed = format === 'GST_DETAILED';
-          var isGstReceipt = format === 'GST_RECEIPT';
-          var isNonGst = format === 'NON_GST';
+          var isMarathi = format.indexOf('MARATHI') === 0;
+          var isGstDetailed = format === 'GST_MULTI_RECEIPT' || format === 'GST_DETAILED';
+          var isGstReceipt = format === 'GST_SINGLE_RECEIPT' || format === 'GST_RECEIPT';
+          var isNonGst = format.indexOf('NON_GST') === 0;
 
           var css = '<style>' +
             'body { font-family: ' + (isMarathi ? '"Noto Sans Devanagari", Arial, sans-serif' : 'Arial, sans-serif') + '; font-size:12px; margin:20px; background:#f4f6f9; color:#1a1a2e; }' +
@@ -792,16 +982,33 @@
 
       async function loadConfig() {
         var sid = getActiveSocietyId();
+        var fy = getActiveFyCode();
+        var savedRaw = localStorage.getItem('jeevika_bps_config_' + sid) || localStorage.getItem('jeevika_bps_config');
+        var localData = {};
+        if (savedRaw) {
+          try { localData = JSON.parse(savedRaw) || {}; } catch (ex) { }
+        }
         try {
-          var res = await fetch(getApiBase() + '/api/bill-print-setup?societyId=' + sid);
+          var q = 'societyId=' + sid + (fy ? '&fyCode=' + encodeURIComponent(fy) : '');
+          var res = await fetch(getApiBase() + '/api/bill-print-setup?' + q);
           if (res.ok) {
             var data = await res.json();
-            if (data) initialState = data;
+            if (data) {
+              if (localData && localData._localOnly) {
+                initialState = Object.assign({}, initialState, data, localData);
+              } else {
+                initialState = Object.assign({}, initialState, localData, data);
+                ['upiId', 'upiPayeeName', 'bankName', 'bankAccountNo', 'ifscCode', 'notes', 'logoDataUrl', 'signImageDataUrl'].forEach(function (k) {
+                  if (!initialState[k] && localData[k]) initialState[k] = localData[k];
+                });
+              }
+            }
+          } else if (Object.keys(localData).length > 0) {
+            initialState = Object.assign({}, initialState, localData);
           }
         } catch (e) {
-          var saved = localStorage.getItem('jeevika_bps_config_' + sid) || localStorage.getItem('jeevika_bps_config');
-          if (saved) {
-            try { initialState = JSON.parse(saved); } catch (ex) { }
+          if (Object.keys(localData).length > 0) {
+            initialState = Object.assign({}, initialState, localData);
           }
         }
         loadState(initialState);
@@ -837,32 +1044,10 @@
         loadConfig();
         document.getElementById('bps-format').focus();
       })();
-            sn = sessionStorage.getItem('activeSocietyName') || localStorage.getItem('activeSocietyName') || localStorage.getItem('activeSocietyCode') || null;
-          }
-          if (!fy || fy === '—') {
-            fy = sessionStorage.getItem('activeFYLabel') || localStorage.getItem('activeFYLabel') || '2025-26';
-          }
-
-          if (sn && sn !== '—') {
-            var el = document.getElementById('bpsSocName');
-            if (el) el.textContent = sn;
-          }
-          if (fy && fy !== '—') {
-            var el2 = document.getElementById('bpsFyLabel');
-            if (el2) el2.textContent = fy;
-          }
-        }
-
-        syncHeaderContext();
-        setTimeout(syncHeaderContext, 100);
-        setTimeout(syncHeaderContext, 400);
-
-        loadConfig();
-        document.getElementById('bps-format').focus();
-      })();
 
     })();
   </script>
+  <script src="../../member-reports/bill-format/upi-qr.js"></script>
 </body>
 
 </html>

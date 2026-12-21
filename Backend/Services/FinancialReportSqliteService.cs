@@ -129,12 +129,11 @@ namespace JeevikaERP.Services
             var map = new Dictionary<int, (decimal Dr, decimal Cr)>();
             using var cmd = fConn.CreateCommand();
             cmd.CommandText = @"
-                SELECT d.AccountId, h.VoucherDate, COALESCE(d.Debit, 0), COALESCE(d.Credit, 0)
+                SELECT d.AccountId, h.VoucherDate, COALESCE(d.DrAmount, 0), COALESCE(d.CrAmount, 0)
                 FROM SocVoucherDetail d
                 JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                WHERE h.SocietyId = @sid AND d.AccountId IS NOT NULL
-                  AND COALESCE(h.IsDeleted, 0) = 0 AND UPPER(COALESCE(h.Status, '')) != 'DELETED';";
-            cmd.Parameters.AddWithValue("@sid", societyId);
+                WHERE d.AccountId IS NOT NULL
+                  AND UPPER(COALESCE(h.Status, '')) != 'DELETED';";
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
@@ -487,12 +486,11 @@ namespace JeevikaERP.Services
             using (var cmd = fConn.CreateCommand())
             {
                 cmd.CommandText = @"
-                    SELECT d.AccountId, h.VoucherDate, COALESCE(d.Debit, 0), COALESCE(d.Credit, 0)
+                    SELECT d.AccountId, h.VoucherDate, COALESCE(d.DrAmount, 0), COALESCE(d.CrAmount, 0)
                     FROM SocVoucherDetail d
                     JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
-                    WHERE h.SocietyId = @sid AND d.AccountId IS NOT NULL
-                      AND COALESCE(h.IsDeleted, 0) = 0 AND UPPER(COALESCE(h.Status, '')) != 'DELETED';";
-                cmd.Parameters.AddWithValue("@sid", societyId);
+                    WHERE d.AccountId IS NOT NULL
+                      AND UPPER(COALESCE(h.Status, '')) != 'DELETED';";
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
@@ -507,7 +505,11 @@ namespace JeevikaERP.Services
                 }
             }
 
-            var rows = new List<object>();
+            var flatRows = new List<(string GroupName, int GrpMainId, object Acc)>();
+            decimal grandOp = 0m, grandTot = 0m;
+            decimal[] grandMonths = new decimal[12];
+            int totalAccCount = 0;
+
             foreach (var a in accounts)
             {
                 decimal[] months = new decimal[12];
@@ -523,7 +525,13 @@ namespace JeevikaERP.Services
                 }
                 if (hideZero && totalMov == 0m && a.OpBal == 0m) continue;
 
-                rows.Add(new
+                decimal accTot = a.OpBal + months.Sum();
+                grandOp += a.OpBal;
+                grandTot += accTot;
+                for (int m = 0; m < 12; m++) grandMonths[m] += months[m];
+                totalAccCount++;
+
+                flatRows.Add((a.GroupName, a.GrpMainId, new
                 {
                     accountId = a.AccountId,
                     accCode = a.AccCode,
@@ -532,11 +540,212 @@ namespace JeevikaERP.Services
                     grpMainId = a.GrpMainId,
                     opening = a.OpBal,
                     months,
-                    total = a.OpBal + months.Sum()
+                    total = accTot
+                }));
+            }
+
+            var groups = flatRows
+                .GroupBy(x => x.GroupName, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new
+                {
+                    groupName = g.Key,
+                    grpMainId = g.First().GrpMainId,
+                    accounts = g.Select(x => x.Acc).ToList()
+                })
+                .ToList();
+
+            return new
+            {
+                success = true,
+                society = new { societyId, societyName = socName },
+                societyName = socName,
+                fyLabel = resolvedFy,
+                period = new
+                {
+                    fromDate = fyStart.ToString("yyyy-MM-dd"),
+                    toDate = fyEnd.ToString("yyyy-MM-dd"),
+                    asOnDateDisplay = fyEnd.ToString("dd-MMM-yyyy")
+                },
+                totalAccounts = totalAccCount,
+                grandOpening = grandOp,
+                grandMonths,
+                grandTotal = grandTot,
+                groups,
+                data = flatRows.Select(x => x.Acc).ToList()
+            };
+        }
+
+        public static object GetLedger(
+            int societyId, string? fyCode, int? accountId, int? mainGroupId, int? groupId,
+            string? fromAccCode, string? toAccCode, DateTime? fromDate, DateTime? toDate, bool hideBlank)
+        {
+            if (societyId <= 0) societyId = 1;
+            var (socName, _, _, _, fyStart, fyEnd, resolvedFy) = LoadMeta(societyId, fyCode);
+            DateTime dFrom = fromDate ?? fyStart;
+            DateTime dTo = toDate ?? fyEnd;
+
+            var mgr = SqliteScopeHelper.GetManager();
+            using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "FIN_LEDGER");
+
+            var allAccounts = LoadAccounts(fConn);
+            var filtered = allAccounts.AsEnumerable();
+            if (accountId.HasValue && accountId.Value > 0)
+                filtered = filtered.Where(a => a.AccountId == accountId.Value);
+            else
+            {
+                if (mainGroupId.HasValue && mainGroupId.Value > 0)
+                    filtered = filtered.Where(a => a.GrpMainId == mainGroupId.Value);
+                if (groupId.HasValue && groupId.Value > 0)
+                    filtered = filtered.Where(a => a.GroupId == groupId.Value);
+                if (!string.IsNullOrWhiteSpace(fromAccCode))
+                    filtered = filtered.Where(a => string.Compare(a.AccCode, fromAccCode.Trim(), StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!string.IsNullOrWhiteSpace(toAccCode))
+                    filtered = filtered.Where(a => string.Compare(a.AccCode, toAccCode.Trim(), StringComparison.OrdinalIgnoreCase) <= 0);
+            }
+
+            var targetAccounts = filtered.ToList();
+
+            var vhCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var pc = fConn.CreateCommand())
+            {
+                pc.CommandText = "PRAGMA table_info(SocVoucherHeader);";
+                using var pr = pc.ExecuteReader();
+                while (pr.Read()) vhCols.Add(pr.GetString(1));
+            }
+            string selChq = vhCols.Contains("ChqNo") ? "COALESCE(h.ChqNo, d.InstrumentNo, '')" : "COALESCE(d.InstrumentNo, '')";
+            string selChqDt = vhCols.Contains("ChqDate") ? "COALESCE(h.ChqDate, d.InstrumentDate, '')" : "COALESCE(d.InstrumentDate, '')";
+            string selBank = vhCols.Contains("BankName") ? "COALESCE(h.BankName, '')" : "''";
+            string selPerson = vhCols.Contains("PersonName") ? "COALESCE(h.PersonName, '')" : "''";
+            string selRef = vhCols.Contains("ReferenceNo") ? "COALESCE(h.ReferenceNo, '')" : "''";
+
+            var allLines = new List<(int AccId, int DetailId, int VoucherId, string VNo, string VType, DateTime VDate, string ChqNo, string ChqDate, string BankName, string PersonName, string RefNo, string HeaderNarr, string LineNarr, decimal Dr, decimal Cr)>();
+            var contraMap = new Dictionary<int, List<(int AccId, string Label)>>();
+
+            using (var cmd = fConn.CreateCommand())
+            {
+                cmd.CommandText = $@"
+                    SELECT d.AccountId, d.DetailId, h.VoucherId, COALESCE(h.VoucherNo, ''), COALESCE(h.VoucherType, ''),
+                           h.VoucherDate, {selChq}, {selChqDt}, {selBank}, {selPerson}, {selRef},
+                           COALESCE(h.Narration, ''), COALESCE(d.Narration, ''),
+                           COALESCE(d.DrAmount, 0), COALESCE(d.CrAmount, 0),
+                           COALESCE(a.AccountCode, ''), COALESCE(a.AccountName, '')
+                    FROM SocVoucherDetail d
+                    JOIN SocVoucherHeader h ON d.VoucherId = h.VoucherId
+                    LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
+                    WHERE d.AccountId IS NOT NULL
+                      AND UPPER(COALESCE(h.Status, '')) != 'DELETED'
+                    ORDER BY h.VoucherDate ASC, h.VoucherId ASC, d.LineNo ASC, d.DetailId ASC;";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    int aid = r.GetInt32(0);
+                    int vid = r.GetInt32(2);
+                    DateTime vdt = DateTime.TryParse(r.IsDBNull(5) ? "" : r.GetString(5), out var d) ? d : fyStart;
+                    string aCode = r.GetString(15);
+                    string aName = r.GetString(16);
+                    string lbl = string.IsNullOrWhiteSpace(aCode) ? aName : $"[{aCode}] {aName}";
+                    if (!contraMap.TryGetValue(vid, out var cl)) { cl = new List<(int, string)>(); contraMap[vid] = cl; }
+                    cl.Add((aid, lbl));
+
+                    allLines.Add((aid, r.GetInt32(1), vid, r.GetString(3), r.GetString(4), vdt,
+                        r.GetString(6), r.GetString(7), r.GetString(8), r.GetString(9), r.GetString(10),
+                        r.GetString(11), r.GetString(12), Convert.ToDecimal(r.GetValue(13)), Convert.ToDecimal(r.GetValue(14))));
+                }
+            }
+
+            var accountsOut = new List<object>();
+            var flatTxs = new List<object>();
+            decimal firstOpBal = 0m;
+            string firstOpDrCr = "Dr";
+
+            foreach (var acc in targetAccounts)
+            {
+                decimal baseNet = acc.OpDrCr.Equals("Cr", StringComparison.OrdinalIgnoreCase) ? -acc.OpBal : acc.OpBal;
+                var accLines = allLines.Where(l => l.AccId == acc.AccountId).ToList();
+
+                decimal priorNet = 0m;
+                foreach (var l in accLines.Where(l => l.VDate.Date < dFrom.Date))
+                    priorNet += (l.Dr - l.Cr);
+
+                decimal totalOpNet = baseNet + priorNet;
+                decimal effOpBal = Math.Abs(totalOpNet);
+                string effOpDrCr = totalOpNet >= 0 ? "Dr" : "Cr";
+
+                var periodLines = accLines.Where(l => l.VDate.Date >= dFrom.Date && l.VDate.Date <= dTo.Date).ToList();
+                if (hideBlank && effOpBal == 0m && periodLines.Count == 0) continue;
+
+                decimal running = totalOpNet;
+                decimal totDr = 0m, totCr = 0m;
+                var txDtos = new List<object>();
+
+                foreach (var l in periodLines)
+                {
+                    totDr += l.Dr;
+                    totCr += l.Cr;
+                    running += (l.Dr - l.Cr);
+
+                    string contra = contraMap.TryGetValue(l.VoucherId, out var cl)
+                        ? string.Join(" / ", cl.Where(x => x.AccId != acc.AccountId).Select(x => x.Label).Distinct())
+                        : "";
+
+                    string narr = !string.IsNullOrWhiteSpace(l.LineNarr) ? l.LineNarr : l.HeaderNarr;
+                    if (!string.IsNullOrWhiteSpace(contra) && string.IsNullOrWhiteSpace(narr)) narr = contra;
+
+                    var dto = new
+                    {
+                        detailId = l.DetailId,
+                        voucherId = l.VoucherId,
+                        voucherNo = l.VNo,
+                        voucherType = l.VType,
+                        voucherDate = l.VDate.ToString("yyyy-MM-dd"),
+                        chqNo = !string.IsNullOrWhiteSpace(l.ChqNo) ? l.ChqNo : l.RefNo,
+                        chqDate = l.ChqDate,
+                        bankName = l.BankName,
+                        personName = l.PersonName,
+                        narration = narr,
+                        contraAccount = contra,
+                        debit = l.Dr,
+                        credit = l.Cr,
+                        runningBalance = Math.Abs(running),
+                        runningDrCr = running >= 0 ? "Dr" : "Cr"
+                    };
+                    txDtos.Add(dto);
+                    if (accountId.HasValue && accountId.Value > 0) flatTxs.Add(dto);
+                }
+
+                if (accountsOut.Count == 0)
+                {
+                    firstOpBal = effOpBal;
+                    firstOpDrCr = effOpDrCr;
+                }
+
+                accountsOut.Add(new
+                {
+                    accountId = acc.AccountId,
+                    accCode = acc.AccCode,
+                    accName = acc.AccName,
+                    groupName = acc.GroupName,
+                    grpMainId = acc.GrpMainId,
+                    opBal = effOpBal,
+                    opDrCr = effOpDrCr,
+                    totalDebit = totDr,
+                    totalCredit = totCr,
+                    closingBal = Math.Abs(running),
+                    closingDrCr = running >= 0 ? "Dr" : "Cr",
+                    transactions = txDtos
                 });
             }
 
-            return new { success = true, societyName = socName, fyLabel = resolvedFy, data = rows };
+            return new
+            {
+                success = true,
+                societyName = socName,
+                fyLabel = resolvedFy,
+                opBal = firstOpBal,
+                opDrCr = firstOpDrCr,
+                accounts = accountsOut,
+                transactions = flatTxs
+            };
         }
     }
 }

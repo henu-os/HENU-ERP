@@ -9,6 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- PostgreSQL Driver -->
+    <PackageReference Include="Npgsql" Version="8.0.5" />
+
     <!-- SQLite Driver -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.8" />
 

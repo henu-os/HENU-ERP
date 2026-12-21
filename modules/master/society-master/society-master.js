@@ -301,6 +301,10 @@ async function smSave() {
       if (json.activeFY && json.activeFY.fYLabel) {
         sessionStorage.setItem('activeFYId', String(json.activeFY.fYId || '1'));
         sessionStorage.setItem('activeFYLabel', json.activeFY.fYLabel);
+        if (json.activeFY.fYCode) {
+          sessionStorage.setItem('activeFYCode', json.activeFY.fYCode);
+          localStorage.setItem('activeFYCode', json.activeFY.fYCode);
+        }
         localStorage.setItem('activeFYId', String(json.activeFY.fYId || '1'));
         localStorage.setItem('activeFYLabel', json.activeFY.fYLabel);
 
@@ -318,15 +322,32 @@ async function smSave() {
       const currentId = localStorage.getItem('activeSocietyId') || sessionStorage.getItem('activeSocietyId');
       const currentCode = localStorage.getItem('activeSocietyCode') || sessionStorage.getItem('activeSocietyCode');
       const savedId = smEditId || json.societyId;
-      const isCurrentActive = (currentId && savedId && String(savedId) === String(currentId)) ||
+      const isOnboarding = sessionStorage.getItem('henu_first_society_onboarding') === '1' || !currentId || currentId === '0';
+      const isCurrentActive = isOnboarding ||
+                              (currentId && savedId && String(savedId) === String(currentId)) ||
                               (currentCode && payload.SocietyCode === currentCode);
-      if (isCurrentActive) {
+      if (isCurrentActive && savedId) {
+        sessionStorage.removeItem('henu_first_society_onboarding');
+        localStorage.setItem('activeSocietyId', String(savedId));
+        sessionStorage.setItem('activeSocietyId', String(savedId));
         localStorage.setItem('activeSocietyCode', payload.SocietyCode);
         sessionStorage.setItem('activeSocietyCode', payload.SocietyCode);
         localStorage.setItem('activeSocietyName', payload.SocietyName);
         sessionStorage.setItem('activeSocietyName', payload.SocietyName);
         localStorage.setItem('activeSocietyGSTApplicable', gstOn ? 'Y' : 'N');
         sessionStorage.setItem('activeSocietyGSTApplicable', gstOn ? 'Y' : 'N');
+
+        const fyId = json.activeFY ? json.activeFY.fYId : (sessionStorage.getItem('activeFYId') || '1');
+        const fyLabel = json.activeFY ? json.activeFY.fYLabel : (sessionStorage.getItem('activeFYLabel') || '');
+        if (typeof WorkspaceBridge !== 'undefined' && WorkspaceBridge.setActiveSociety) {
+          WorkspaceBridge.setActiveSociety(savedId, payload.SocietyCode, payload.SocietyName, gstOn, fyId, fyLabel, true);
+        } else if (window.parent && window.parent !== window) {
+          window.parent.postMessage({
+            type: 'JEEVIKA_WORKSPACE_CMD',
+            action: 'setActiveSociety',
+            payload: { societyId: savedId, code: payload.SocietyCode, name: payload.SocietyName, gstOn, fyId, fyLabel, isPrimary: true }
+          }, '*');
+        }
         if (typeof WorkspaceBridge !== 'undefined') {
           WorkspaceBridge.updateGstMenuVisibility();
         }

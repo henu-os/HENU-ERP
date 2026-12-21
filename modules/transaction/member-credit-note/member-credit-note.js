@@ -87,17 +87,20 @@
     var data = await fetchApiData('/api/bill-types?societyId=' + sid);
     if (data && Array.isArray(data)) billTypes = data;
 
-    try {
-      var storedStr = localStorage.getItem('jeevika_bill_types_' + sid) || localStorage.getItem('jeevika_bill_types_global');
-      if (storedStr) {
-        var bObj = JSON.parse(storedStr);
-        Object.keys(bObj).forEach(function (typeName) {
-          if (!billTypes.some(function (existing) { return (existing.billTypeName || existing.name || '').toUpperCase() === typeName.trim().toUpperCase(); })) {
-            billTypes.push({ billTypeId: bObj[typeName].id || Date.now(), billTypeName: typeName });
-          }
-        });
-      }
-    } catch (e) {}
+    if (billTypes.length === 0) {
+      try {
+        var storedStr = localStorage.getItem('jeevika_bill_types_' + sid) || localStorage.getItem('jeevika_bill_types_global');
+        if (storedStr) {
+          var bObj = JSON.parse(storedStr);
+          Object.keys(bObj).forEach(function (typeName) {
+            var normNew = typeName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            if (normNew && !billTypes.some(function (existing) { return (existing.billTypeName || existing.name || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === normNew; })) {
+              billTypes.push({ billTypeId: bObj[typeName].id || Date.now(), billTypeName: typeName });
+            }
+          });
+        }
+      } catch (e) {}
+    }
 
     renderBillTypePills();
   }
@@ -111,8 +114,9 @@
     var seen = {};
     billTypes.forEach(function (bt) {
       var name = (bt.billTypeName || bt.name || '').trim().toUpperCase();
-      if (!name || seen[name]) return;
-      seen[name] = true;
+      var normKey = name.replace(/[^A-Z0-9]/g, '');
+      if (!name || !normKey || seen[normKey]) return;
+      seen[normKey] = true;
 
       var isActive = (activeBillType === name);
       html += '<button class="billtype-pill ' + (isActive ? 'active' : '') + '" onclick="filterByBillType(\'' + escHtml(name) + '\', this)">' + escHtml(name) + '</button>';
@@ -200,6 +204,7 @@
           voucherNo: n.voucherNo || n.noteNo || n.cnNo,
           cnDate: n.noteDate || n.voucherDate || n.cnDate,
           voucherDate: n.voucherDate || n.noteDate || n.cnDate,
+          dueDate: n.dueDate || '',
           memberId: n.memberId || 0,
           memberCode: n.memberCode || '',
           memberName: n.memberName || n.personName,
@@ -807,13 +812,16 @@
 
     try {
       var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
+      var isEditing = !!(document.getElementById('frm-cnno') && document.getElementById('frm-cnno').readOnly && selectedCreditNoteId);
       var notePayload = {
+        noteId: isEditing ? (parseInt(selectedCreditNoteId, 10) || 0) : 0,
         societyId: payload.societyId,
         fyId: payload.fyId,
         noteNo: payload.cnNo,
         noteType: 'MemberCreditNote',
         billType: payload.billType || activeTypeName,
         noteDate: payload.cnDate,
+        dueDate: payload.dueDate,
         amount: payload.totalAmount,
         memberId: payload.memberId,
         memberCode: payload.memberCode,

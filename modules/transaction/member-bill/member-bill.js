@@ -130,18 +130,20 @@
       billTypes.unshift({ billTypeId: 1, billTypeName: 'Maintenance' });
     }
 
-    try {
-      var storedStr = localStorage.getItem('jeevika_bill_types_' + sid) || localStorage.getItem('jeevika_bill_types_global');
-      if (storedStr) {
-        var bObj = JSON.parse(storedStr);
-        Object.keys(bObj).forEach(function (typeName) {
-          var tClean = typeName.trim().toUpperCase();
-          if (!billTypes.some(function (existing) { return (existing.billTypeName || existing.name || '').trim().toUpperCase() === tClean; })) {
-            billTypes.push({ billTypeId: bObj[typeName].id || Date.now(), billTypeName: typeName });
-          }
-        });
-      }
-    } catch (e) {}
+    if (billTypes.length === 0) {
+      try {
+        var storedStr = localStorage.getItem('jeevika_bill_types_' + sid) || localStorage.getItem('jeevika_bill_types_global');
+        if (storedStr) {
+          var bObj = JSON.parse(storedStr);
+          Object.keys(bObj).forEach(function (typeName) {
+            var tClean = typeName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            if (tClean && !billTypes.some(function (existing) { return (existing.billTypeName || existing.name || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') === tClean; })) {
+              billTypes.push({ billTypeId: bObj[typeName].id || Date.now(), billTypeName: typeName });
+            }
+          });
+        }
+      } catch (e) {}
+    }
 
     // Deduplicate billTypes strictly by uppercase trim name
     var uniqueList = [];
@@ -178,8 +180,9 @@
     billTypes.forEach(function (bt) {
       var name = (bt.billTypeName || bt.name || '').trim();
       var key = name.toUpperCase();
-      if (!name || seenPills[key]) return;
-      seenPills[key] = true;
+      var normKey = key.replace(/[^A-Z0-9]/g, '');
+      if (!name || !normKey || seenPills[normKey]) return;
+      seenPills[normKey] = true;
 
       var isActive = (activeBillType.toUpperCase() === key);
       html += '<span class="mb-type-pill ' + (isActive ? 'active' : '') + '" onclick="setBillTypeFilter(\'' + key + '\', this)">' + name.toUpperCase() + '</span>';
@@ -1954,6 +1957,11 @@
     }
 
     var bill = bills.find(function (x) { return String(x.billId) === String(bId) || String(x.billNo) === String(bId); });
+    if (bill && bill.billNo) {
+      var unifiedUrl = '../member-reports/bill-format/bill-format.html?billNo=' + encodeURIComponent(bill.billNo);
+      var popup = window.open(unifiedUrl, '_blank');
+      if (popup) return;
+    }
     var items = [];
 
     var numericId = parseInt(bId, 10);

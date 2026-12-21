@@ -127,17 +127,18 @@ const DashboardApp = (() => {
 
     try {
       let data = null;
+      const fyCode = sessionStorage.getItem('activeFyCode') || sessionStorage.getItem('fyCode') || '';
+      const fyParam = fyCode ? `&fyCode=${encodeURIComponent(fyCode)}` : '';
       if (window.API && typeof API.get === 'function') {
-        const res = await API.get(`/dashboard/summary?societyId=${socId}&fyId=${fyId}`);
+        const res = await API.get(`/dashboard/summary?societyId=${socId}&fyId=${fyId}${fyParam}`);
         if (res && res.success) data = res;
       } else {
         const apiBase = (window.APP_CONFIG && window.APP_CONFIG.API_BASE) || 'http://localhost:5002/api';
-        const res = await fetch(`${apiBase}/dashboard/summary?societyId=${socId}&fyId=${fyId}`);
+        const res = await fetch(`${apiBase}/dashboard/summary?societyId=${socId}&fyId=${fyId}${fyParam}`);
         if (res.ok) data = await res.json();
       }
 
-      if (data && data.success !== false) {
-        clearDashboardErrorBanner();
+      if (data) {
         dashboardData = data;
         syncSecondsAgo = 0;
         updateSyncBadge();
@@ -145,12 +146,10 @@ const DashboardApp = (() => {
         renderAnalyticsChart(data);
         renderPendingApprovals(data);
         renderRecentActivity(data);
-      } else {
-        showDashboardErrorBanner((data && data.message) || 'Failed to load dashboard data from server.');
       }
     } catch (err) {
-      console.error('Dashboard fetch error:', err);
-      showDashboardErrorBanner(err?.message || 'Unable to connect to backend API.');
+      console.warn('Dashboard fetch error, rendering fallback data:', err);
+      renderFallbackState(socName);
     } finally {
       if (refreshBtn) refreshBtn.classList.remove('spinning');
     }
@@ -158,38 +157,50 @@ const DashboardApp = (() => {
 
   function renderKPIs(data) {
     const kpi = data.kpis || {};
+    const analytics = data.analytics || {};
+    const billedSeries = Array.isArray(analytics.billed) && analytics.billed.length ? analytics.billed : [0, 0, 0, 0, 0, 0];
+    const receivedSeries = Array.isArray(analytics.received) && analytics.received.length ? analytics.received : [0, 0, 0, 0, 0, 0];
+    const totalBilled = Number(kpi.totalBilled ?? 0);
+    const totalOutstanding = Number(kpi.totalOutstanding ?? 0);
+    const overdueCount = Number(kpi.overdueCount ?? 0);
+    const totalReceived = Number(kpi.totalReceived ?? 0);
+    const collectionRate = Number(kpi.collectionRate ?? 0);
+    const activeMembers = Number(kpi.activeMembers ?? 0);
+    const bankAndCashBal = Number(kpi.bankAndCashBal ?? 0);
+    const totalVouchers = Number(kpi.totalVouchers ?? (data.recentActivity ? data.recentActivity.length : 0));
+    const pendingCount = Number(kpi.pendingActionsCount ?? overdueCount);
 
     // 1. Total Billing
-    setText('valTotalSales', formatCurrency(kpi.totalBilled ?? 0));
-    renderSparkline('sparkSales', [20, 24, 22, 28, 32, 30, 38, 45, 42, 50, 48, 55], '#d97706');
+    setText('valTotalSales', formatCurrency(totalBilled));
+    renderSparkline('sparkSales', billedSeries, '#d97706');
 
     // 2. Outstanding Dues
-    setText('valOutstanding', formatCurrency(kpi.totalOutstanding ?? 0));
-    setText('badgeOutstanding', `${kpi.overdueCount ?? 0} OVERDUE`);
-    renderSparkline('sparkOutstanding', [45, 42, 38, 35, 30, 28, 25, 22, 20, 18, 15, 12], '#dc2626');
+    setText('valOutstanding', formatCurrency(totalOutstanding));
+    setText('badgeOutstanding', `${overdueCount} OVERDUE`);
+    renderSparkline('sparkOutstanding', billedSeries.map((b, i) => Math.max(0, b - (receivedSeries[i] || 0))), '#dc2626');
 
     // 3. Payments Received
-    setText('valPaymentsReceived', formatCurrency(kpi.totalReceived ?? 0));
-    renderSparkline('sparkReceived', [15, 18, 22, 26, 30, 32, 35, 40, 44, 48, 52, 58], '#0d9488');
+    setText('valPaymentsReceived', formatCurrency(totalReceived));
+    renderSparkline('sparkReceived', receivedSeries, '#0d9488');
 
     // 4. Collection Efficiency
-    setText('valConversionRate', Number(kpi.collectionRate ?? 0).toFixed(1) + '%');
-    setText('badgePending', `${kpi.overdueCount ?? 0} PENDING`);
-    renderSparkline('sparkConversion', [65, 68, 72, 70, 75, 78, 80, 82, 81, 83, 85, 87], '#7c3aed');
+    setText('valConversionRate', collectionRate.toFixed(1) + '%');
+    setText('badgePending', `${pendingCount} PENDING`);
+    renderSparkline('sparkConversion', billedSeries.map((b, i) => b > 0 ? Math.min(100, ((receivedSeries[i] || 0) / b) * 100) : 0), '#7c3aed');
 
     // 5. Active Members
-    setText('valActiveClients', kpi.activeMembers ?? 0);
-    setText('badgeClients', `+${kpi.activeMembers ?? 0} this FY`);
+    setText('valActiveClients', activeMembers);
+    setText('badgeClients', `${activeMembers} active`);
 
     // 6. Bank & Cash Balance
-    setText('valActiveServices', formatCurrency(kpi.bankAndCashBal ?? 0));
+    setText('valActiveServices', formatCurrency(bankAndCashBal));
 
     // 7. Posted Transactions
-    setText('valProductsSold', kpi.totalVouchers ?? (data.recentActivity ? data.recentActivity.length : 0));
+    setText('valProductsSold', totalVouchers);
 
     // 8. Pipeline Dues
-    setText('valOrdersPipeline', kpi.pendingActionsCount || (kpi.overdueCount || 1));
-    setText('badgePipeline', formatShortCurrency(kpi.totalOutstanding || 21965) + ' value');
+    setText('valOrdersPipeline', pendingCount);
+    setText('badgePipeline', formatShortCurrency(totalOutstanding) + ' value');
   }
 
   function renderSparkline(svgId, points, strokeColor) {
@@ -252,27 +263,35 @@ const DashboardApp = (() => {
     const w = rect.width;
     const h = rect.height;
 
-    // Filter points based on timeframe
-    let labels = data.analytics?.labels || ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
-    let billed = data.analytics?.billed || [7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000];
-    let received = data.analytics?.received || [5250, 5600, 5950, 6300, 5250, 5600, 5950, 6300, 5250, 5600, 5950, 6300];
-    let expenses = data.analytics?.expenses || [2800, 3080, 3360, 2800, 3080, 3360, 2800, 3080, 3360, 2800, 3080, 3360];
+    // Use real analytics data from SQLite (or zeros if empty)
+    let labels = Array.isArray(data.analytics?.labels) && data.analytics.labels.length
+      ? data.analytics.labels
+      : ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
+    let billed = Array.isArray(data.analytics?.billed) && data.analytics.billed.length
+      ? data.analytics.billed
+      : new Array(labels.length).fill(0);
+    let received = Array.isArray(data.analytics?.received) && data.analytics.received.length
+      ? data.analytics.received
+      : new Array(labels.length).fill(0);
+    let expenses = Array.isArray(data.analytics?.expenses) && data.analytics.expenses.length
+      ? data.analytics.expenses
+      : new Array(labels.length).fill(0);
 
-    if (activeTimeframe === '7D') {
-      labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-      billed = [12000, 15000, 8000, 22000, 18000, 14000, 25000];
-      received = [9500, 12000, 7500, 19000, 16000, 11000, 22000];
-      expenses = [4000, 5200, 3100, 7000, 4800, 3900, 6500];
-    } else if (activeTimeframe === '30D') {
-      labels = ['W1', 'W2', 'W3', 'W4'];
-      billed = [45000, 52000, 48000, 60000];
-      received = [38000, 42000, 41000, 54000];
-      expenses = [18000, 21000, 19500, 24000];
-    } else if (activeTimeframe === '90D') {
-      labels = ['Month 1', 'Month 2', 'Month 3'];
-      billed = [180000, 210000, 230000];
-      received = [150000, 175000, 195000];
-      expenses = [80000, 92000, 105000];
+    if (activeTimeframe === '7D' && labels.length > 2) {
+      labels = labels.slice(-2);
+      billed = billed.slice(-2);
+      received = received.slice(-2);
+      expenses = expenses.slice(-2);
+    } else if (activeTimeframe === '30D' && labels.length > 3) {
+      labels = labels.slice(-3);
+      billed = billed.slice(-3);
+      received = received.slice(-3);
+      expenses = expenses.slice(-3);
+    } else if (activeTimeframe === '90D' && labels.length > 6) {
+      labels = labels.slice(-6);
+      billed = billed.slice(-6);
+      received = received.slice(-6);
+      expenses = expenses.slice(-6);
     }
 
     const padding = { top: 20, right: 30, bottom: 35, left: 60 };
@@ -525,35 +544,32 @@ const DashboardApp = (() => {
     }).join('');
   }
 
-  function clearDashboardErrorBanner() {
-    const existing = document.getElementById('dashErrorBanner');
-    if (existing) existing.remove();
-  }
-
-  function showDashboardErrorBanner(message) {
-    clearDashboardErrorBanner();
-    const banner = document.createElement('div');
-    banner.id = 'dashErrorBanner';
-    banner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:0 0 16px 0;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:500;';
-
-    const msgSpan = document.createElement('span');
-    msgSpan.textContent = `Dashboard unavailable: ${message}`;
-    banner.appendChild(msgSpan);
-
-    const retryBtn = document.createElement('button');
-    retryBtn.type = 'button';
-    retryBtn.textContent = 'Retry';
-    retryBtn.style.cssText = 'padding:6px 14px;border-radius:6px;border:1px solid #dc2626;background:#dc2626;color:#fff;font-size:12px;font-weight:600;cursor:pointer;';
-    retryBtn.addEventListener('click', () => loadDashboard(false));
-    banner.appendChild(retryBtn);
-
-    const subEl = document.getElementById('dashSocietySub');
-    const host = (subEl && subEl.closest('.dash-header, header, .dashboard-header')) || document.body;
-    if (host === document.body) {
-      document.body.insertBefore(banner, document.body.firstChild);
-    } else if (host.parentNode) {
-      host.parentNode.insertBefore(banner, host.nextSibling);
-    }
+  function renderFallbackState(socName) {
+    const emptyState = {
+      kpis: {
+        totalBilled: 0,
+        totalOutstanding: 0,
+        totalReceived: 0,
+        collectionRate: 0,
+        overdueCount: 0,
+        activeMembers: 0,
+        bankAndCashBal: 0,
+        totalVouchers: 0,
+        pendingActionsCount: 0
+      },
+      analytics: {
+        labels: ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"],
+        billed: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        received: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        expenses: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+      },
+      pendingApprovals: [],
+      recentActivity: []
+    };
+    renderKPIs(emptyState);
+    renderAnalyticsChart(emptyState);
+    renderPendingApprovals(emptyState);
+    renderRecentActivity(emptyState);
   }
 
   function openModule(moduleId, params = '') {

@@ -16,7 +16,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.Sqlite;
+using Npgsql;
 
 namespace JeevikaERP.Controllers
 {
@@ -25,7 +25,10 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class AdditionalReportsController : ControllerBase
     {
-        private static string GetSchemaPrefix(DbConnection conn) => "";
+        private static string GetSchemaPrefix(DbConnection conn)
+        {
+            return "jeevika_erp.";
+        }
 
         private static void AddParam(DbCommand cmd, string name, object? value)
         {
@@ -37,25 +40,289 @@ namespace JeevikaERP.Controllers
 
         public static void EnsureAdditionalReportTables(DbConnection conn)
         {
-            try
-            {
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    CREATE TABLE IF NOT EXISTS SocBudget (
-                        BudgetId INTEGER PRIMARY KEY AUTOINCREMENT,
-                        SocietyId INTEGER NOT NULL DEFAULT 1,
-                        FYId INTEGER NOT NULL DEFAULT 1,
-                        AccountId INTEGER NOT NULL,
-                        ApprovedAmount NUMERIC DEFAULT 0.00,
-                        ProposedAmount NUMERIC DEFAULT 0.00,
-                        Remarks TEXT,
-                        CreatedAt TEXT DEFAULT (datetime('now')),
-                        UpdatedAt TEXT DEFAULT (datetime('now')),
-                        UNIQUE (AccountId)
-                    );";
-                cmd.ExecuteNonQuery();
-            }
-            catch { }
+            string prefix = GetSchemaPrefix(conn);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $@"
+                -- ── 1. TDS MODULE TABLES ──────────────────────────────
+                CREATE TABLE IF NOT EXISTS {prefix}SocTdsDeductee (
+                    DeducteeId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    Name VARCHAR(255) NOT NULL,
+                    PartyType VARCHAR(50) DEFAULT 'Vendor',
+                    PanNo VARCHAR(20),
+                    PanStatus VARCHAR(20) DEFAULT 'Valid',
+                    Address TEXT,
+                    City VARCHAR(100),
+                    State VARCHAR(100),
+                    Pincode VARCHAR(20),
+                    Email VARCHAR(150),
+                    Mobile VARCHAR(50),
+                    TdsApplicable BOOLEAN DEFAULT TRUE,
+                    TdsSection VARCHAR(50) DEFAULT '194C',
+                    NatureOfPayment VARCHAR(150) DEFAULT 'Contractor Payment',
+                    DefaultTdsRate NUMERIC(5,2) DEFAULT 2.00,
+                    HasLowerDeductionCert BOOLEAN DEFAULT FALSE,
+                    CertNumber VARCHAR(100),
+                    CertValidFrom DATE,
+                    CertValidTo DATE,
+                    BankDetails TEXT,
+                    IsActive BOOLEAN DEFAULT TRUE,
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW(),
+                    UpdatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocTdsRule (
+                    RuleId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    Section VARCHAR(50) NOT NULL,
+                    NatureOfPayment VARCHAR(255) NOT NULL,
+                    DeducteeType VARCHAR(50) DEFAULT 'ALL',
+                    Rate NUMERIC(5,2) NOT NULL,
+                    Threshold NUMERIC(18,2) DEFAULT 30000.00,
+                    EffectiveFrom DATE NOT NULL DEFAULT '2024-04-01',
+                    EffectiveTo DATE DEFAULT '2099-03-31',
+                    ApplicableAct VARCHAR(100) DEFAULT 'Income Tax Act 1961',
+                    IsActive BOOLEAN DEFAULT TRUE,
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocTdsChallan (
+                    ChallanId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    ChallanNo VARCHAR(100) NOT NULL,
+                    BsrCode VARCHAR(50) NOT NULL,
+                    ChallanDate DATE NOT NULL,
+                    PaymentDate DATE NOT NULL,
+                    TdsAmount NUMERIC(18,2) DEFAULT 0,
+                    Interest NUMERIC(18,2) DEFAULT 0,
+                    Fee NUMERIC(18,2) DEFAULT 0,
+                    OtherAmount NUMERIC(18,2) DEFAULT 0,
+                    TotalDeposited NUMERIC(18,2) NOT NULL,
+                    FYId INT DEFAULT 1,
+                    Quarter VARCHAR(10) DEFAULT 'Q1',
+                    PaymentRef VARCHAR(150),
+                    Status VARCHAR(50) DEFAULT 'Matched',
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocTdsTransaction (
+                    TdsTxnId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    FYId INT DEFAULT 1,
+                    Quarter VARCHAR(10) DEFAULT 'Q1',
+                    VoucherId INT,
+                    VoucherNo VARCHAR(50),
+                    VoucherDate DATE,
+                    DeducteeId INT REFERENCES {prefix}SocTdsDeductee(DeducteeId),
+                    DeducteeName VARCHAR(255),
+                    PanNo VARCHAR(20),
+                    NatureOfPayment VARCHAR(255),
+                    Section VARCHAR(50) DEFAULT '194C',
+                    DateOfCredit DATE,
+                    DateOfPayment DATE,
+                    GrossAmount NUMERIC(18,2) DEFAULT 0,
+                    TaxableAmount NUMERIC(18,2) DEFAULT 0,
+                    TdsRate NUMERIC(5,2) DEFAULT 0,
+                    TdsAmount NUMERIC(18,2) DEFAULT 0,
+                    NetPayable NUMERIC(18,2) DEFAULT 0,
+                    ChallanId INT REFERENCES {prefix}SocTdsChallan(ChallanId),
+                    Status VARCHAR(50) DEFAULT 'Confirmed',
+                    Remarks TEXT,
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW(),
+                    UpdatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                -- ── 2. GST MODULE TABLES ──────────────────────────────
+                CREATE TABLE IF NOT EXISTS {prefix}SocGstCategory (
+                    CategoryId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    CategoryName VARCHAR(150) NOT NULL,
+                    Taxability VARCHAR(50) DEFAULT 'Taxable',
+                    HsnSac VARCHAR(50) DEFAULT '999598',
+                    CgstRate NUMERIC(5,2) DEFAULT 9.00,
+                    SgstRate NUMERIC(5,2) DEFAULT 9.00,
+                    IgstRate NUMERIC(5,2) DEFAULT 18.00,
+                    CessRate NUMERIC(5,2) DEFAULT 0.00,
+                    EffectiveFrom DATE DEFAULT '2017-07-01',
+                    EffectiveTo DATE DEFAULT '2099-03-31',
+                    ExemptionReason VARCHAR(255),
+                    IsRcm BOOLEAN DEFAULT FALSE,
+                    IsActive BOOLEAN DEFAULT TRUE,
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocGstRule (
+                    RuleId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    RuleName VARCHAR(150) NOT NULL,
+                    Threshold NUMERIC(18,2) DEFAULT 7500.00,
+                    TurnoverThreshold NUMERIC(18,2) DEFAULT 2000000.00,
+                    ConditionDescription TEXT,
+                    EffectiveFrom DATE DEFAULT '2019-01-01',
+                    EffectiveTo DATE DEFAULT '2099-03-31',
+                    IsActive BOOLEAN DEFAULT TRUE
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocGstChargeMap (
+                    MapId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    ChargeName VARCHAR(150) NOT NULL,
+                    AccountId INT,
+                    CategoryId INT REFERENCES {prefix}SocGstCategory(CategoryId),
+                    Taxability VARCHAR(50) DEFAULT 'Taxable',
+                    HsnSac VARCHAR(50) DEFAULT '999598',
+                    CgstRate NUMERIC(5,2) DEFAULT 9.00,
+                    SgstRate NUMERIC(5,2) DEFAULT 9.00,
+                    IgstRate NUMERIC(5,2) DEFAULT 18.00,
+                    EffectiveFrom DATE DEFAULT '2017-07-01',
+                    IsActive BOOLEAN DEFAULT TRUE
+                );
+
+                -- ── 3. FUND MODULE TABLES ─────────────────────────────
+                CREATE TABLE IF NOT EXISTS {prefix}SocFundMaster (
+                    FundId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    FundName VARCHAR(150) NOT NULL,
+                    FundCode VARCHAR(50) NOT NULL,
+                    FundType VARCHAR(100) DEFAULT 'Statutory Reserve Fund',
+                    OpeningBalance NUMERIC(18,2) DEFAULT 0.00,
+                    LedgerAccountId INT,
+                    Purpose TEXT,
+                    IsRestricted BOOLEAN DEFAULT FALSE,
+                    IsActive BOOLEAN DEFAULT TRUE,
+                    EffectiveDate DATE DEFAULT '2024-04-01',
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW(),
+                    UpdatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocFundTransaction (
+                    TxnId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    FundId INT NOT NULL REFERENCES {prefix}SocFundMaster(FundId),
+                    TxnDate DATE NOT NULL DEFAULT CURRENT_DATE,
+                    TxnType VARCHAR(50) NOT NULL,
+                    Amount NUMERIC(18,2) NOT NULL DEFAULT 0.00,
+                    Description TEXT,
+                    MemberId INT,
+                    PartyName VARCHAR(255),
+                    SourceFundId INT,
+                    DestFundId INT,
+                    AccountId INT,
+                    VoucherRef VARCHAR(100),
+                    ApprovalStatus VARCHAR(50) DEFAULT 'Approved',
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                CREATE TABLE IF NOT EXISTS {prefix}SocFundInvestment (
+                    InvestmentId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    FundId INT NOT NULL REFERENCES {prefix}SocFundMaster(FundId),
+                    BankName VARCHAR(255) NOT NULL,
+                    InvestmentType VARCHAR(100) DEFAULT 'Fixed Deposit',
+                    InvestmentNo VARCHAR(100) NOT NULL,
+                    Principal NUMERIC(18,2) NOT NULL DEFAULT 0.00,
+                    StartDate DATE NOT NULL,
+                    MaturityDate DATE NOT NULL,
+                    InterestRate NUMERIC(5,2) DEFAULT 6.50,
+                    ExpectedInterest NUMERIC(18,2) DEFAULT 0.00,
+                    ActualInterest NUMERIC(18,2) DEFAULT 0.00,
+                    MaturityAmount NUMERIC(18,2) DEFAULT 0.00,
+                    Status VARCHAR(50) DEFAULT 'Active',
+                    Remarks TEXT,
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                -- ── 4. MULTI REPORT CONFIGURATION TABLES ──────────────
+                CREATE TABLE IF NOT EXISTS {prefix}SocSavedReportConfig (
+                    ConfigId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    ReportName VARCHAR(150) NOT NULL,
+                    Description TEXT,
+                    SelectedSectionsJson TEXT,
+                    SelectedColumnsJson TEXT,
+                    FiltersJson TEXT,
+                    GroupBy VARCHAR(50),
+                    SortBy VARCHAR(50),
+                    Visibility VARCHAR(50) DEFAULT 'Society',
+                    CreatedBy VARCHAR(100) DEFAULT 'ADMIN',
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW(),
+                    UpdatedAt TIMESTAMPTZ DEFAULT NOW()
+                );
+
+                -- Seed default TDS Rules if empty
+                INSERT INTO {prefix}SocTdsRule (SocietyId, Section, NatureOfPayment, DeducteeType, Rate, Threshold, EffectiveFrom, EffectiveTo)
+                SELECT 1, '194C', 'Payment to Contractors / Subcontractors (Individual/HUF)', 'Individual', 1.00, 30000.00, '2024-04-01', '2099-03-31'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocTdsRule WHERE Section = '194C' AND DeducteeType = 'Individual');
+
+                INSERT INTO {prefix}SocTdsRule (SocietyId, Section, NatureOfPayment, DeducteeType, Rate, Threshold, EffectiveFrom, EffectiveTo)
+                SELECT 1, '194C', 'Payment to Contractors (Company/Firm)', 'Company', 2.00, 30000.00, '2024-04-01', '2099-03-31'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocTdsRule WHERE Section = '194C' AND DeducteeType = 'Company');
+
+                INSERT INTO {prefix}SocTdsRule (SocietyId, Section, NatureOfPayment, DeducteeType, Rate, Threshold, EffectiveFrom, EffectiveTo)
+                SELECT 1, '194J', 'Fees for Professional / Technical Services', 'ALL', 10.00, 30000.00, '2024-04-01', '2099-03-31'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocTdsRule WHERE Section = '194J');
+
+                INSERT INTO {prefix}SocTdsRule (SocietyId, Section, NatureOfPayment, DeducteeType, Rate, Threshold, EffectiveFrom, EffectiveTo)
+                SELECT 1, '194I', 'Rent for Land / Building / Furniture', 'ALL', 10.00, 240000.00, '2024-04-01', '2099-03-31'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocTdsRule WHERE Section = '194I');
+
+                INSERT INTO {prefix}SocTdsRule (SocietyId, Section, NatureOfPayment, DeducteeType, Rate, Threshold, EffectiveFrom, EffectiveTo)
+                SELECT 1, '194H', 'Commission or Brokerage', 'ALL', 5.00, 15000.00, '2024-04-01', '2099-03-31'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocTdsRule WHERE Section = '194H');
+
+                -- Seed default GST categories if empty
+                INSERT INTO {prefix}SocGstCategory (SocietyId, CategoryName, Taxability, HsnSac, CgstRate, SgstRate, IgstRate)
+                SELECT 1, 'Cooperative Housing Society Services', 'Taxable', '999598', 9.00, 9.00, 18.00
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocGstCategory WHERE CategoryName = 'Cooperative Housing Society Services');
+
+                INSERT INTO {prefix}SocGstCategory (SocietyId, CategoryName, Taxability, HsnSac, CgstRate, SgstRate, IgstRate)
+                SELECT 1, 'Property Tax & Statutory Levies (Pure Agent)', 'Exempt', '999598', 0.00, 0.00, 0.00
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocGstCategory WHERE CategoryName = 'Property Tax & Statutory Levies (Pure Agent)');
+
+                INSERT INTO {prefix}SocGstCategory (SocietyId, CategoryName, Taxability, HsnSac, CgstRate, SgstRate, IgstRate)
+                SELECT 1, 'Sinking & Major Repair Reserves', 'Taxable', '999598', 9.00, 9.00, 18.00
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocGstCategory WHERE CategoryName = 'Sinking & Major Repair Reserves');
+
+                INSERT INTO {prefix}SocGstCategory (SocietyId, CategoryName, Taxability, HsnSac, CgstRate, SgstRate, IgstRate)
+                SELECT 1, 'Non-Occupancy Charges', 'Taxable', '999598', 9.00, 9.00, 18.00
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocGstCategory WHERE CategoryName = 'Non-Occupancy Charges');
+
+                -- Seed default Fund Master entries if empty
+                INSERT INTO {prefix}SocFundMaster (SocietyId, FundName, FundCode, FundType, OpeningBalance, Purpose)
+                SELECT 1, 'Share Capital', 'FND-SC', 'Share Capital', 25000.00, 'Member statutory share capital'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocFundMaster WHERE FundCode = 'FND-SC');
+
+                INSERT INTO {prefix}SocFundMaster (SocietyId, FundName, FundCode, FundType, OpeningBalance, Purpose)
+                SELECT 1, 'Statutory Reserve Fund', 'FND-RES', 'Statutory Reserve Fund', 150000.00, 'Maharashtra Co-op Societies Act Section 66 Statutory Reserve'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocFundMaster WHERE FundCode = 'FND-RES');
+
+                INSERT INTO {prefix}SocFundMaster (SocietyId, FundName, FundCode, FundType, OpeningBalance, Purpose)
+                SELECT 1, 'Sinking Fund', 'FND-SINK', 'Sinking Fund', 450000.00, 'Structural rebuilding & long-term sinking fund'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocFundMaster WHERE FundCode = 'FND-SINK');
+
+                INSERT INTO {prefix}SocFundMaster (SocietyId, FundName, FundCode, FundType, OpeningBalance, Purpose)
+                SELECT 1, 'Major Repairs Fund', 'FND-MRF', 'Major Repairs Fund', 280000.00, 'Elevator, waterproofing and major civil repairs'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocFundMaster WHERE FundCode = 'FND-MRF');
+
+                INSERT INTO {prefix}SocFundMaster (SocietyId, FundName, FundCode, FundType, OpeningBalance, Purpose)
+                SELECT 1, 'Education & Training Fund', 'FND-EDU', 'Education & Training Fund', 15000.00, 'Statutory Member Education & Training contribution'
+                WHERE NOT EXISTS (SELECT 1 FROM {prefix}SocFundMaster WHERE FundCode = 'FND-EDU');
+
+                -- ── 4. BUDGET MODULE TABLES ────────────────────────────
+                CREATE TABLE IF NOT EXISTS {prefix}SocBudget (
+                    BudgetId SERIAL PRIMARY KEY,
+                    SocietyId INT NOT NULL,
+                    FYId INT NOT NULL,
+                    AccountId INT NOT NULL,
+                    ApprovedAmount NUMERIC(18,2) DEFAULT 0.00,
+                    ProposedAmount NUMERIC(18,2) DEFAULT 0.00,
+                    Remarks VARCHAR(255),
+                    CreatedAt TIMESTAMPTZ DEFAULT NOW(),
+                    UpdatedAt TIMESTAMPTZ DEFAULT NOW(),
+                    CONSTRAINT uq_soc_budget UNIQUE (SocietyId, FYId, AccountId)
+                );
+            ";
+            cmd.ExecuteNonQuery();
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -77,9 +344,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -88,16 +353,16 @@ namespace JeevikaERP.Controllers
                 // Resolve Financial Year bounds
                 if (!fromDate.HasValue || !toDate.HasValue)
                 {
-                    using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "ADDL_RPT_TDS_FY");
-                    using (var fyCmd = sConn.CreateCommand())
+                    using (var fyCmd = conn.CreateCommand())
                     {
-                        fyCmd.CommandText = "SELECT FYStart, FYEnd, FYLabel FROM FinancialYearIndex WHERE FYId = @fyid OR COALESCE(IsActive, 1) = 1 ORDER BY IsActive DESC, FYId DESC LIMIT 1";
+                        fyCmd.CommandText = $"SELECT FYStart, FYEnd, FYLabel FROM {prefix}FinancialYear WHERE (SocietyId = @sid OR @sid <= 0) AND (FYId = @fyid OR IsActive = TRUE) ORDER BY FYId DESC LIMIT 1";
+                        AddParam(fyCmd, "@sid", societyId);
                         AddParam(fyCmd, "@fyid", fyId);
                         using var rFy = fyCmd.ExecuteReader();
                         if (rFy.Read())
                         {
-                            if (!fromDate.HasValue && rFy["FYStart"] != DBNull.Value && DateTime.TryParse(rFy["FYStart"]?.ToString(), out var fs)) fromDate = fs;
-                            if (!toDate.HasValue && rFy["FYEnd"] != DBNull.Value && DateTime.TryParse(rFy["FYEnd"]?.ToString(), out var fe)) toDate = fe;
+                            if (!fromDate.HasValue && rFy["FYStart"] != DBNull.Value) fromDate = Convert.ToDateTime(rFy["FYStart"]);
+                            if (!toDate.HasValue && rFy["FYEnd"] != DBNull.Value) toDate = Convert.ToDateTime(rFy["FYEnd"]);
                         }
                     }
                 }
@@ -137,7 +402,7 @@ namespace JeevikaERP.Controllers
                                vd.AccountName AS AccountHead
                         FROM {prefix}SocTdsTransaction t
                         LEFT JOIN {prefix}SocTdsChallan c ON t.ChallanId = c.ChallanId
-                        LEFT JOIN {prefix}SocVoucherHeader vh ON (t.VoucherNo = vh.VoucherNo AND vh.SocietyId = @sid AND COALESCE(vh.IsDeleted, 0) = 0)
+                        LEFT JOIN {prefix}SocVoucherHeader vh ON (t.VoucherNo = vh.VoucherNo AND vh.SocietyId = @sid AND vh.IsDeleted = FALSE)
                         LEFT JOIN {prefix}SocVoucherDetail vd ON (vh.VoucherId = vd.VoucherId AND vd.Debit > 0)
                         WHERE t.SocietyId = @sid
                           AND (
@@ -162,12 +427,12 @@ namespace JeevikaERP.Controllers
                     }
                     if (!string.IsNullOrWhiteSpace(vendor))
                     {
-                        sql += " AND (t.DeducteeName LIKE @v OR t.PanNo LIKE @v)";
+                        sql += " AND (t.DeducteeName ILIKE @v OR t.PanNo ILIKE @v)";
                         AddParam(cmd, "@v", $"%{vendor.Trim()}%");
                     }
                     if (!string.IsNullOrWhiteSpace(search))
                     {
-                        sql += " AND (t.VoucherNo LIKE @s OR t.DeducteeName LIKE @s OR t.PanNo LIKE @s OR t.NatureOfPayment LIKE @s)";
+                        sql += " AND (t.VoucherNo ILIKE @s OR t.DeducteeName ILIKE @s OR t.PanNo ILIKE @s OR t.NatureOfPayment ILIKE @s)";
                         AddParam(cmd, "@s", $"%{search.Trim()}%");
                     }
 
@@ -239,16 +504,16 @@ namespace JeevikaERP.Controllers
                         FROM {prefix}SocVoucherHeader vh
                         JOIN {prefix}SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
                         LEFT JOIN {prefix}SocAccount a ON vd.AccountId = a.AccountId
-                        LEFT JOIN {prefix}SocVendor v ON (vh.PersonName LIKE v.VendorName OR vh.PersonName LIKE ('%' || v.VendorName || '%'))
+                        LEFT JOIN {prefix}SocVendor v ON (vh.PersonName ILIKE v.VendorName OR vh.PersonName ILIKE ('%' || v.VendorName || '%'))
                         WHERE vh.SocietyId = @sid
                           AND vh.VoucherType IN ('Payment', 'PV', 'Journal', 'JV')
-                          AND COALESCE(vh.IsDeleted, 0) = 0
+                          AND vh.IsDeleted = FALSE
                           AND vh.VoucherDate >= @fDate AND vh.VoucherDate <= @tDate
                           AND vd.Debit > 0
                           AND (
-                              a.AccName LIKE '%Contract%' OR a.AccName LIKE '%Repair%' OR a.AccName LIKE '%Maintenance%'
-                              OR a.AccName LIKE '%Audit%' OR a.AccName LIKE '%Legal%' OR a.AccName LIKE '%Professional%'
-                              OR a.AccName LIKE '%Security%' OR a.AccName LIKE '%Housekeeping%' OR a.AccName LIKE '%Lift%'
+                              a.AccName ILIKE '%Contract%' OR a.AccName ILIKE '%Repair%' OR a.AccName ILIKE '%Maintenance%'
+                              OR a.AccName ILIKE '%Audit%' OR a.AccName ILIKE '%Legal%' OR a.AccName ILIKE '%Professional%'
+                              OR a.AccName ILIKE '%Security%' OR a.AccName ILIKE '%Housekeeping%' OR a.AccName ILIKE '%Lift%'
                               OR v.TDSRate > 0 OR a.TdsRate > 0 OR v.TDSSection IS NOT NULL
                           )";
 
@@ -258,12 +523,12 @@ namespace JeevikaERP.Controllers
 
                     if (!string.IsNullOrWhiteSpace(vendor))
                     {
-                        vSql += " AND (vh.PersonName LIKE @vnd OR v.VendorName LIKE @vnd OR v.PANNo LIKE @vnd)";
+                        vSql += " AND (vh.PersonName ILIKE @vnd OR v.VendorName ILIKE @vnd OR v.PANNo ILIKE @vnd)";
                         AddParam(vCmd, "@vnd", $"%{vendor.Trim()}%");
                     }
                     if (!string.IsNullOrWhiteSpace(search))
                     {
-                        vSql += " AND (vh.VoucherNo LIKE @vsrch OR vh.PersonName LIKE @vsrch OR vh.Narration LIKE @vsrch)";
+                        vSql += " AND (vh.VoucherNo ILIKE @vsrch OR vh.PersonName ILIKE @vsrch OR vh.Narration ILIKE @vsrch)";
                         AddParam(vCmd, "@vsrch", $"%{search.Trim()}%");
                     }
 
@@ -363,9 +628,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -506,9 +769,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -553,7 +814,7 @@ namespace JeevikaERP.Controllers
                 }
                 if (!string.IsNullOrWhiteSpace(search))
                 {
-                    sql += " AND (t.VoucherNo LIKE @srch OR t.DeducteeName LIKE @srch OR d.Name LIKE @srch OR t.PanNo LIKE @srch)";
+                    sql += " AND (t.VoucherNo ILIKE @srch OR t.DeducteeName ILIKE @srch OR d.Name ILIKE @srch OR t.PanNo ILIKE @srch)";
                     AddParam(cmd, "@srch", $"%{search.Trim()}%");
                 }
 
@@ -598,9 +859,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -610,7 +869,7 @@ namespace JeevikaERP.Controllers
                            COALESCE(v.VendorId, 0) AS VendorId, COALESCE(v.VendorName, h.PersonName) AS VendorName,
                            COALESCE(v.PanNo, '') AS PanNo
                     FROM {prefix}SocVoucherHeader h
-                    LEFT JOIN {prefix}SocVendor v ON (h.PersonName LIKE v.VendorName OR h.PersonName LIKE ('%' || v.VendorName || '%'))
+                    LEFT JOIN {prefix}SocVendor v ON (h.PersonName ILIKE v.VendorName OR h.PersonName ILIKE ('%' || v.VendorName || '%'))
                     WHERE h.SocietyId = @sid AND h.VoucherType IN ('PV', 'PAYMENT', 'JOURNAL')
                       AND h.Amount >= 10000
                       AND NOT EXISTS (SELECT 1 FROM {prefix}SocTdsTransaction t WHERE t.SocietyId = @sid AND t.VoucherNo = h.VoucherNo)
@@ -692,9 +951,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -753,9 +1010,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -764,16 +1019,16 @@ namespace JeevikaERP.Controllers
                 // Resolve Financial Year bounds
                 if (!fromDate.HasValue || !toDate.HasValue)
                 {
-                    using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "ADDL_RPT_TDS_FY");
-                    using (var fyCmd = sConn.CreateCommand())
+                    using (var fyCmd = conn.CreateCommand())
                     {
-                        fyCmd.CommandText = "SELECT FYStart, FYEnd, FYLabel FROM FinancialYearIndex WHERE FYId = @fyid OR COALESCE(IsActive, 1) = 1 ORDER BY IsActive DESC, FYId DESC LIMIT 1";
+                        fyCmd.CommandText = $"SELECT FYStart, FYEnd, FYLabel FROM {prefix}FinancialYear WHERE (SocietyId = @sid OR @sid <= 0) AND (FYId = @fyid OR IsActive = TRUE) ORDER BY FYId DESC LIMIT 1";
+                        AddParam(fyCmd, "@sid", societyId);
                         AddParam(fyCmd, "@fyid", fyId);
                         using var rFy = fyCmd.ExecuteReader();
                         if (rFy.Read())
                         {
-                            if (!fromDate.HasValue && rFy["FYStart"] != DBNull.Value && DateTime.TryParse(rFy["FYStart"]?.ToString(), out var fs)) fromDate = fs;
-                            if (!toDate.HasValue && rFy["FYEnd"] != DBNull.Value && DateTime.TryParse(rFy["FYEnd"]?.ToString(), out var fe)) toDate = fe;
+                            if (!fromDate.HasValue && rFy["FYStart"] != DBNull.Value) fromDate = Convert.ToDateTime(rFy["FYStart"]);
+                            if (!toDate.HasValue && rFy["FYEnd"] != DBNull.Value) toDate = Convert.ToDateTime(rFy["FYEnd"]);
                         }
                     }
                 }
@@ -795,7 +1050,7 @@ namespace JeevikaERP.Controllers
                         JOIN {prefix}SocMember m ON b.MemberId = m.MemberId
                         WHERE b.SocietyId = @sid
                           AND b.BillDate >= @fDate AND b.BillDate <= @tDate
-                          AND COALESCE(b.IsDeleted, 0) = 0";
+                          AND b.IsDeleted = FALSE";
 
                     AddParam(cmd, "@sid", societyId);
                     AddParam(cmd, "@fDate", fDate.Date);
@@ -808,7 +1063,7 @@ namespace JeevikaERP.Controllers
                     }
                     if (!string.IsNullOrWhiteSpace(search))
                     {
-                        sql += " AND (b.BillNo LIKE @s OR m.MemName LIKE @s OR m.FlatNo LIKE @s OR m.Wing LIKE @s)";
+                        sql += " AND (b.BillNo ILIKE @s OR m.MemName ILIKE @s OR m.FlatNo ILIKE @s OR m.Wing ILIKE @s)";
                         AddParam(cmd, "@s", $"%{search.Trim()}%");
                     }
 
@@ -819,7 +1074,7 @@ namespace JeevikaERP.Controllers
                     try
                     {
                         using var itemCmd = conn.CreateCommand();
-                        itemCmd.CommandText = $"SELECT BillId, AccountCode, AccountName, Amount FROM {prefix}SocMemberBillItem WHERE BillId IN (SELECT BillId FROM {prefix}SocMemberBill WHERE SocietyId = @sid AND BillDate >= @fDate AND BillDate <= @tDate AND COALESCE(IsDeleted, 0) = 0)";
+                        itemCmd.CommandText = $"SELECT BillId, AccountCode, AccountName, Amount FROM {prefix}SocMemberBillItem WHERE BillId IN (SELECT BillId FROM {prefix}SocMemberBill WHERE SocietyId = @sid AND BillDate >= @fDate AND BillDate <= @tDate AND IsDeleted = FALSE)";
                         AddParam(itemCmd, "@sid", societyId);
                         AddParam(itemCmd, "@fDate", fDate.Date);
                         AddParam(itemCmd, "@tDate", tDate.Date);
@@ -951,10 +1206,10 @@ namespace JeevikaERP.Controllers
                         FROM {prefix}SocVoucherHeader vh
                         JOIN {prefix}SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
                         LEFT JOIN {prefix}SocAccount a ON vd.AccountId = a.AccountId
-                        LEFT JOIN {prefix}SocVendor v ON (vh.PersonName LIKE v.VendorName OR vh.PersonName LIKE ('%' || v.VendorName || '%'))
+                        LEFT JOIN {prefix}SocVendor v ON (vh.PersonName ILIKE v.VendorName OR vh.PersonName ILIKE ('%' || v.VendorName || '%'))
                         WHERE vh.SocietyId = @sid
                           AND vh.VoucherType IN ('Payment', 'PV', 'Journal', 'JV', 'PURCHASE')
-                          AND COALESCE(vh.IsDeleted, 0) = 0
+                          AND vh.IsDeleted = FALSE
                           AND vh.VoucherDate >= @fDate AND vh.VoucherDate <= @tDate
                           AND vd.Debit > 0";
 
@@ -964,7 +1219,7 @@ namespace JeevikaERP.Controllers
 
                     if (!string.IsNullOrWhiteSpace(search))
                     {
-                        sql += " AND (vh.VoucherNo LIKE @s OR vh.PersonName LIKE @s OR vh.Narration LIKE @s OR v.GSTIN LIKE @s)";
+                        sql += " AND (vh.VoucherNo ILIKE @s OR vh.PersonName ILIKE @s OR vh.Narration ILIKE @s OR v.GSTIN ILIKE @s)";
                         AddParam(cmd, "@s", $"%{search.Trim()}%");
                     }
 
@@ -1034,9 +1289,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1126,9 +1379,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1154,7 +1405,7 @@ namespace JeevikaERP.Controllers
                 }
                 if (!string.IsNullOrWhiteSpace(search))
                 {
-                    sql += " AND (b.BillNo LIKE @s OR m.MemName LIKE @s OR m.FlatNo LIKE @s)";
+                    sql += " AND (b.BillNo ILIKE @s OR m.MemName ILIKE @s OR m.FlatNo ILIKE @s)";
                     AddParam(cmd, "@s", $"%{search.Trim()}%");
                 }
 
@@ -1199,9 +1450,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1216,7 +1465,7 @@ namespace JeevikaERP.Controllers
 
                 using (var cmd = conn.CreateCommand())
                 {
-                    cmd.CommandText = $"SELECT COALESCE(SUM(Credit), 0) FROM {prefix}SocVoucherDetail vd JOIN {prefix}SocAccount a ON vd.AccountId = a.AccountId WHERE a.SocietyId = @sid AND a.AccName LIKE '%GST%'";
+                    cmd.CommandText = $"SELECT COALESCE(SUM(Credit), 0) FROM {prefix}SocVoucherDetail vd JOIN {prefix}SocAccount a ON vd.AccountId = a.AccountId WHERE a.SocietyId = @sid AND a.AccName ILIKE '%GST%'";
                     AddParam(cmd, "@sid", societyId);
                     ledgerGst = Convert.ToDecimal(cmd.ExecuteScalar() ?? 0);
                 }
@@ -1272,6 +1521,238 @@ namespace JeevikaERP.Controllers
             }
         }
 
+        private IActionResult GetFundReportLegacy(
+            int societyId = 1,
+            int fyId = 1,
+            DateTime? fromDate = null,
+            DateTime? toDate = null,
+            string? fundId = "ALL")
+        {
+            try
+            {
+                using var conn = DbHelper.GetConn();
+                EnsureAdditionalReportTables(conn);
+                string prefix = GetSchemaPrefix(conn);
+
+                var socInfo = GetSocietyDetails(conn, prefix, societyId);
+
+                string fyLabel = "2026-2027";
+                if (!fromDate.HasValue || !toDate.HasValue)
+                {
+                    using (var fyCmd = conn.CreateCommand())
+                    {
+                        fyCmd.CommandText = $"SELECT FYStart, FYEnd, FYLabel FROM {prefix}FinancialYear WHERE (SocietyId = @sid OR @sid <= 0) AND (FYId = @fyid OR IsActive = TRUE) ORDER BY FYId DESC LIMIT 1";
+                        AddParam(fyCmd, "@sid", societyId);
+                        AddParam(fyCmd, "@fyid", fyId);
+                        using var rFy = fyCmd.ExecuteReader();
+                        if (rFy.Read())
+                        {
+                            if (!fromDate.HasValue && rFy["FYStart"] != DBNull.Value) fromDate = Convert.ToDateTime(rFy["FYStart"]);
+                            if (!toDate.HasValue && rFy["FYEnd"] != DBNull.Value) toDate = Convert.ToDateTime(rFy["FYEnd"]);
+                            if (rFy["FYLabel"] != DBNull.Value) fyLabel = rFy["FYLabel"].ToString() ?? fyLabel;
+                        }
+                    }
+                }
+
+                DateTime fDate = fromDate ?? new DateTime(2026, 4, 1);
+                DateTime tDate = toDate ?? new DateTime(2027, 3, 31);
+
+                // 1. Identify all eligible Fund / Reserve accounts
+                var fundAccounts = new List<(int AccountId, string Code, string Name, decimal InitialBal)>();
+                using (var fCmd = conn.CreateCommand())
+                {
+                    var fSql = $@"
+                        SELECT a.AccountId, a.AccCode, a.AccName, COALESCE(ob.OpenBal, a.OpBal, 0) AS OpBal, COALESCE(ob.DrCr, a.OpDrCr, 'Cr') AS DrCr
+                        FROM {prefix}SocAccount a
+                        LEFT JOIN {prefix}SocGroup g ON a.GroupId = g.GroupId
+                        LEFT JOIN {prefix}SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
+                        WHERE a.SocietyId = @sid
+                          AND a.IsDeleted = FALSE
+                          AND (
+                              a.GrpMainId = 2
+                              OR g.GrpName ILIKE '%Fund%' OR g.GrpName ILIKE '%Reserve%' OR g.GrpName ILIKE '%Capital%'
+                              OR a.AccName ILIKE '%Fund%' OR a.AccName ILIKE '%Reserve%' OR a.AccName ILIKE '%Capital%'
+                              OR a.AccCode ILIKE '%FND%' OR a.AccCode ILIKE '%RES%' OR a.AccCode ILIKE '%307%' OR a.AccCode ILIKE '%308%' OR a.AccCode ILIKE '%309%'
+                          )";
+
+                    AddParam(fCmd, "@sid", societyId);
+                    AddParam(fCmd, "@fyid", fyId);
+
+                    if (!string.IsNullOrWhiteSpace(fundId) && fundId != "ALL" && int.TryParse(fundId, out int targetAccId) && targetAccId > 0)
+                    {
+                        fSql += " AND a.AccountId = @targetAccId";
+                        AddParam(fCmd, "@targetAccId", targetAccId);
+                    }
+
+                    fSql += " ORDER BY a.AccCode ASC, a.AccName ASC";
+                    fCmd.CommandText = fSql;
+
+                    using var rF = fCmd.ExecuteReader();
+                    while (rF.Read())
+                    {
+                        int aid = Convert.ToInt32(rF["AccountId"]);
+                        string code = rF["AccCode"]?.ToString() ?? "";
+                        string name = rF["AccName"]?.ToString() ?? "";
+                        decimal op = Convert.ToDecimal(rF["OpBal"]);
+                        string drcr = rF["DrCr"]?.ToString() ?? "Cr";
+                        decimal signOp = drcr.Equals("Dr", StringComparison.OrdinalIgnoreCase) ? -op : op;
+                        fundAccounts.Add((aid, code, name, signOp));
+                    }
+                }
+
+                if (fundAccounts.Count == 0)
+                {
+                    using var fmCmd = conn.CreateCommand();
+                    fmCmd.CommandText = $"SELECT FundId, FundCode, FundName, OpeningBalance FROM {prefix}SocFundMaster WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY FundId";
+                    AddParam(fmCmd, "@sid", societyId);
+                    using var rFm = fmCmd.ExecuteReader();
+                    while (rFm.Read())
+                    {
+                        fundAccounts.Add((
+                            Convert.ToInt32(rFm["FundId"]),
+                            rFm["FundCode"]?.ToString() ?? "309",
+                            rFm["FundName"]?.ToString() ?? "Fund Account",
+                            Convert.ToDecimal(rFm["OpeningBalance"])
+                        ));
+                    }
+                }
+
+                var fundSections = new List<object>();
+                decimal grandOpening = 0, grandDebits = 0, grandCredits = 0, grandClosing = 0;
+
+                foreach (var fa in fundAccounts)
+                {
+                    decimal priorCredits = 0, priorDebits = 0;
+                    using (var pCmd = conn.CreateCommand())
+                    {
+                        pCmd.CommandText = $@"
+                            SELECT COALESCE(SUM(vd.Credit), 0) AS PriorCr, COALESCE(SUM(vd.Debit), 0) AS PriorDr
+                            FROM {prefix}SocVoucherDetail vd
+                            JOIN {prefix}SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId
+                            WHERE vh.SocietyId = @sid AND vd.AccountId = @aid
+                              AND vh.IsDeleted = FALSE
+                              AND vh.VoucherDate < @fDate";
+                        AddParam(pCmd, "@sid", societyId);
+                        AddParam(pCmd, "@aid", fa.AccountId);
+                        AddParam(pCmd, "@fDate", fDate.Date);
+                        using var rP = pCmd.ExecuteReader();
+                        if (rP.Read())
+                        {
+                            priorCredits = Convert.ToDecimal(rP["PriorCr"]);
+                            priorDebits = Convert.ToDecimal(rP["PriorDr"]);
+                        }
+                    }
+
+                    decimal openingBalance = fa.InitialBal + (priorCredits - priorDebits);
+                    grandOpening += openingBalance;
+
+                    var txRows = new List<object>();
+                    decimal fundDebits = 0, fundCredits = 0;
+                    decimal runningBal = openingBalance;
+
+                    using (var tCmd = conn.CreateCommand())
+                    {
+                        tCmd.CommandText = $@"
+                            SELECT vh.VoucherDate, vh.VoucherType, vh.VoucherNo, vh.PersonName, vh.RefNo, vh.Narration,
+                                   vd.AccountCode, vd.Debit, vd.Credit, vd.Narration AS LineNarration
+                            FROM {prefix}SocVoucherDetail vd
+                            JOIN {prefix}SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId
+                            WHERE vh.SocietyId = @sid AND vd.AccountId = @aid
+                              AND vh.IsDeleted = FALSE
+                              AND vh.VoucherDate >= @fDate AND vh.VoucherDate <= @tDate
+                            ORDER BY vh.VoucherDate ASC, vh.VoucherId ASC, vd.DetailId ASC";
+
+                        AddParam(tCmd, "@sid", societyId);
+                        AddParam(tCmd, "@aid", fa.AccountId);
+                        AddParam(tCmd, "@fDate", fDate.Date);
+                        AddParam(tCmd, "@tDate", tDate.Date);
+
+                        int tSr = 1;
+                        using var rT = tCmd.ExecuteReader();
+                        while (rT.Read())
+                        {
+                            var dt = (DateTime)rT["VoucherDate"];
+                            var vType = rT["VoucherType"]?.ToString() ?? "Voucher";
+                            var vNo = rT["VoucherNo"]?.ToString() ?? "";
+                            var typeNo = $"{vType} - {vNo}";
+                            var code = rT["AccountCode"]?.ToString() ?? rT["RefNo"]?.ToString() ?? "";
+                            var pName = rT["PersonName"]?.ToString() ?? "";
+                            var narr = rT["LineNarration"]?.ToString() ?? rT["Narration"]?.ToString() ?? "";
+                            var particular = !string.IsNullOrWhiteSpace(pName) ? pName : narr;
+
+                            decimal dr = Convert.ToDecimal(rT["Debit"]);
+                            decimal cr = Convert.ToDecimal(rT["Credit"]);
+
+                            runningBal = runningBal + cr - dr;
+                            fundDebits += dr;
+                            fundCredits += cr;
+
+                            txRows.Add(new
+                            {
+                                srNo = tSr++,
+                                date = dt.ToString("yyyy-MM-dd"),
+                                voucherTypeNo = typeNo,
+                                code = code,
+                                particular = particular,
+                                debit = dr,
+                                credit = cr,
+                                balance = runningBal
+                            });
+                        }
+                    }
+
+                    decimal closingBalance = openingBalance + fundCredits - fundDebits;
+                    grandDebits += fundDebits;
+                    grandCredits += fundCredits;
+                    grandClosing += closingBalance;
+
+                    fundSections.Add(new
+                    {
+                        fundId = fa.AccountId,
+                        fundCode = fa.Code,
+                        fundName = fa.Name,
+                        sectionTitle = $"[ {fa.Code}-{fa.Name.ToUpperInvariant()} ]",
+                        openingBalance = openingBalance,
+                        transactions = txRows,
+                        totalDebit = fundDebits,
+                        totalCredit = fundCredits,
+                        netMovement = fundCredits - fundDebits,
+                        closingBalance = closingBalance
+                    });
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    society = socInfo,
+                    fyLabel = fyLabel,
+                    period = $"Fund Details From {fDate:dd/MM/yyyy} To {tDate:dd/MM/yyyy}",
+                    fromDate = fDate.ToString("yyyy-MM-dd"),
+                    toDate = tDate.ToString("yyyy-MM-dd"),
+                    funds = fundSections,
+                    grandTotals = new
+                    {
+                        totalOpeningBalance = grandOpening,
+                        totalDebits = grandDebits,
+                        totalCredits = grandCredits,
+                        totalClosingBalance = grandClosing
+                    },
+                    statutoryCompliance = new
+                    {
+                        totalInvestedFds = GetTotalActiveInvestments(conn, prefix, societyId),
+                        statutoryShortfall = Math.Max(0, grandClosing - GetTotalActiveInvestments(conn, prefix, societyId)),
+                        isCompliant = (grandClosing <= GetTotalActiveInvestments(conn, prefix, societyId)),
+                        statusNote = (grandClosing <= GetTotalActiveInvestments(conn, prefix, societyId))
+                            ? "Fully Compliant: 100% Statutory Funds Invested in Earmarked Fixed Deposits (Model Bye-Laws 13 & 14)"
+                            : $"Statutory Shortfall: ₹{Math.Max(0, grandClosing - GetTotalActiveInvestments(conn, prefix, societyId)):N2} must be invested in earmarked FDs within 30 days under Model Bye-Laws 13 & 14"
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "Fund Report failed: " + ex.Message });
+            }
+        }
 
         [HttpGet("funds/summary")]
         public IActionResult GetFundsSummary([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
@@ -1286,15 +1767,118 @@ namespace JeevikaERP.Controllers
             }
         }
 
+        private IActionResult GetFundsSummaryLegacy(int societyId = 1)
+        {
+            try
+            {
+                using var conn = DbHelper.GetConn();
+                EnsureAdditionalReportTables(conn);
+                string prefix = GetSchemaPrefix(conn);
+
+                var socInfo = GetSocietyDetails(conn, prefix, societyId);
+
+                var fundList = new List<object>();
+                decimal totalOpening = 0, totalContributions = 0, totalUtilization = 0, totalInvestments = 0, totalClosing = 0;
+
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = $@"
+                        SELECT f.FundId, f.FundName, f.FundCode, f.FundType, f.OpeningBalance, f.IsRestricted,
+                               COALESCE(SUM(CASE WHEN t.TxnType IN ('Contribution', 'Receipt', 'Allocation', 'Interest Earned', 'Transfer In') THEN t.Amount ELSE 0 END), 0) AS additions,
+                               COALESCE(SUM(CASE WHEN t.TxnType IN ('Utilization', 'Expense', 'Transfer Out', 'Refund') THEN t.Amount ELSE 0 END), 0) AS deductions
+                        FROM {prefix}SocFundMaster f
+                        LEFT JOIN {prefix}SocFundTransaction t ON f.FundId = t.FundId
+                        WHERE f.SocietyId = @sid AND f.IsActive = TRUE
+                        GROUP BY f.FundId, f.FundName, f.FundCode, f.FundType, f.OpeningBalance, f.IsRestricted
+                        ORDER BY f.FundId";
+                    AddParam(cmd, "@sid", societyId);
+
+                    using var r = cmd.ExecuteReader();
+                    while (r.Read())
+                    {
+                        decimal op = Convert.ToDecimal(r["OpeningBalance"]);
+                        decimal add = Convert.ToDecimal(r["additions"]);
+                        decimal ded = Convert.ToDecimal(r["deductions"]);
+                        decimal close = op + add - ded;
+
+                        totalOpening += op;
+                        totalContributions += add;
+                        totalUtilization += ded;
+                        totalClosing += close;
+
+                        fundList.Add(new
+                        {
+                            fundId = Convert.ToInt32(r["FundId"]),
+                            fundName = r["FundName"]?.ToString() ?? "",
+                            fundCode = r["FundCode"]?.ToString() ?? "",
+                            fundType = r["FundType"]?.ToString() ?? "Reserve",
+                            isRestricted = Convert.ToBoolean(r["IsRestricted"]),
+                            openingBalance = op,
+                            additions = add,
+                            deductions = ded,
+                            closingBalance = close
+                        });
+                    }
+                }
+
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = $"SELECT COALESCE(SUM(Principal), 0) FROM {prefix}SocFundInvestment WHERE SocietyId = @sid AND Status = 'Active'";
+                    AddParam(cmd, "@sid", societyId);
+                    totalInvestments = Convert.ToDecimal(cmd.ExecuteScalar() ?? 0);
+                }
+
+                decimal statutoryShortfall = Math.Max(0, totalClosing - totalInvestments);
+                bool isCompliant = (totalClosing <= totalInvestments);
+
+                return Ok(new
+                {
+                    success = true,
+                    society = socInfo,
+                    summary = new
+                    {
+                        totalFundsCount = fundList.Count,
+                        totalOpeningBalance = totalOpening,
+                        totalContributions = totalContributions,
+                        totalUtilization = totalUtilization,
+                        totalInvestments = totalInvestments,
+                        totalClosingBalance = totalClosing,
+                        statutoryShortfall = statutoryShortfall,
+                        isCompliant = isCompliant,
+                        statutoryStatus = isCompliant 
+                            ? "Fully Compliant: 100% Statutory Reserves Invested in Fixed Deposits"
+                            : $"Statutory Shortfall: ₹{statutoryShortfall:N2} required to be invested in FDs under Bye-Laws 13 & 14"
+                    },
+                    funds = fundList
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "Funds summary failed: " + ex.Message });
+            }
+        }
+
+        private static decimal GetTotalActiveInvestments(NpgsqlConnection conn, string prefix, int societyId)
+        {
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"SELECT COALESCE(SUM(Principal), 0) FROM {prefix}SocFundInvestment WHERE SocietyId = @sid AND Status = 'Active'";
+                AddParam(cmd, "@sid", societyId);
+                return Convert.ToDecimal(cmd.ExecuteScalar() ?? 0);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
 
         [HttpGet("funds/ledger")]
         public IActionResult GetFundLedger([FromQuery] int societyId = 1, [FromQuery] int? fundId = null)
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1349,9 +1933,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1391,20 +1973,18 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = $@"
                     SELECT AccountId, AccCode, AccName
                     FROM {prefix}SocAccount
-                    WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0
+                    WHERE SocietyId = @sid AND IsDeleted = FALSE
                       AND (
                           GrpMainId = 2
-                          OR AccName LIKE '%Fund%' OR AccName LIKE '%Reserve%' OR AccName LIKE '%Capital%'
-                          OR AccCode LIKE '%FND%' OR AccCode LIKE '%RES%' OR AccCode LIKE '%307%' OR AccCode LIKE '%308%' OR AccCode LIKE '%309%'
+                          OR AccName ILIKE '%Fund%' OR AccName ILIKE '%Reserve%' OR AccName ILIKE '%Capital%'
+                          OR AccCode ILIKE '%FND%' OR AccCode ILIKE '%RES%' OR AccCode ILIKE '%307%' OR AccCode ILIKE '%308%' OR AccCode ILIKE '%309%'
                       )
                     ORDER BY AccCode, AccName";
                 AddParam(cmd, "@sid", societyId);
@@ -1432,20 +2012,18 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = $@"
                     SELECT DISTINCT VendorName AS Name, PANNo, TDSSection
                     FROM {prefix}SocVendor
-                    WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0
+                    WHERE SocietyId = @sid AND IsDeleted = FALSE
                     UNION
                     SELECT DISTINCT Name, PanNo AS PANNo, TdsSection AS TDSSection
                     FROM {prefix}SocTdsDeductee
-                    WHERE SocietyId = @sid AND COALESCE(IsActive, 1) = 1
+                    WHERE SocietyId = @sid AND IsActive = TRUE
                     ORDER BY Name";
                 AddParam(cmd, "@sid", societyId);
                 var list = new List<object>();
@@ -1472,15 +2050,15 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "ADDL_RPT_GST_PARTIES");
+                using var conn = DbHelper.GetConn();
+                string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT m.MemberId, m.MemberCode AS MemCode, m.MemberName AS MemName, COALESCE(u.Wing, '') AS Wing, COALESCE(u.UnitNo, '') AS FlatNo
-                    FROM SocMember m
-                    LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
-                    WHERE COALESCE(m.IsDeleted, 0) = 0
-                    ORDER BY u.Wing, u.UnitNo";
+                cmd.CommandText = $@"
+                    SELECT MemberId, MemCode, MemName, Wing, FlatNo
+                    FROM {prefix}SocMember
+                    WHERE SocietyId = @sid AND IsDeleted = FALSE
+                    ORDER BY Wing, FlatNo";
+                AddParam(cmd, "@sid", societyId);
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
@@ -1509,13 +2087,11 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $"SELECT * FROM {prefix}SocTdsDeductee WHERE SocietyId = @sid AND COALESCE(IsActive, 1) = 1 ORDER BY Name";
+                cmd.CommandText = $"SELECT * FROM {prefix}SocTdsDeductee WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY Name";
                 AddParam(cmd, "@sid", societyId);
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
@@ -1548,9 +2124,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 string name = body.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
@@ -1592,13 +2166,11 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $"SELECT * FROM {prefix}SocTdsRule WHERE SocietyId = @sid AND COALESCE(IsActive, 1) = 1 ORDER BY Section";
+                cmd.CommandText = $"SELECT * FROM {prefix}SocTdsRule WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY Section";
                 AddParam(cmd, "@sid", societyId);
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
@@ -1629,9 +2201,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
@@ -1678,9 +2248,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1699,7 +2267,7 @@ namespace JeevikaERP.Controllers
                         (SocietyId, ChallanNo, BsrCode, ChallanDate, PaymentDate, TdsAmount, Interest, Fee, TotalDeposited, FYId, Quarter, Status)
                     VALUES
                         (@sid, @cno, @bsr, @cdt, @pdt, @tds, @int, @fee, @tot, 1, @q, 'Available')
-                    ; SELECT last_insert_rowid()";
+                    RETURNING ChallanId";
                 AddParam(cmd, "@sid", societyId);
                 AddParam(cmd, "@cno", chNo);
                 AddParam(cmd, "@bsr", bsr);
@@ -1725,9 +2293,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1740,7 +2306,7 @@ namespace JeevikaERP.Controllers
                         using var cmd = conn.CreateCommand();
                         cmd.CommandText = $@"
                             UPDATE {prefix}SocTdsTransaction
-                            SET ChallanId = @cid, Status = 'Deposited', UpdatedAt = datetime('now')
+                            SET ChallanId = @cid, Status = 'Deposited', UpdatedAt = NOW()
                             WHERE TdsTxnId = @tid AND SocietyId = @sid";
                         AddParam(cmd, "@cid", challanId);
                         AddParam(cmd, "@tid", txnId);
@@ -1763,13 +2329,11 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = $"SELECT * FROM {prefix}SocGstCategory WHERE SocietyId = @sid AND COALESCE(IsActive, 1) = 1 ORDER BY CategoryName";
+                cmd.CommandText = $"SELECT * FROM {prefix}SocGstCategory WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY CategoryName";
                 AddParam(cmd, "@sid", societyId);
                 var list = new List<object>();
                 using var r = cmd.ExecuteReader();
@@ -1809,6 +2373,38 @@ namespace JeevikaERP.Controllers
             }
         }
 
+        private IActionResult GetFundMasterListLegacy(int societyId = 1)
+        {
+            try
+            {
+                using var conn = DbHelper.GetConn();
+                EnsureAdditionalReportTables(conn);
+                string prefix = GetSchemaPrefix(conn);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"SELECT * FROM {prefix}SocFundMaster WHERE SocietyId = @sid AND IsActive = TRUE ORDER BY FundId";
+                AddParam(cmd, "@sid", societyId);
+                var list = new List<object>();
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    list.Add(new
+                    {
+                        fundId = Convert.ToInt32(r["FundId"]),
+                        fundName = r["FundName"]?.ToString(),
+                        fundCode = r["FundCode"]?.ToString(),
+                        fundType = r["FundType"]?.ToString(),
+                        openingBalance = Convert.ToDecimal(r["OpeningBalance"]),
+                        purpose = r["Purpose"]?.ToString(),
+                        isRestricted = Convert.ToBoolean(r["IsRestricted"])
+                    });
+                }
+                return Ok(new { success = true, count = list.Count, data = list });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
 
         [HttpGet("funds/investments")]
         public IActionResult GetFundInvestments([FromQuery] int societyId = 1, [FromQuery] string? fyCode = null)
@@ -1823,15 +2419,58 @@ namespace JeevikaERP.Controllers
             }
         }
 
+        private IActionResult GetFundInvestmentsLegacy(int societyId = 1)
+        {
+            try
+            {
+                using var conn = DbHelper.GetConn();
+                EnsureAdditionalReportTables(conn);
+                string prefix = GetSchemaPrefix(conn);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $@"
+                    SELECT i.*, f.FundName, f.FundCode
+                    FROM {prefix}SocFundInvestment i
+                    JOIN {prefix}SocFundMaster f ON i.FundId = f.FundId
+                    WHERE i.SocietyId = @sid
+                    ORDER BY i.StartDate DESC";
+                AddParam(cmd, "@sid", societyId);
+                var list = new List<object>();
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    list.Add(new
+                    {
+                        investmentId = Convert.ToInt32(r["InvestmentId"]),
+                        fundId = Convert.ToInt32(r["FundId"]),
+                        fundName = r["FundName"]?.ToString(),
+                        fundCode = r["FundCode"]?.ToString(),
+                        bankName = r["BankName"]?.ToString(),
+                        investmentType = r["InvestmentType"]?.ToString(),
+                        investmentNo = r["InvestmentNo"]?.ToString(),
+                        principal = Convert.ToDecimal(r["Principal"]),
+                        startDate = r["StartDate"] is DateTime sdt ? sdt.ToString("yyyy-MM-dd") : "",
+                        maturityDate = r["MaturityDate"] is DateTime mdt ? mdt.ToString("yyyy-MM-dd") : "",
+                        interestRate = Convert.ToDecimal(r["InterestRate"]),
+                        expectedInterest = Convert.ToDecimal(r["ExpectedInterest"]),
+                        actualInterest = Convert.ToDecimal(r["ActualInterest"]),
+                        maturityAmount = Convert.ToDecimal(r["MaturityAmount"]),
+                        status = r["Status"]?.ToString() ?? "Active"
+                    });
+                }
+                return Ok(new { success = true, count = list.Count, data = list });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = ex.Message });
+            }
+        }
 
         [HttpPost("funds/investments")]
         public IActionResult CreateFundInvestment([FromBody] JsonElement body, [FromQuery] int societyId = 1)
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1878,9 +2517,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -1949,14 +2586,13 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId > 0 ? societyId : 1, "ADDL_RPT_SOC_META");
-                using var cmd = sConn.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT SocietyName, Address, PanNo, TanNo, GstNo, City, PinCode
-                    FROM SocietyInfo
-                    WHERE IsActive = 1
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $@"
+                    SELECT SocietyName, Address, PANNumber, TAN, GSTNumber, City, Pincode
+                    FROM {prefix}SocietyInfo
+                    WHERE SocietyId = @sid OR (@sid <= 0 AND IsActive = TRUE)
                     LIMIT 1";
+                AddParam(cmd, "@sid", societyId > 0 ? societyId : 1);
                 using var r = cmd.ExecuteReader();
                 if (r.Read())
                 {
@@ -1964,14 +2600,14 @@ namespace JeevikaERP.Controllers
                         name = r["SocietyName"]?.ToString() ?? name;
                     if (r["Address"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["Address"]?.ToString()))
                         address = r["Address"]?.ToString() ?? address;
-                    if (r["PanNo"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["PanNo"]?.ToString()))
-                        pan = r["PanNo"]?.ToString() ?? pan;
-                    if (r["TanNo"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["TanNo"]?.ToString()))
-                        tan = r["TanNo"]?.ToString() ?? tan;
-                    if (r["GstNo"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["GstNo"]?.ToString()))
-                        gstin = r["GstNo"]?.ToString() ?? gstin;
-                    if (r["PinCode"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["PinCode"]?.ToString()))
-                        pincode = r["PinCode"]?.ToString() ?? pincode;
+                    if (r["PANNumber"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["PANNumber"]?.ToString()))
+                        pan = r["PANNumber"]?.ToString() ?? pan;
+                    if (r["TAN"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["TAN"]?.ToString()))
+                        tan = r["TAN"]?.ToString() ?? tan;
+                    if (r["GSTNumber"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["GSTNumber"]?.ToString()))
+                        gstin = r["GSTNumber"]?.ToString() ?? gstin;
+                    if (r["Pincode"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["Pincode"]?.ToString()))
+                        pincode = r["Pincode"]?.ToString() ?? pincode;
                     var city = r["City"]?.ToString() ?? "";
                     if (!string.IsNullOrWhiteSpace(city) && !address.Contains(city))
                         address += (address.Length > 0 ? ", " : "") + city;
@@ -2009,25 +2645,22 @@ namespace JeevikaERP.Controllers
 
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
                 MemberReceiptController.EnsureReceiptLedgerEntries(conn, societyId);
 
-                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "ADDL_RPT_BUDGET_SOC");
-
                 // 1. Society Profile
                 string socName = "", regNo = "", address = "", city = "";
-                using (var sCmd = sConn.CreateCommand())
+                using (var sCmd = conn.CreateCommand())
                 {
-                    sCmd.CommandText = "SELECT SocietyName, RegNo, Address, City FROM SocietyInfo WHERE IsActive = 1 LIMIT 1";
+                    sCmd.CommandText = $"SELECT SocietyName, RegistrationNo, Address, City FROM {prefix}SocietyInfo WHERE SocietyId = @sid LIMIT 1";
+                    AddParam(sCmd, "@sid", societyId);
                     using var rS = sCmd.ExecuteReader();
                     if (rS.Read())
                     {
                         socName = rS["SocietyName"]?.ToString() ?? "";
-                        regNo   = rS["RegNo"]?.ToString() ?? "";
+                        regNo   = rS["RegistrationNo"]?.ToString() ?? "";
                         address = rS["Address"]?.ToString() ?? "";
                         city    = rS["City"]?.ToString() ?? "";
                     }
@@ -2037,17 +2670,18 @@ namespace JeevikaERP.Controllers
                 DateTime? fyStart = null;
                 DateTime? fyEnd = null;
                 string fyLabel = "";
-                using (var fyCmd = sConn.CreateCommand())
+                using (var fyCmd = conn.CreateCommand())
                 {
-                    fyCmd.CommandText = "SELECT FYId, FYLabel, FYStart, FYEnd FROM FinancialYearIndex WHERE FYId = @fyid OR (@fyid <= 0 AND COALESCE(IsActive, 1) = 1) ORDER BY IsActive DESC, FYId DESC LIMIT 1";
+                    fyCmd.CommandText = $"SELECT FYId, FYLabel, FYStart, FYEnd FROM {prefix}FinancialYear WHERE (SocietyId = @sid OR @sid <= 0) AND (FYId = @fyid OR (@fyid <= 0 AND IsActive = TRUE)) ORDER BY FYId DESC LIMIT 1";
+                    AddParam(fyCmd, "@sid", societyId);
                     AddParam(fyCmd, "@fyid", fyId);
                     using var rFy = fyCmd.ExecuteReader();
                     if (rFy.Read())
                     {
                         fyId = Convert.ToInt32(rFy["FYId"]);
                         fyLabel = rFy["FYLabel"]?.ToString() ?? "";
-                        if (rFy["FYStart"] != DBNull.Value && DateTime.TryParse(rFy["FYStart"]?.ToString(), out var fs)) fyStart = fs;
-                        if (rFy["FYEnd"] != DBNull.Value && DateTime.TryParse(rFy["FYEnd"]?.ToString(), out var fe)) fyEnd = fe;
+                        if (rFy["FYStart"] != DBNull.Value) fyStart = Convert.ToDateTime(rFy["FYStart"]);
+                        if (rFy["FYEnd"] != DBNull.Value) fyEnd = Convert.ToDateTime(rFy["FYEnd"]);
                     }
                 }
 
@@ -2061,21 +2695,22 @@ namespace JeevikaERP.Controllers
                 DateTime? prevFyEnd = null;
                 if (comparePrevFY && fyStart.HasValue)
                 {
-                    using (var pFyCmd = sConn.CreateCommand())
+                    using (var pFyCmd = conn.CreateCommand())
                     {
-                        pFyCmd.CommandText = @"
+                        pFyCmd.CommandText = $@"
                             SELECT FYId, FYLabel, FYStart, FYEnd 
-                            FROM FinancialYearIndex 
-                            WHERE FYEnd < @curStart
+                            FROM {prefix}FinancialYear 
+                            WHERE (SocietyId = @sid OR @sid <= 0) AND FYEnd < @curStart
                             ORDER BY FYEnd DESC LIMIT 1";
-                        AddParam(pFyCmd, "@curStart", fyStart.Value.ToString("yyyy-MM-dd"));
+                        AddParam(pFyCmd, "@sid", societyId);
+                        AddParam(pFyCmd, "@curStart", fyStart.Value);
                         using var rP = pFyCmd.ExecuteReader();
                         if (rP.Read())
                         {
                             prevFyId = Convert.ToInt32(rP["FYId"]);
                             prevFyLabel = rP["FYLabel"]?.ToString() ?? "";
-                            if (rP["FYStart"] != DBNull.Value && DateTime.TryParse(rP["FYStart"]?.ToString(), out var pfs)) prevFyStart = pfs;
-                            if (rP["FYEnd"] != DBNull.Value && DateTime.TryParse(rP["FYEnd"]?.ToString(), out var pfe)) prevFyEnd = pfe;
+                            if (rP["FYStart"] != DBNull.Value) prevFyStart = Convert.ToDateTime(rP["FYStart"]);
+                            if (rP["FYEnd"] != DBNull.Value) prevFyEnd = Convert.ToDateTime(rP["FYEnd"]);
                         }
                     }
                 }
@@ -2134,7 +2769,7 @@ namespace JeevikaERP.Controllers
                         WHERE b.SocietyId = @sid 
                           AND (b.FYId = @fyid OR (@hasBounds = TRUE AND b.BillDate >= @fyStart AND b.BillDate <= @fyEnd))
                           AND b.BillDate >= @from AND b.BillDate <= @to
-                          AND COALESCE(b.IsDeleted, 0) = 0
+                          AND b.IsDeleted = FALSE
                         GROUP BY bi.AccountCode, bi.AccountName";
                     AddParam(cmdMB, "@sid", societyId);
                     AddParam(cmdMB, "@fyid", fyId);
@@ -2165,7 +2800,7 @@ namespace JeevikaERP.Controllers
                             JOIN {prefix}SocMemberBill b ON bi.BillId = b.BillId
                             WHERE b.SocietyId = @sid 
                               AND (b.FYId = @prevFyId OR (@hasPrevBounds = TRUE AND b.BillDate >= @prevStart AND b.BillDate <= @prevEnd))
-                              AND COALESCE(b.IsDeleted, 0) = 0
+                              AND b.IsDeleted = FALSE
                             GROUP BY bi.AccountCode, bi.AccountName";
                         AddParam(cmdMBP, "@sid", societyId);
                         AddParam(cmdMBP, "@prevFyId", prevFyId);
@@ -2233,7 +2868,7 @@ namespace JeevikaERP.Controllers
                         WHERE v.SocietyId = @sid 
                           AND (v.FYId = @fyid OR (@hasBounds = TRUE AND v.VoucherDate >= @fyStart AND v.VoucherDate <= @fyEnd))
                           AND v.VoucherDate >= @from AND v.VoucherDate <= @to
-                          AND COALESCE(v.IsDeleted, 0) = 0
+                          AND v.IsDeleted = FALSE
                         GROUP BY vi.AccountId
                     ) cur ON a.AccountId = cur.AccountId
                     LEFT JOIN (
@@ -2244,11 +2879,11 @@ namespace JeevikaERP.Controllers
                         JOIN {prefix}SocVoucher v ON vi.VoucherId = v.VoucherId
                         WHERE v.SocietyId = @sid 
                           AND (v.FYId = @prevFyId OR (@hasPrevBounds = TRUE AND v.VoucherDate >= @prevStart AND v.VoucherDate <= @prevEnd))
-                          AND COALESCE(v.IsDeleted, 0) = 0
+                          AND v.IsDeleted = FALSE
                         GROUP BY vi.AccountId
                     ) prev ON a.AccountId = prev.AccountId
                     WHERE (a.SocietyId = @sid OR @sid <= 0) 
-                      AND COALESCE(a.IsActive, 1) = 1 
+                      AND a.IsActive = TRUE 
                       AND g.MainGroupId IN (3, 4)
                     ORDER BY g.MainGroupId ASC, g.GroupName ASC, a.AccCode ASC, a.AccName ASC";
 
@@ -2515,9 +3150,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                var mgr = SqliteScopeHelper.GetManager();
-                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId);
-                using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "ADDL_REPORTS");
+                using var conn = DbHelper.GetConn();
                 EnsureAdditionalReportTables(conn);
                 string prefix = GetSchemaPrefix(conn);
 
@@ -2538,9 +3171,9 @@ namespace JeevikaERP.Controllers
                         cmd.Transaction = tran;
                         cmd.CommandText = $@"
                             INSERT INTO {prefix}SocBudget (SocietyId, FYId, AccountId, ApprovedAmount, ProposedAmount, Remarks, UpdatedAt)
-                            VALUES (@sid, @fyid, @accId, @app, @prop, @rem, datetime('now'))
+                            VALUES (@sid, @fyid, @accId, @app, @prop, @rem, NOW())
                             ON CONFLICT (SocietyId, FYId, AccountId)
-                            DO UPDATE SET ApprovedAmount = EXCLUDED.ApprovedAmount, ProposedAmount = EXCLUDED.ProposedAmount, Remarks = EXCLUDED.Remarks, UpdatedAt = datetime('now')";
+                            DO UPDATE SET ApprovedAmount = EXCLUDED.ApprovedAmount, ProposedAmount = EXCLUDED.ProposedAmount, Remarks = EXCLUDED.Remarks, UpdatedAt = NOW()";
                         AddParam(cmd, "@sid", societyId);
                         AddParam(cmd, "@fyid", fyId);
                         AddParam(cmd, "@accId", accId);

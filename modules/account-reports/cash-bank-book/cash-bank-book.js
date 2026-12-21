@@ -232,7 +232,8 @@
       <tr class="row-opening">
         <td><strong>${formatDate(document.getElementById('fromDate').value || window._fyStartDate)}</strong></td>
         <td><div style="text-align:left;"><span class="badge-vtype" style="background:#dcfce7; color:#166534;">OPENING BAL</span></div></td>
-        <td colspan="2"><strong>Opening Balance Brought Forward (B/F)</strong></td>
+        <td><strong>Opening Balance Brought Forward (B/F)</strong></td>
+        <td></td>
         <td class="td-num val-debit">${currentOpeningBal > 0 && currentOpeningType !== 'Cr' ? formatAmount(currentOpeningBal) : '—'}</td>
         <td class="td-num val-credit">${currentOpeningBal > 0 && currentOpeningType === 'Cr' ? formatAmount(currentOpeningBal) : '—'}</td>
         <td class="td-num" style="font-weight:800; color:#0D47A1;">${formatAmount(Math.abs(runningBal))} ${runningBal >= 0 ? 'Dr' : 'Cr'}</td>

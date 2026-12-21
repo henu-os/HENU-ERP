@@ -491,9 +491,14 @@
         <!-- Step 1: Society -->
         <div id="step1Panel">
           <div class="setup-form-group">
-            <label class="setup-label" for="societySelect">
-              <i class="bi bi-building"></i> &nbsp;Choose Society
-            </label>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <label class="setup-label" for="societySelect" style="margin-bottom:0;">
+                <i class="bi bi-building"></i> &nbsp;Choose Society
+              </label>
+              <button type="button" class="setup-btn-create-fy" id="btnOpenCreateSociety" onclick="openCreateSocietyModal()">
+                <i class="bi bi-plus-circle"></i> + Create New Society
+              </button>
+            </div>
             <select id="societySelect" class="setup-select">
               <option value="">— Loading societies... —</option>
             </select>
@@ -576,6 +581,38 @@
 
       <!-- Footer -->
       <div class="setup-footer">JEEVIKA ERP v2.0</div>
+    </div>
+  </div>
+
+  <!-- ── MODAL: CREATE NEW SOCIETY ── -->
+  <div class="fy-modal-overlay" id="createSocietyModal">
+    <div class="fy-modal-box">
+      <div class="fy-modal-header">
+        <h3><i class="bi bi-building-add"></i> Create New Society</h3>
+        <button type="button" onclick="closeCreateSocietyModal()" style="background:none; border:none; color:white; font-size:18px; cursor:pointer;">&times;</button>
+      </div>
+      <div class="fy-modal-body">
+        <div class="setup-error" id="modalSocError" style="margin-bottom:12px;">
+          <i class="bi bi-exclamation-triangle-fill"></i>
+          <span id="modalSocErrorMsg"></span>
+        </div>
+        <div class="setup-form-group" style="margin-bottom:12px;">
+          <label class="setup-label" for="newSocCodeInput">Society Code</label>
+          <input type="text" id="newSocCodeInput" class="setup-select" placeholder="e.g. SRS001" style="cursor:text;">
+        </div>
+        <div class="setup-form-group" style="margin-bottom:12px;">
+          <label class="setup-label" for="newSocNameInput">Society Full Name</label>
+          <input type="text" id="newSocNameInput" class="setup-select" placeholder="e.g. Sai Ram Co-op Housing Society Ltd." style="cursor:text;">
+        </div>
+        <div class="setup-form-group" style="margin-bottom:14px;">
+          <label class="setup-label" for="newSocRegInput">Registration No. (Optional)</label>
+          <input type="text" id="newSocRegInput" class="setup-select" placeholder="e.g. MH/MUM/HSG/001" style="cursor:text;">
+        </div>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="setup-btn setup-btn-secondary" onclick="closeCreateSocietyModal()">Cancel</button>
+          <button type="button" class="setup-btn setup-btn-primary" id="btnSubmitCreateSoc" onclick="submitCreateSociety()">Create Society</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -674,8 +711,8 @@
       document.getElementById('fySelect').addEventListener('change', onFYChange);
     });
 
-    // ── Load Societies from API ────────────────────────────
-    async function loadSocieties() {
+    // ── Load Societies from 3-Tier SQLite API ───────────────
+    async function loadSocieties(preferredSocietyId = null) {
       const sel = document.getElementById('societySelect');
       sel.innerHTML = '<option value="">— Loading societies... —</option>';
       sel.disabled = true;
@@ -686,7 +723,7 @@
         const headers = {};
         if (token) headers['Authorization'] = 'Bearer ' + token;
 
-        const res = await fetch(getApiBase() + '/societies', { headers });
+        const res = await fetch(getApiBase() + '/database-management/societies', { headers });
 
         if (res.status === 401) {
           window.location.href = 'login.html';
@@ -703,14 +740,75 @@
             ).join('');
           sel.disabled = false;
           clearError();
+          if (preferredSocietyId) {
+            sel.value = preferredSocietyId;
+            onSocietyChange();
+          }
         } else {
+          societies = [];
           sel.innerHTML = '<option value="">— No societies found —</option>';
-          showError('No societies found in database. Please create a society first.');
+          showError('No societies found in database. Create your first society to continue.');
+          openCreateSocietyModal();
         }
       } catch (err) {
         console.error('loadSocieties error:', err);
         sel.innerHTML = '<option value="">— Connection Error —</option>';
         showError('Cannot connect to server API. Make sure backend is running on http://localhost:5002');
+      }
+    }
+
+    function openCreateSocietyModal() {
+      document.getElementById('modalSocError').classList.remove('show');
+      document.getElementById('createSocietyModal').classList.add('show');
+      setTimeout(() => document.getElementById('newSocCodeInput').focus(), 50);
+    }
+
+    function closeCreateSocietyModal() {
+      document.getElementById('createSocietyModal').classList.remove('show');
+    }
+
+    async function submitCreateSociety() {
+      const code = (document.getElementById('newSocCodeInput').value || '').trim();
+      const name = (document.getElementById('newSocNameInput').value || '').trim();
+      const reg = (document.getElementById('newSocRegInput').value || '').trim();
+      const errBox = document.getElementById('modalSocError');
+      const errMsg = document.getElementById('modalSocErrorMsg');
+      errBox.classList.remove('show');
+
+      if (!code || !name) {
+        errMsg.textContent = 'Please enter both Society Code and Society Name.';
+        errBox.classList.add('show');
+        return;
+      }
+
+      const btn = document.getElementById('btnSubmitCreateSoc');
+      btn.disabled = true;
+      btn.textContent = 'Creating...';
+
+      try {
+        const token = sessionStorage.getItem('jwtToken');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+
+        const res = await fetch(getApiBase() + '/database-management/societies', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ societyCode: code, societyName: name, regNo: reg || null })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Failed to create society.');
+
+        closeCreateSocietyModal();
+        document.getElementById('newSocCodeInput').value = '';
+        document.getElementById('newSocNameInput').value = '';
+        document.getElementById('newSocRegInput').value = '';
+        await loadSocieties(data.societyId);
+      } catch (e) {
+        errMsg.textContent = e.message || 'Failed to create society.';
+        errBox.classList.add('show');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Create Society';
       }
     }
 
@@ -744,7 +842,7 @@
       try {
         const token = sessionStorage.getItem('jwtToken');
         const res = await fetch(
-          getApiBase() + '/financial-years?societyId=' + societyId,
+          getApiBase() + '/database-management/financial-years?societyId=' + societyId,
           { headers: { 'Authorization': 'Bearer ' + token } }
         );
         const data = await res.json();
@@ -772,7 +870,8 @@
         } else {
           financialYears = [];
           sel.innerHTML = '<option value="">— No financial years found —</option>';
-          showError('No financial years found for this society. Click "+ Create New Financial Year" to add one.');
+          showError('No financial years found for this society. Create your first financial year to continue.');
+          openCreateFYModal();
         }
       } catch (err) {
         sel.innerHTML = '<option value="">— Error loading —</option>';
@@ -824,16 +923,20 @@
         sessionStorage.setItem('activeSocietyName', selectedSociety.societyName);
         sessionStorage.setItem('activeSocietyCode', selectedSociety.societyCode);
         sessionStorage.setItem('activeFYId',         fyIdStr);
+        sessionStorage.setItem('activeFYCode',       selectedFY.fYCode || '');
         sessionStorage.setItem('activeFYLabel',      selectedFY.fYLabel);
         sessionStorage.setItem('activeFYStart',      selectedFY.fYStart);
+        sessionStorage.setItem('activeFYEnd',        selectedFY.fYEnd);
         sessionStorage.setItem('activeSocietyGSTApplicable', gstFlag);
 
         localStorage.setItem('activeSocietyId',   socIdStr);
         localStorage.setItem('activeSocietyName', selectedSociety.societyName);
         localStorage.setItem('activeSocietyCode', selectedSociety.societyCode);
         localStorage.setItem('activeFYId',         fyIdStr);
+        localStorage.setItem('activeFYCode',       selectedFY.fYCode || '');
         localStorage.setItem('activeFYLabel',      selectedFY.fYLabel);
         localStorage.setItem('activeFYStart',      selectedFY.fYStart);
+        localStorage.setItem('activeFYEnd',        selectedFY.fYEnd);
         localStorage.setItem('activeSocietyGSTApplicable', gstFlag);
 
         if (window.Auth && typeof window.Auth.setContext === 'function') {
@@ -1046,16 +1149,18 @@
         };
         if (token) headers['Authorization'] = 'Bearer ' + token;
 
-        const apiUrl = getApiBase() + '/financial-years';
+        const fyCodeStr = `FY_${fromY}_${String(toY).slice(-2)}`;
+        const apiUrl = getApiBase() + '/database-management/financial-years';
         const res = await fetch(apiUrl, {
           method: 'POST',
           headers: headers,
           body: JSON.stringify({
             societyId: selectedSociety.societyId,
+            fYCode: fyCodeStr,
             fYLabel: fyLabel,
             fYStart: startDateStr,
             fYEnd: endDateStr,
-            isActive: true
+            setActive: true
           })
         });
 
@@ -1069,7 +1174,7 @@
         if (res.ok && data.success) {
           closeCreateFYModal();
           // Reload FY list and auto-select newly created FY
-          await loadFYs(selectedSociety.societyId, data.fYId);
+          await loadFYs(selectedSociety.societyId, data.fyId || data.fYId);
         } else {
           modalErrMsg.textContent = data.message || 'Failed to create financial year.';
           modalErr.classList.add('show');

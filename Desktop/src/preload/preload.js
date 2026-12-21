@@ -29,5 +29,6 @@ contextBridge.exposeInMainWorld('jeevikaDesktop', {
   // Safe native OS dialogs & folder opener (paths only, zero fs access)
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   selectPackageFile: () => ipcRenderer.invoke('select-package-file'),
-  openFolder: (targetPath) => ipcRenderer.invoke('open-folder', targetPath)
+  openFolder: (targetPath) => ipcRenderer.invoke('open-folder', targetPath),
+  previewA4Pdf: (htmlContent, title) => ipcRenderer.invoke('preview-a4-pdf', { htmlContent, title })
 });

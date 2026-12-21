@@ -120,6 +120,55 @@ function registerIpcHandlers(config) {
       return { success: false, message: err?.message || 'Unable to open folder.' };
     }
   });
+
+  // 7. Native A4 PDF Print Preview (renders exact A4 PDF in Chromium PDF viewer)
+  ipcMain.handle(constants.IPC_CHANNELS.PREVIEW_A4_PDF, async (_event, payload) => {
+    const os = require('os');
+    let renderWin = null;
+    try {
+      const htmlContent = (payload && typeof payload.htmlContent === 'string') ? payload.htmlContent : '';
+      const docTitle = (payload && typeof payload.title === 'string' && payload.title.trim()) ? payload.title.trim() : 'HENU ERP — A4 Print Preview';
+      if (!htmlContent) return { success: false, message: 'No HTML content to preview.' };
+
+      const tmpHtml = path.join(os.tmpdir(), `henu_preview_${Date.now()}.html`);
+      const tmpPdf = path.join(os.tmpdir(), `henu_preview_${Date.now()}.pdf`);
+      fs.writeFileSync(tmpHtml, htmlContent, 'utf8');
+
+      renderWin = new BrowserWindow({
+        show: false,
+        width: 794,
+        height: 1123,
+        webPreferences: { offscreen: true, sandbox: true, contextIsolation: true }
+      });
+      await renderWin.loadFile(tmpHtml);
+      const pdfBuf = await renderWin.webContents.printToPDF({
+        pageSize: 'A4',
+        landscape: false,
+        printBackground: true,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 }
+      });
+      fs.writeFileSync(tmpPdf, pdfBuf);
+      try { fs.unlinkSync(tmpHtml); } catch (_) {}
+      renderWin.destroy();
+      renderWin = null;
+
+      const previewWin = new BrowserWindow({
+        width: 960,
+        height: 820,
+        title: docTitle,
+        autoHideMenuBar: true,
+        webPreferences: { plugins: true, sandbox: true }
+      });
+      await previewWin.loadFile(tmpPdf);
+      previewWin.on('closed', () => {
+        try { fs.unlinkSync(tmpPdf); } catch (_) {}
+      });
+      return { success: true, pdfPath: tmpPdf };
+    } catch (err) {
+      if (renderWin && !renderWin.isDestroyed()) renderWin.destroy();
+      return { success: false, message: err?.message || 'Unable to generate A4 PDF preview.' };
+    }
+  });
 }
 
 module.exports = {

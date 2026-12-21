@@ -534,18 +534,20 @@ function getFYDateRange() {
   if (fyStart && fyStart.includes('T')) fyStart = fyStart.split('T')[0];
   if (fyEnd && fyEnd.includes('T')) fyEnd = fyEnd.split('T')[0];
 
-  // Derive automatically from fyLabel if still missing (e.g. "2026-27" or "2026-2027")
-  if (!fyStart || !fyEnd) {
-    const match = String(fyLabel).match(/(\d{4})[-/](\d{2,4})/);
-    if (match) {
-      const sYear = parseInt(match[1], 10);
-      const eYear = match[2].length === 2 ? Math.floor(sYear / 100) * 100 + parseInt(match[2], 10) : parseInt(match[2], 10);
-      fyStart = fyStart || `${sYear}-04-01`;
-      fyEnd = fyEnd || `${eYear}-03-31`;
-    } else {
-      fyStart = fyStart || '2026-04-01';
-      fyEnd = fyEnd || '2027-03-31';
+  // Guard against missing, inverted, or stale fyStart/fyEnd by cross-checking fyLabel
+  const labelMatch = String(fyLabel).match(/(\d{4})[-/](\d{2,4})/);
+  if (labelMatch) {
+    const sYear = parseInt(labelMatch[1], 10);
+    const eYear = labelMatch[2].length === 2 ? Math.floor(sYear / 100) * 100 + parseInt(labelMatch[2], 10) : parseInt(labelMatch[2], 10);
+    const expectedStart = `${sYear}-04-01`;
+    const expectedEnd = `${eYear}-03-31`;
+    if (!fyStart || !fyEnd || fyEnd < fyStart || !fyStart.startsWith(String(sYear)) || !fyEnd.startsWith(String(eYear))) {
+      fyStart = expectedStart;
+      fyEnd = expectedEnd;
     }
+  } else if (!fyStart || !fyEnd || fyEnd < fyStart) {
+    fyStart = '2026-04-01';
+    fyEnd = '2027-03-31';
   }
 
   return {

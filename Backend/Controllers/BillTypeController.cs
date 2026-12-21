@@ -37,15 +37,21 @@ namespace JeevikaERP.Controllers
                     ORDER BY SequenceNo, BillTypeId;";
 
                 var list = new List<object>();
+                var seenNorm = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
+                    var btName = r.IsDBNull(2) ? "" : r.GetString(2);
+                    var normKey = System.Text.RegularExpressions.Regex.Replace(btName.Trim().ToUpperInvariant(), @"[^A-Z0-9]", "");
+                    if (!string.IsNullOrEmpty(normKey) && !seenNorm.Add(normKey))
+                        continue;
+
                     list.Add(new
                     {
                         billTypeId = r.GetInt32(0),
                         societyId,
                         billTypeCode = r.IsDBNull(1) ? "" : r.GetString(1),
-                        billTypeName = r.IsDBNull(2) ? "" : r.GetString(2),
+                        billTypeName = btName,
                         description = r.IsDBNull(3) ? "" : r.GetString(3),
                         isActive = !r.IsDBNull(4) && r.GetInt32(4) != 0,
                         sequenceNo = r.IsDBNull(5) ? 0 : r.GetInt32(5)
@@ -411,7 +417,7 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        public static void EnsureDefaultBillTypes(SqliteConnection conn, SqliteTransaction? tx = null)
+        private static void EnsureDefaultBillTypes(SqliteConnection conn, SqliteTransaction? tx = null)
         {
             using var chk = conn.CreateCommand();
             if (tx != null) chk.Transaction = tx;

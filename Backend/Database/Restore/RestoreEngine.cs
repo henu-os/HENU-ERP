@@ -45,7 +45,7 @@ namespace JeevikaERP.Database.Restore
         public RestorePreviewResult PrepareAndPreviewRestore(RestoreRequest request)
         {
             var preview = new RestorePreviewResult();
-            var stageDir = Path.Combine(_dbManager.Paths.RootPath, "System", "Temp", $"restore_stage_{preview.SessionId}");
+            var stageDir = Path.Combine(Path.GetTempPath(), "HENU_ERP", $"restore_stage_{preview.SessionId}");
             preview.StagingDirectory = stageDir;
 
             try

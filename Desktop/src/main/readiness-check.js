@@ -67,22 +67,12 @@ async function checkBackendHealth(config) {
  * @param {function(number, number): void} [onProgress]
  * @returns {Promise<{ ready: boolean, attempts: number, durationMs: number, error?: string }>}
  */
-async function waitForBackendReady(config, onProgress, shouldAbort) {
+async function waitForBackendReady(config, onProgress) {
   const startTime = Date.now();
   const maxRetries = constants.MAX_READINESS_RETRIES;
   const delayMs = constants.READINESS_RETRY_DELAY_MS;
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    if (shouldAbort && shouldAbort()) {
-      return {
-        ready: false,
-        aborted: true,
-        attempts: attempt,
-        durationMs: Date.now() - startTime,
-        error: 'Backend process exited before becoming ready'
-      };
-    }
-
     if (onProgress) onProgress(attempt, maxRetries);
 
     const isHealthy = await checkBackendHealth(config);

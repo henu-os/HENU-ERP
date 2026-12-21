@@ -33,16 +33,17 @@ namespace JeevikaERP.Services
         {
             var doc = new SimplePdfWriter();
 
-            int sid = societyId > 0 ? societyId : 1;
-            var mgr = SqliteScopeHelper.GetManager();
-            sid = SqliteScopeHelper.ResolveSocietyId(mgr, sid);
-            var fyCode = SqliteScopeHelper.ResolveFyCode(mgr, sid);
-            using var socConn = SqliteScopeHelper.OpenSociety(mgr, sid, "PDF_REPORT_SOC");
-            using var fyConn = SqliteScopeHelper.OpenFy(mgr, sid, fyCode, "PDF_REPORT_FY");
-            conn ??= fyConn;
+            // Ensure DB connection if not passed
+            bool ownConn = false;
+            if (conn == null)
+            {
+                conn = DbHelper.GetConn();
+                ownConn = true;
+            }
 
             try
             {
+                int sid = societyId > 0 ? societyId : 1;
                 int fyId = 1;
 
                 // 1. Fetch live Society profile from DB
@@ -50,17 +51,20 @@ namespace JeevikaERP.Services
                 string liveRegNo = regNo;
                 string liveAddress = address;
 
-                using (var sCmd = socConn.CreateCommand())
+                using (var sCmd = conn.CreateCommand())
                 {
-                    sCmd.CommandText = "SELECT SocietyName, RegNo, Address, City FROM SocietyInfo WHERE SocietyId = @sid LIMIT 1";
-                    sCmd.Parameters.AddWithValue("@sid", sid);
+                    sCmd.CommandText = "SELECT SocietyName, RegistrationNo, Address, City FROM jeevika_erp.SocietyInfo WHERE SocietyId = @sid LIMIT 1";
+                    var p = sCmd.CreateParameter();
+                    p.ParameterName = "@sid";
+                    p.Value = sid;
+                    sCmd.Parameters.Add(p);
 
                     using var rS = sCmd.ExecuteReader();
                     if (rS.Read())
                     {
                         var sn = rS["SocietyName"]?.ToString();
                         if (!string.IsNullOrWhiteSpace(sn)) liveSocName = sn;
-                        var rn = rS["RegNo"]?.ToString();
+                        var rn = rS["RegistrationNo"]?.ToString();
                         if (!string.IsNullOrWhiteSpace(rn)) liveRegNo = rn;
                         var ad = rS["Address"]?.ToString();
                         var ct = rS["City"]?.ToString();
@@ -70,10 +74,13 @@ namespace JeevikaERP.Services
 
                 // 2. Fetch Active Financial Year
                 string fyLabel = "2026-27";
-                using (var fyCmd = socConn.CreateCommand())
+                using (var fyCmd = conn.CreateCommand())
                 {
-                    fyCmd.CommandText = "SELECT FYId, FYLabel FROM FinancialYearIndex WHERE FYCode = @fyCode OR IsActive = 1 ORDER BY IsActive DESC, FYId DESC LIMIT 1";
-                    fyCmd.Parameters.AddWithValue("@fyCode", fyCode);
+                    fyCmd.CommandText = "SELECT FYId, FYLabel FROM jeevika_erp.FinancialYear WHERE SocietyId = @sid ORDER BY FYId DESC LIMIT 1";
+                    var p = fyCmd.CreateParameter();
+                    p.ParameterName = "@sid";
+                    p.Value = sid;
+                    fyCmd.Parameters.Add(p);
 
                     using var rFy = fyCmd.ExecuteReader();
                     if (rFy.Read())
@@ -228,6 +235,10 @@ namespace JeevikaERP.Services
             }
             finally
             {
+                if (ownConn && conn != null)
+                {
+                    conn.Dispose();
+                }
             }
         }
 
@@ -259,8 +270,8 @@ namespace JeevikaERP.Services
                 mCmd.CommandText = @"
                     SELECT MemCode, MemName, FlatNo, Wing,
                            COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS DueBal
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND IsDeleted = FALSE
                     ORDER BY 
                         CASE WHEN Wing ~ '^[0-9]+$' THEN LPAD(Wing, 10, '0') ELSE Wing END ASC,
                         CASE WHEN FlatNo ~ '^[0-9]+$' THEN LPAD(FlatNo, 10, '0') ELSE FlatNo END ASC,
@@ -296,9 +307,9 @@ namespace JeevikaERP.Services
                 aCmd.CommandText = @"
                     SELECT a.AccName, a.GrpMainId,
                            COALESCE(ob.OpenBal, a.OpBal, 0) AS Bal
-                    FROM SocAccount a
-                    LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                    WHERE a.SocietyId = @sid AND a.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocAccount a
+                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
+                    WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
                     ORDER BY a.GrpMainId ASC, a.AccCode ASC";
                 var p1 = aCmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; aCmd.Parameters.Add(p1);
                 var p2 = aCmd.CreateParameter(); p2.ParameterName = "@fyid"; p2.Value = fyId; aCmd.Parameters.Add(p2);
@@ -426,10 +437,10 @@ namespace JeevikaERP.Services
                     SELECT a.AccName, a.GrpMainId,
                            COALESCE(SUM(vd.Debit), 0) AS TotalDebit,
                            COALESCE(SUM(vd.Credit), 0) AS TotalCredit
-                    FROM SocAccount a
-                    LEFT JOIN SocVoucherDetail vd ON a.AccountId = vd.AccountId
-                    LEFT JOIN SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId AND vh.SocietyId = @sid AND vh.COALESCE(IsDeleted, 0) = 0
-                    WHERE a.SocietyId = @sid AND a.GrpMainId IN (3, 4) AND a.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocAccount a
+                    LEFT JOIN jeevika_erp.SocVoucherDetail vd ON a.AccountId = vd.AccountId
+                    LEFT JOIN jeevika_erp.SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId AND vh.SocietyId = @sid AND vh.IsDeleted = FALSE
+                    WHERE a.SocietyId = @sid AND a.GrpMainId IN (3, 4) AND a.IsDeleted = FALSE
                     GROUP BY a.AccountId, a.AccName, a.GrpMainId
                     ORDER BY a.GrpMainId DESC, a.AccName ASC";
                 var p = cmd.CreateParameter(); p.ParameterName = "@sid"; p.Value = sid; cmd.Parameters.Add(p);
@@ -551,10 +562,10 @@ namespace JeevikaERP.Services
                     SELECT a.AccCode, a.AccName, COALESCE(g.GrpName, 'General') AS GrpName, a.GrpMainId,
                            COALESCE(ob.OpenBal, a.OpBal, 0) AS OpenBal,
                            COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS DrCr
-                    FROM SocAccount a
-                    LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
-                    LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                    WHERE a.SocietyId = @sid AND a.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocAccount a
+                    LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
+                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
+                    WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
                     ORDER BY a.GrpMainId ASC, a.AccCode ASC LIMIT 14";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@fyid"; p2.Value = fyId; cmd.Parameters.Add(p2);
@@ -644,9 +655,9 @@ namespace JeevikaERP.Services
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT vh.VoucherDate, vh.VoucherNo, vh.Narration, vd.Debit, vd.Credit
-                    FROM SocVoucherHeader vh
-                    JOIN SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
-                    WHERE vh.SocietyId = @sid AND vh.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocVoucherHeader vh
+                    JOIN jeevika_erp.SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
+                    WHERE vh.SocietyId = @sid AND vh.IsDeleted = FALSE
                     ORDER BY vh.VoucherDate ASC, vh.VoucherId ASC LIMIT 10";
                 var p = cmd.CreateParameter(); p.ParameterName = "@sid"; p.Value = sid; cmd.Parameters.Add(p);
 
@@ -731,9 +742,9 @@ namespace JeevikaERP.Services
                     SELECT a.AccName,
                            COALESCE(SUM(vd.Debit), 0) AS TotalDebit,
                            COALESCE(SUM(vd.Credit), 0) AS TotalCredit
-                    FROM SocAccount a
-                    JOIN SocVoucherDetail vd ON a.AccountId = vd.AccountId
-                    JOIN SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId AND vh.SocietyId = @sid AND vh.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocAccount a
+                    JOIN jeevika_erp.SocVoucherDetail vd ON a.AccountId = vd.AccountId
+                    JOIN jeevika_erp.SocVoucherHeader vh ON vd.VoucherId = vh.VoucherId AND vh.SocietyId = @sid AND vh.IsDeleted = FALSE
                     WHERE a.SocietyId = @sid
                     GROUP BY a.AccountId, a.AccName
                     ORDER BY TotalCredit DESC, TotalDebit DESC LIMIT 8";
@@ -841,9 +852,9 @@ namespace JeevikaERP.Services
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT vh.VoucherDate, vh.VoucherNo, vh.VoucherType, vh.Narration, vd.Debit, vd.Credit
-                    FROM SocVoucherHeader vh
-                    JOIN SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
-                    WHERE vh.SocietyId = @sid AND vh.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocVoucherHeader vh
+                    JOIN jeevika_erp.SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
+                    WHERE vh.SocietyId = @sid AND vh.IsDeleted = FALSE
                     ORDER BY vh.VoucherDate ASC LIMIT 8";
                 var p = cmd.CreateParameter(); p.ParameterName = "@sid"; p.Value = sid; cmd.Parameters.Add(p);
 
@@ -927,10 +938,10 @@ namespace JeevikaERP.Services
                 cmd.CommandText = @"
                     SELECT g.GrpCode, g.GrpName,
                            COALESCE(SUM(ob.OpenBal), 0) AS OpenBal
-                    FROM SocGroup g
-                    JOIN SocAccount a ON g.GroupId = a.GroupId
-                    LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
-                    WHERE a.SocietyId = @sid AND a.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocGroup g
+                    JOIN jeevika_erp.SocAccount a ON g.GroupId = a.GroupId
+                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId AND ob.FYId = @fyid
+                    WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
                     GROUP BY g.GroupId, g.GrpCode, g.GrpName
                     ORDER BY g.GrpCode ASC LIMIT 7";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
@@ -1071,9 +1082,9 @@ namespace JeevikaERP.Services
                 cmd.CommandText = @"
                     SELECT vh.VoucherDate, vh.VoucherNo, vh.Narration, vh.PaymentMode,
                            COALESCE(SUM(vd.Debit), 0) AS TotalAmt
-                    FROM SocVoucherHeader vh
-                    JOIN SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
-                    WHERE vh.SocietyId = @sid AND vh.VoucherType = @vtype AND vh.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocVoucherHeader vh
+                    JOIN jeevika_erp.SocVoucherDetail vd ON vh.VoucherId = vd.VoucherId
+                    WHERE vh.SocietyId = @sid AND vh.VoucherType = @vtype AND vh.IsDeleted = FALSE
                     GROUP BY vh.VoucherId, vh.VoucherDate, vh.VoucherNo, vh.Narration, vh.PaymentMode
                     ORDER BY vh.VoucherDate ASC LIMIT 8";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
@@ -1156,8 +1167,8 @@ namespace JeevikaERP.Services
                 cmd.CommandText = @"
                     SELECT FlatNo, Wing, MemName,
                            COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS OpBal
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND (MemName LIKE @name OR FlatNo LIKE @flat)
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND (MemName ILIKE @name OR FlatNo ILIKE @flat)
                     LIMIT 1";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@name"; p2.Value = $"%{recipientName}%"; cmd.Parameters.Add(p2);
@@ -1183,7 +1194,7 @@ namespace JeevikaERP.Services
                 using var bCmd = conn.CreateCommand();
                 bCmd.CommandText = @"
                     SELECT DisplayName, AccountName
-                    FROM SocBillTypeHead
+                    FROM jeevika_erp.SocBillTypeHead
                     WHERE SocietyId = @sid
                     ORDER BY HeadId ASC LIMIT 5";
                 var p = bCmd.CreateParameter(); p.ParameterName = "@sid"; p.Value = sid; bCmd.Parameters.Add(p);
@@ -1284,8 +1295,8 @@ namespace JeevikaERP.Services
                 cmd.CommandText = @"
                     SELECT FlatNo, Wing, MemName,
                            COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS OpBal
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND (MemName LIKE @name OR FlatNo LIKE @flat)
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND (MemName ILIKE @name OR FlatNo ILIKE @flat)
                     LIMIT 1";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@name"; p2.Value = $"%{recipientName}%"; cmd.Parameters.Add(p2);
@@ -1368,8 +1379,8 @@ namespace JeevikaERP.Services
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS OpBal
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND (MemName LIKE @name OR FlatNo LIKE @flat)
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND (MemName ILIKE @name OR FlatNo ILIKE @flat)
                     LIMIT 1";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@name"; p2.Value = $"%{recipientName}%"; cmd.Parameters.Add(p2);
@@ -1439,8 +1450,8 @@ namespace JeevikaERP.Services
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT MemCode, MemName, FlatNo, Wing, ContactNo, Email, FolioNo, ShareCertNo
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND (MemName LIKE @name OR FlatNo LIKE @flat)
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND (MemName ILIKE @name OR FlatNo ILIKE @flat)
                     LIMIT 1";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@name"; p2.Value = $"%{recipientName}%"; cmd.Parameters.Add(p2);
@@ -1522,8 +1533,8 @@ namespace JeevikaERP.Services
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS OpBal
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND (MemName LIKE @name OR FlatNo LIKE @flat)
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND (MemName ILIKE @name OR FlatNo ILIKE @flat)
                     LIMIT 1";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@name"; p2.Value = $"%{recipientName}%"; cmd.Parameters.Add(p2);
@@ -1594,8 +1605,8 @@ namespace JeevikaERP.Services
                 cmd.CommandText = @"
                     SELECT FlatNo, Wing, MemName,
                            COALESCE(OpPrincipal, 0) + COALESCE(OpInterest, 0) AS OpBal
-                    FROM SocMember
-                    WHERE SocietyId = @sid AND (MemName LIKE @name OR FlatNo LIKE @flat)
+                    FROM jeevika_erp.SocMember
+                    WHERE SocietyId = @sid AND (MemName ILIKE @name OR FlatNo ILIKE @flat)
                     LIMIT 1";
                 var p1 = cmd.CreateParameter(); p1.ParameterName = "@sid"; p1.Value = sid; cmd.Parameters.Add(p1);
                 var p2 = cmd.CreateParameter(); p2.ParameterName = "@name"; p2.Value = $"%{recipientName}%"; cmd.Parameters.Add(p2);
@@ -1676,10 +1687,10 @@ namespace JeevikaERP.Services
                     SELECT a.AccName, COALESCE(g.GrpName, 'General') AS GrpName,
                            COALESCE(ob.OpenBal, a.OpBal, 0) AS OpenBal,
                            COALESCE(ob.DrCr, a.OpDrCr, 'Dr') AS DrCr
-                    FROM SocAccount a
-                    LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
-                    LEFT JOIN SocOpeningBalance ob ON a.AccountId = ob.AccountId
-                    WHERE a.SocietyId = @sid AND a.COALESCE(IsDeleted, 0) = 0
+                    FROM jeevika_erp.SocAccount a
+                    LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
+                    LEFT JOIN jeevika_erp.SocOpeningBalance ob ON a.AccountId = ob.AccountId
+                    WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
                     ORDER BY a.AccCode ASC LIMIT 6";
                 var p = cmd.CreateParameter(); p.ParameterName = "@sid"; p.Value = sid; cmd.Parameters.Add(p);
 

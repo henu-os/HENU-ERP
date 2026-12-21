@@ -2147,7 +2147,7 @@
         var id = targetIds[i];
         var tr = payments.find(function (b) { return String(b.paymentId) === String(id) || String(b.voucherNo) === String(id) || String(b.voucherId) === String(id); });
         var delId = (tr && tr.voucherId) ? tr.voucherId : id;
-        var rDel = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId), {
+        var rDel = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {
           method: 'DELETE',
           headers: getAuthHeaders()
         });

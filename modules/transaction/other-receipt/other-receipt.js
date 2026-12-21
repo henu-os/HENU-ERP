@@ -1717,7 +1717,7 @@
 
     try {
       var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-      var resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId), {
+      var resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {
         method: 'DELETE',
         headers: getAuthHeaders()
       });
@@ -1787,23 +1787,36 @@
     document.getElementById('modal-multi-delete').style.display = 'flex';
   };
 
-  window.runMultiDelete = function () {
+  window.runMultiDelete = async function () {
     var fromNo = (document.getElementById('md-from').value || '').trim().toLowerCase();
     var toNo = (document.getElementById('md-to').value || '').trim().toLowerCase();
 
     if (!fromNo || !toNo) { toast('Please enter both From and To receipt numbers.', false); return; }
 
-    var initialCount = receipts.length;
-    receipts = receipts.filter(function (b) {
+    var toDelete = receipts.filter(function (b) {
       var no = (b.voucherNo || '').toLowerCase();
-      return !(no >= fromNo && no <= toNo);
+      return (no >= fromNo && no <= toNo);
     });
 
-    var deletedCount = initialCount - receipts.length;
-    localStorage.setItem('jeevika_other_receipts_' + getActiveSocietyId(), JSON.stringify(receipts));
+    if (toDelete.length === 0) { toast('No receipts match the given range.', false); return; }
+
+    var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
+    var sid = getActiveSocietyId();
+    var deletedCount = 0;
+    for (var i = 0; i < toDelete.length; i++) {
+      var delId = toDelete[i].voucherId || toDelete[i].receiptId || toDelete[i].oreId || toDelete[i].voucherNo;
+      try {
+        var r = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(sid), {
+          method: 'DELETE',
+          headers: getAuthHeaders()
+        });
+        if (r.ok) deletedCount++;
+      } catch (e) {}
+    }
+
     closeModal('modal-multi-delete');
-    toast('Multi-deleted ' + deletedCount + ' receipt(s).', true);
-    renderReceiptsTable();
+    toast('Multi-deleted ' + deletedCount + ' receipt(s) from database.', true);
+    await loadReceipts();
   };
 
   window.openMultiChangeModal = function () {

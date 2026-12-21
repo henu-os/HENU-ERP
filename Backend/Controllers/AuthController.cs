@@ -38,9 +38,6 @@ namespace JeevikaERP.Controllers
             try
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                var adminUser = _config["AppSettings:DefaultAdminUser"] ?? "ADMIN";
-                var adminPass = _config["AppSettings:DefaultAdminPassword"] ?? "ADMIN";
-                mgr.EnsureDefaultAdminUser(adminUser, adminPass);
                 using var conn = mgr.OpenConnection(new JeevikaERP.Database.Foundation.DatabaseOperationContext
                 {
                     Tier = JeevikaERP.Database.Foundation.DatabaseTier.System,
@@ -127,15 +124,14 @@ namespace JeevikaERP.Controllers
         [AllowAnonymous]
         public IActionResult Status()
         {
-            var st = DatabaseManagementHost.LastStartupStatus;
-            var ok = st.State is "EXISTING_VERIFIED" or "FIRST_RUN_INITIALIZED" or "READY";
+            var (ok, msg) = DbHelper.TestConnection();
             return Ok(new
             {
                 success = true,
                 app = "JEEVIKA ERP",
                 version = "2.0.0",
                 database = ok ? "connected" : "error",
-                dbMessage = st.Message,
+                dbMessage = msg,
                 time = DateTime.Now
             });
         }

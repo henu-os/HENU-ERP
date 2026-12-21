@@ -460,11 +460,13 @@
           sessionStorage.setItem('userLevel', data.userLevel || '1');
           sessionStorage.setItem('loginTime', Date.now().toString());
 
-          // Clear any previous society/FY context
-          sessionStorage.removeItem('activeSocietyId');
-          sessionStorage.removeItem('activeFYId');
+          // Clear any previous society/FY context (prevent stale FYStart/FYEnd from carrying over)
+          ['activeSocietyId', 'activeSocietyCode', 'activeSocietyName', 'activeFYId', 'activeFYCode', 'activeFYLabel', 'activeFYStart', 'activeFYEnd', 'henu_first_society_onboarding'].forEach(k => {
+            sessionStorage.removeItem(k);
+            localStorage.removeItem(k);
+          });
 
-          // Redirect to setup page
+          // Redirect to setup page (Select / Create Society & Financial Year)
           window.location.href = 'setup.html';
         } else {
           showError(data.message || 'Invalid username or password.');
@@ -480,6 +482,161 @@
       }
     });
 
+    // ── First-Run Onboarding Modal (Step 1: Folder -> Step 2: Sign Up) ──
+    function showFirstRunFolderModal() {
+      if (document.getElementById('firstRunFolderModal')) return;
+      const modal = document.createElement('div');
+      modal.id = 'firstRunFolderModal';
+      modal.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(10,12,24,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:20px;';
+      modal.innerHTML = `
+        <div style="width:100%;max-width:520px;background:#14182e;border:1px solid rgba(59,130,246,0.45);border-radius:12px;box-shadow:0 24px 64px rgba(0,0,0,0.65);overflow:hidden;color:#e2e8f0;font-family:inherit;">
+          <div style="background:linear-gradient(135deg,#000080,#1565C0);padding:18px 22px;">
+            <h2 id="frTitle" style="margin:0;font-size:17px;font-weight:700;color:#fff;">Step 1 of 2: Allocate Database Folder</h2>
+            <p id="frSub" style="margin:4px 0 0;font-size:12px;color:#dbeafe;">Choose where HENU ERP should create or load your 3-tier local SQLite database.</p>
+          </div>
+          <div id="frStep1" style="padding:20px 22px;display:flex;flex-direction:column;gap:12px;">
+            <p style="margin:0;font-size:12.5px;color:#cbd5e1;line-height:1.5;">
+              If an existing HENU ERP database already exists in the selected folder, your societies and accounts will be loaded automatically. Otherwise, a new 3-tier database will be created.
+            </p>
+            <div style="display:flex;gap:8px;">
+              <input id="firstRunFolderInput" type="text" placeholder="Select or paste folder path (e.g. C:\\HENU_ERP_DATA)" style="flex:1;padding:10px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:13px;" />
+              <button type="button" id="firstRunBrowseBtn" style="padding:10px 14px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#f8fafc;cursor:pointer;font-size:13px;white-space:nowrap;">Browse Folder</button>
+            </div>
+            <div id="firstRunFolderMsg" style="font-size:12px;min-height:18px;color:#fca5a5;"></div>
+            <button type="button" id="firstRunSaveBtn" style="padding:11px 16px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-weight:600;font-size:13.5px;cursor:pointer;">Allocate Database Folder &amp; Continue</button>
+          </div>
+          <div id="frStep2" style="padding:20px 22px;display:none;flex-direction:column;gap:10px;">
+            <p style="margin:0;font-size:12.5px;color:#cbd5e1;line-height:1.5;">
+              Database folder allocated! Now create your primary Admin login account (Sign Up) to enter HENU ERP.
+            </p>
+            <input id="frSignupUser" type="text" placeholder="Admin Username (e.g. ADMIN)" value="ADMIN" style="padding:10px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:13px;" />
+            <input id="frSignupPass" type="password" placeholder="Create Password (min 4 chars)" style="padding:10px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:13px;" />
+            <input id="frSignupPass2" type="password" placeholder="Confirm Password" style="padding:10px 12px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:13px;" />
+            <div id="frSignupMsg" style="font-size:12px;min-height:18px;color:#fca5a5;"></div>
+            <button type="button" id="frSignupBtn" style="padding:11px 16px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-weight:600;font-size:13.5px;cursor:pointer;">Create Account &amp; Proceed to Sign In</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      const inputEl = document.getElementById('firstRunFolderInput');
+      const msgEl = document.getElementById('firstRunFolderMsg');
+      const browseBtn = document.getElementById('firstRunBrowseBtn');
+      const saveBtn = document.getElementById('firstRunSaveBtn');
+
+      if (!(window.jeevikaDesktop && typeof window.jeevikaDesktop.selectFolder === 'function')) {
+        browseBtn.style.display = 'none';
+      }
+
+      browseBtn.addEventListener('click', async () => {
+        try {
+          const res = await window.jeevikaDesktop.selectFolder();
+          if (res && !res.canceled && res.path) {
+            inputEl.value = res.path;
+            msgEl.textContent = '';
+          }
+        } catch (e) {
+          msgEl.textContent = 'Could not open folder picker: ' + (e.message || e);
+        }
+      });
+
+      saveBtn.addEventListener('click', async () => {
+        const chosenPath = (inputEl.value || '').trim();
+        if (!chosenPath) {
+          msgEl.style.color = '#fca5a5';
+          msgEl.textContent = 'Please select or enter a folder path first.';
+          return;
+        }
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Allocating Database...';
+        msgEl.style.color = '#93c5fd';
+        msgEl.textContent = 'Checking folder and preparing 3-tier SQLite database...';
+
+        try {
+          const resp = await fetch(`${window.APP_CONFIG.API_BASE}/database-management/first-run/configure`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: chosenPath })
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.success) {
+            throw new Error(data.message || 'Failed to configure database folder.');
+          }
+          msgEl.style.color = '#86efac';
+          msgEl.textContent = data.message || 'Database ready.';
+          clearError();
+
+          if (data.isExistingDatabase) {
+            setTimeout(() => {
+              modal.remove();
+              document.getElementById('username').focus();
+            }, 600);
+          } else {
+            document.getElementById('frTitle').textContent = 'Step 2 of 2: Create Admin Account (Sign Up)';
+            document.getElementById('frSub').textContent = 'Set up your ERP login credentials for this new database.';
+            document.getElementById('frStep1').style.display = 'none';
+            document.getElementById('frStep2').style.display = 'flex';
+            document.getElementById('frSignupUser').focus();
+          }
+        } catch (err) {
+          msgEl.style.color = '#fca5a5';
+          msgEl.textContent = err.message || 'Failed to initialize database folder.';
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Allocate Database Folder & Continue';
+        }
+      });
+
+      const signupBtn = document.getElementById('frSignupBtn');
+      const signupMsg = document.getElementById('frSignupMsg');
+      signupBtn.addEventListener('click', async () => {
+        const u = (document.getElementById('frSignupUser').value || '').trim();
+        const p1 = (document.getElementById('frSignupPass').value || '').trim();
+        const p2 = (document.getElementById('frSignupPass2').value || '').trim();
+        if (!u || !p1) {
+          signupMsg.textContent = 'Please enter username and password.';
+          return;
+        }
+        if (p1 !== p2) {
+          signupMsg.textContent = 'Passwords do not match.';
+          return;
+        }
+        signupBtn.disabled = true;
+        signupBtn.textContent = 'Creating Account...';
+        try {
+          const resp = await fetch(`${window.APP_CONFIG.API_BASE}/database-management/first-run/signup`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: u, password: p1 })
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.success) throw new Error(data.message || 'Sign-up failed.');
+          signupMsg.style.color = '#86efac';
+          signupMsg.textContent = data.message;
+          document.getElementById('username').value = data.username || u;
+          setTimeout(() => {
+            modal.remove();
+            document.getElementById('password').focus();
+          }, 600);
+        } catch (err) {
+          signupMsg.style.color = '#fca5a5';
+          signupMsg.textContent = err.message || 'Could not create account.';
+          signupBtn.disabled = false;
+          signupBtn.textContent = 'Create Account & Proceed to Sign In';
+        }
+      });
+    }
+
+    async function checkFirstRunFolderSetup() {
+      try {
+        const resp = await fetch(`${window.APP_CONFIG.API_BASE}/database-management/first-run/status`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data && data.needsFolderSelection) {
+          showFirstRunFolderModal();
+        }
+      } catch (_) {}
+    }
+
     // ── Auto-focus username ────────────────────────────
     window.addEventListener('DOMContentLoaded', () => {
       // If already logged in and context set, go to workspace
@@ -490,6 +647,7 @@
         window.location.href = 'workspace.html';
         return;
       }
+      checkFirstRunFolderSetup();
       document.getElementById('username').focus();
     });
   </script>

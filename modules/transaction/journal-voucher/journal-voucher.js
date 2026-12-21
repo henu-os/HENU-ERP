@@ -1108,7 +1108,7 @@
 
     try {
       var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
-      var resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId), {
+      var resp = await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {
         method: 'DELETE',
         headers: getAuthHeaders()
       });

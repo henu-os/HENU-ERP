@@ -16,7 +16,7 @@ namespace JeevikaERP.Database
     {
         public static IDbConnectionFactory Initialize(IConfiguration config)
         {
-            var providerName = config["DatabaseProvider"] ?? "SQLite";
+            var providerName = config["DatabaseProvider"] ?? "PostgreSQL";
             Console.WriteLine($"[DatabaseInitializer] Configuring database provider: {providerName}");
 
             var baseDir = AppContext.BaseDirectory;
@@ -74,7 +74,12 @@ namespace JeevikaERP.Database
             }
             else
             {
-                throw new InvalidOperationException("Unsupported DatabaseProvider. Only 3-tier SQLite is supported.");
+                // Default: PostgreSQL
+                var pgConnStr = config.GetConnectionString("Default")
+                    ?? throw new InvalidOperationException("PostgreSQL connection string 'Default' not found.");
+
+                var factory = new PostgresConnectionFactory(pgConnStr);
+                return factory;
             }
         }
     }

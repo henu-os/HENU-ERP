@@ -82,6 +82,20 @@
         throw new Error(data?.message || 'Failed to retrieve bill register data.');
       }
 
+      if (Array.isArray(data.heads)) {
+        data.heads = data.heads.map(h => ({
+          ...h,
+          name: h.name || h.headName || ''
+        }));
+      }
+      if (Array.isArray(data.bills)) {
+        data.bills = data.bills.map(b => ({
+          ...b,
+          billDate: b.billDate || b.date || '',
+          headAmounts: b.headAmounts || b.heads || {}
+        }));
+      }
+
       currentReportData = data;
 
       // Populate Bill Types & Member Range dropdowns if not populated or initial
@@ -104,9 +118,12 @@
       const gstFilterGroup = document.getElementById('groupGstFilter');
       if (gstFilterGroup) gstFilterGroup.style.display = isGst ? 'flex' : 'none';
 
-      document.getElementById('kpiExemptPill').style.display = isGst ? 'flex' : 'none';
-      document.getElementById('kpiTaxablePill').style.display = isGst ? 'flex' : 'none';
-      document.getElementById('kpiTaxPill').style.display = isGst ? 'flex' : 'none';
+      const kpiEx = document.getElementById('kpiExemptPill');
+      const kpiTx = document.getElementById('kpiTaxablePill');
+      const kpiTax = document.getElementById('kpiTaxPill');
+      if (kpiEx) kpiEx.style.display = isGst ? 'flex' : 'none';
+      if (kpiTx) kpiTx.style.display = isGst ? 'flex' : 'none';
+      if (kpiTax) kpiTax.style.display = isGst ? 'flex' : 'none';
 
       applyClientFilters();
     } catch (err) {

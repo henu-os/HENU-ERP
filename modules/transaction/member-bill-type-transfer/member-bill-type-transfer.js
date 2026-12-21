@@ -1104,7 +1104,7 @@
     if (document.getElementById('v2-type')) document.getElementById('v2-type').value = trf.rightType || 'Cr';
     if (document.getElementById('v2-principal')) document.getElementById('v2-principal').value = trf.rightPrincipal || trf.amount || '0';
     if (document.getElementById('v2-interest')) document.getElementById('v2-interest').value = trf.rightInterest || '0';
-    if (document.getElementById('frm-transtype')) document.getElementById('frm-transtype').value = trf.transType || 'Transfer';
+    if (document.getElementById('frm-transtype')) document.getElementById('frm-transtype').value = trf.transType || 'Cash';
     if (document.getElementById('frm-chqno')) document.getElementById('frm-chqno').value = trf.chqNo || '';
     if (document.getElementById('frm-chqdate')) document.getElementById('frm-chqdate').value = trf.chqDate || '';
     if (document.getElementById('frm-bank')) document.getElementById('frm-bank').value = trf.bankName || '';

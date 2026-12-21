@@ -10,8 +10,6 @@
 
 const { spawn, execSync } = require('child_process');
 const fs = require('fs');
-const path = require('path');
-const os = require('os');
 
 class BackendManager {
   constructor() {
@@ -19,42 +17,6 @@ class BackendManager {
     this.isOwnedByElectron = false;
     this.processPid = null;
     this.hasExited = false;
-    this.lastExitCode = null;
-    this.lastExitSignal = null;
-    this.recentOutput = [];
-    this.logStream = null;
-  }
-
-  _initLogStream() {
-    try {
-      const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-      const logDir = path.join(localAppData, 'HENU_ERP', 'logs');
-      fs.mkdirSync(logDir, { recursive: true });
-      const logPath = path.join(logDir, 'backend.log');
-      const prevLogPath = path.join(logDir, 'backend.log.1');
-      if (fs.existsSync(logPath)) {
-        try { fs.renameSync(logPath, prevLogPath); } catch (_) {}
-      }
-      this.logStream = fs.createWriteStream(logPath, { flags: 'a', encoding: 'utf8' });
-      this._writeLog('INFO', `=== Backend log started at ${new Date().toISOString()} ===`);
-    } catch (err) {
-      console.error('[BackendManager] Failed to initialize backend.log:', err);
-      this.logStream = null;
-    }
-  }
-
-  _writeLog(level, message) {
-    if (!this.logStream) return;
-    try {
-      this.logStream.write(`[${new Date().toISOString()}] [${level}] ${message}\n`);
-    } catch (_) {}
-  }
-
-  _closeLogStream() {
-    if (this.logStream) {
-      try { this.logStream.end(); } catch (_) {}
-      this.logStream = null;
-    }
   }
 
   /**
@@ -88,9 +50,6 @@ class BackendManager {
         console.log(`[BackendManager] Falling back to dotnet run in ${config.backendDir}`);
       }
 
-      this._initLogStream();
-      this._writeLog('INFO', `Spawning: ${command} ${args.join(' ')} (cwd=${config.backendDir}, webRoot=${config.rootDir})`);
-
       this.managedProcess = spawn(command, args, {
         cwd: config.backendDir,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -105,39 +64,21 @@ class BackendManager {
       this.isOwnedByElectron = true;
       this.processPid = this.managedProcess.pid;
       this.hasExited = false;
-      this.lastExitCode = null;
-      this.lastExitSignal = null;
-      this.recentOutput = [];
 
       console.log(`[BackendManager] Successfully spawned child backend (PID: ${this.processPid})`);
-      this._writeLog('INFO', `Spawned child backend PID=${this.processPid}`);
 
       this.managedProcess.stdout.on('data', (data) => {
         const line = data.toString().trim();
-        if (line) {
-          console.log(`[Backend stdout] ${line}`);
-          this._writeLog('STDOUT', line);
-          this.recentOutput.push(line);
-          if (this.recentOutput.length > 12) this.recentOutput.shift();
-        }
+        if (line) console.log(`[Backend stdout] ${line}`);
       });
 
       this.managedProcess.stderr.on('data', (data) => {
         const line = data.toString().trim();
-        if (line) {
-          console.error(`[Backend stderr] ${line}`);
-          this._writeLog('STDERR', line);
-          this.recentOutput.push(`ERR: ${line}`);
-          if (this.recentOutput.length > 12) this.recentOutput.shift();
-        }
+        if (line) console.error(`[Backend stderr] ${line}`);
       });
 
       this.managedProcess.on('exit', (code, signal) => {
         console.log(`[BackendManager] Child backend (PID: ${this.processPid}) exited with code ${code}, signal ${signal}`);
-        this._writeLog('EXIT', `Child backend PID=${this.processPid} exited with code=${code}, signal=${signal}`);
-        this._closeLogStream();
-        this.lastExitCode = code;
-        this.lastExitSignal = signal;
         this.hasExited = true;
         this.managedProcess = null;
       });
@@ -189,16 +130,8 @@ class BackendManager {
     return {
       isOwnedByElectron: this.isOwnedByElectron,
       processPid: this.processPid,
-      isRunning: this.managedProcess !== null && !this.hasExited,
-      hasExited: this.hasExited,
-      lastExitCode: this.lastExitCode,
-      lastExitSignal: this.lastExitSignal
+      isRunning: this.managedProcess !== null && !this.hasExited
     };
-  }
-
-  getExitDiagnostic() {
-    const tail = this.recentOutput.slice(-5).join(' | ');
-    return `Backend process exited unexpectedly (code=${this.lastExitCode}, signal=${this.lastExitSignal}).${tail ? ' Details: ' + tail : ''}`;
   }
 }
 

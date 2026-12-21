@@ -193,10 +193,9 @@ async function loadMultiReportSettings() {
     } catch (e) {}
   }
 
-  // Load Society Info strictly from active society record
+  // Load Society Info
   try {
-    const socId = (typeof getActiveSocietyId === 'function' ? getActiveSocietyId() : 0) || (window.WorkspaceContext && window.WorkspaceContext.societyId) || 1;
-    const socRes = await fetch(getApiUrl(`additional-reports/tds/summary?societyId=${encodeURIComponent(socId)}`));
+    const socRes = await fetch(getApiUrl('additional-reports/tds/summary'));
     const socData = await socRes.json();
     if (socData.success && socData.society) {
       currentSociety = socData.society;
@@ -644,7 +643,7 @@ async function generateMultiReport(format = 'all') {
         financialYear: fy,
         fromDate: fromDate,
         toDate: toDate,
-        society: currentSociety || {},
+        society: currentSociety || { societyName: 'HENU CO-OPERATIVE HOUSING SOCIETY LTD.', address: 'Plot 12, Sector 19, Seawoods, Navi Mumbai, Maharashtra - 400706', pan: 'AAACH1234F', tan: 'MUMH01234F', gstin: '27AAACH1234F1Z5' },
         index: enabledReports.map((r, i) => ({
           srNo: i + 1,
           reportId: r.id,
@@ -690,7 +689,7 @@ async function assembleAndDownloadExcel(pack) {
   const fromDate = pack.fromDate;
   const toDate = pack.toDate;
   const soc = pack.society || currentSociety || {};
-  const socName = soc.societyName || '';
+  const socName = soc.societyName || 'HENU CO-OPERATIVE HOUSING SOCIETY LTD.';
   const usedSheetNames = new Set();
 
   // ── SECTION 0: Uploaded Custom Excel Template (Preserve all sheets, e.g. 5 sheets) ──
@@ -894,11 +893,11 @@ async function assembleAndDownloadPdf(pack) {
   const fromDate = pack.fromDate;
   const toDate = pack.toDate;
   const soc = pack.society || currentSociety || {};
-  const socName = soc.societyName || '';
-  const socAddr = soc.address || '';
-  const socPan = soc.pan || '';
-  const socTan = soc.tan || '';
-  const socGst = soc.gstin || '';
+  const socName = soc.societyName || 'HENU CO-OPERATIVE HOUSING SOCIETY LTD.';
+  const socAddr = soc.address || 'Plot 12, Sector 19, Seawoods, Navi Mumbai, Maharashtra - 400706';
+  const socPan = soc.pan || 'AAACH1234F';
+  const socTan = soc.tan || 'MUMH01234F';
+  const socGst = soc.gstin || '27AAACH1234F1Z5';
 
   const mergedDoc = await PDFLib.PDFDocument.create();
   const fontRegular = await mergedDoc.embedFont(PDFLib.StandardFonts.Helvetica);

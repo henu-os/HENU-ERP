@@ -36,7 +36,8 @@ const IPC_CHANNELS = {
   GET_APP_INFO: 'get-app-info',
   SELECT_FOLDER: 'select-folder',
   SELECT_PACKAGE_FILE: 'select-package-file',
-  OPEN_FOLDER: 'open-folder'
+  OPEN_FOLDER: 'open-folder',
+  PREVIEW_A4_PDF: 'preview-a4-pdf'
 };
 
 module.exports = {

@@ -226,6 +226,30 @@ if (args.Length > 0 && args[0] == "--verify-managed-io")
     return;
 }
 
+if (args.Length > 0 && args[0] == "--rehearse-pg-migration")
+{
+    Console.WriteLine("[Rehearsal] Running ISOLATED read-only PostgreSQL -> 3-tier SQLite rehearsal...");
+    var cfg = new ConfigurationBuilder().SetBasePath(Directory.GetCurrentDirectory()).AddJsonFile("appsettings.json", optional: false).Build();
+    var pgConn = cfg.GetConnectionString("Default") ?? throw new InvalidOperationException("No PG connection string.");
+    var migrationsRoot = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", "Database", "Local", "migrations"));
+    var tempRoot = Path.Combine(Path.GetTempPath(), $"henu_pg_rehearsal_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tempRoot);
+    var cfgSvc = new JeevikaERP.Database.Foundation.DatabaseConfigurationService(Path.Combine(tempRoot, "storage-config.json"));
+    cfgSvc.Save(new JeevikaERP.Database.Foundation.StorageConfiguration { DataRootPath = tempRoot });
+    using var mgr = new JeevikaERP.Database.Foundation.DatabaseManager(tempRoot, migrationsRoot, cfgSvc);
+    mgr.InitializeSystemDatabase();
+    var migrator = new JeevikaERP.Database.Migrations.PostgresToSqliteMigrationService(mgr);
+    var rep = migrator.Execute(pgConn, "REHEARSAL");
+    Console.WriteLine($"Success={rep.Success} | Integrity={rep.IntegrityVerified} | TrialBalanceReconciled={rep.TrialBalanceReconciled}");
+    Console.WriteLine($"PG Dr={rep.SourceTotalDebit:0.00} Cr={rep.SourceTotalCredit:0.00} | SQLite Dr={rep.MigratedTotalDebit:0.00} Cr={rep.MigratedTotalCredit:0.00}");
+    foreach (var t in rep.Tables)
+        Console.WriteLine($"  {t.TableName,-22} src={t.SourceCount,4} mig={t.MigratedCount,4} skip={t.SkippedDuplicates,4} fail={t.FailedCount,4}");
+    foreach (var e in rep.Errors) Console.WriteLine($"  ERR: {e}");
+    mgr.ShutdownSafely();
+    try { Directory.Delete(tempRoot, true); } catch { }
+    return;
+}
+
 if (args.Length > 0 && args[0] == "--verify-folder-hierarchy")
 {
     Console.WriteLine("[Verification] Running Canonical Folder Hierarchy 8-Scenario Suite...");
@@ -681,7 +705,6 @@ builder.Services.AddCors(options =>
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<JeevikaERP.Services.CommunicationOutboxWorker>();
 builder.Services.AddHostedService<JeevikaERP.Services.SqliteExternalChangeWatcherService>();
-builder.Services.AddHostedService<JeevikaERP.Services.StartupMaintenanceService>();
 
 // ── 2. JWT Authentication (prefer JWT_SECRET env var override) ─
 var jwtSecret = Environment.GetEnvironmentVariable("JWT_SECRET")
@@ -786,9 +809,10 @@ if (Directory.Exists(rootPath))
 // ── Health Check Endpoint ────────────────────────────────────
 app.MapGet("/health", () =>
 {
+    var (dbOk, dbMsg) = DbHelper.TestConnection();
     var sqliteStatus = JeevikaERP.Controllers.DatabaseManagementHost.LastStartupStatus;
     var sqliteOk = sqliteStatus.State is "EXISTING_VERIFIED" or "FIRST_RUN_INITIALIZED" or "READY";
-    var status = sqliteOk ? "Healthy" : "Unhealthy";
+    var status = sqliteOk ? "Healthy" : (dbOk ? "Degraded" : "Unhealthy");
     var result = new
     {
         status,
@@ -799,13 +823,18 @@ app.MapGet("/health", () =>
             isExistingDatabase = sqliteStatus.IsExistingDatabase,
             message = sqliteStatus.Message
         },
-        database = sqliteOk ? "Connected" : "Disconnected",
-        databaseMessage = sqliteStatus.Message,
+        legacyPostgres = new
+        {
+            connected = dbOk,
+            message = dbOk ? "Legacy PostgreSQL connection verified." : dbMsg
+        },
+        database = sqliteOk ? "Connected" : (dbOk ? "LegacyOnly" : "Disconnected"),
+        databaseMessage = sqliteOk ? sqliteStatus.Message : dbMsg,
         timestamp = DateTime.UtcNow.ToString("O"),
         version = "2.0.0",
         environment = app.Environment.EnvironmentName
     };
-    return sqliteOk ? Results.Ok(result) : Results.Json(result, statusCode: 503);
+    return (sqliteOk || dbOk) ? Results.Ok(result) : Results.Json(result, statusCode: 503);
 });
 
 app.UseAuthentication();
@@ -820,19 +849,76 @@ JeevikaERP.Database.Foundation.LiveDataChangePublisher.Configure(
 var adminUser = builder.Configuration["AppSettings:DefaultAdminUser"] ?? "ADMIN";
 var adminPass = builder.Configuration["AppSettings:DefaultAdminPassword"] ?? "ADMIN";
 
-Console.WriteLine("[Startup][SQLite] Starting essential global.sqlite initialization...");
+Console.WriteLine("[Startup][SQLite] Starting automatic local database initialization...");
 try
 {
     var (sqliteMgr, cfgSvc, _) = JeevikaERP.Controllers.DatabaseManagementHost.GetOrInit();
+    JeevikaERP.Database.Foundation.DatabaseConfigurationService.CleanupOldTempAndCaches(sqliteMgr.Paths.RootPath);
     var st = JeevikaERP.Controllers.DatabaseManagementHost.LastStartupStatus;
+    var (checkedDbs, updatedDbs, migErrors) = sqliteMgr.MigrateAllRegisteredDatabases();
     sqliteMgr.EnsureDefaultAdminUser(adminUser, adminPass);
-    Console.WriteLine($"[Startup][SQLite] status={st.State} existing={st.IsExistingDatabase} root=\"{sqliteMgr.Paths.RootPath}\" config=\"{cfgSvc.ConfigFilePath}\"");
+    var (recSoc, recFy, recDirs, recConflicts) = sqliteMgr.ReconcileRegisteredStructures();
+    var regReport = JeevikaERP.Database.Foundation.ModuleRegistry.ValidateConsistency();
+
+    Console.WriteLine($"[Startup][SQLite] status={st.State} existing={st.IsExistingDatabase} root=\"{sqliteMgr.Paths.RootPath}\" config=\"{cfgSvc.ConfigFilePath}\" checked={checkedDbs} migrated={updatedDbs} errors={migErrors.Count}");
+    Console.WriteLine($"[Startup][SQLite] reconcile_status=COMPLETE societies={recSoc} financialYears={recFy} dirsEnsured={recDirs} conflicts={recConflicts.Count}");
+    Console.WriteLine($"[Startup][SQLite] module_registry modules={regReport.RegisteredModulesCount} submodules={regReport.RegisteredSubmodulesCount} duplicateIds={regReport.DuplicateIds.Count} conflictingPaths={regReport.ConflictingPaths.Count}");
+    foreach (var err in migErrors)
+        Console.WriteLine($"[Startup][SQLite] warning=\"{err}\"");
+    foreach (var conflict in recConflicts)
+        Console.WriteLine($"[Startup][SQLite] conflict=\"{conflict}\"");
+    foreach (var cp in regReport.ConflictingPaths)
+        Console.WriteLine($"[Startup][SQLite] registry_path_conflict=\"{cp}\"");
+
+    // Automatic read-only data.json snapshot generation (PostgreSQL-independent)
+    try
+    {
+        var snapRes = new JeevikaERP.Database.ExportImport.ModuleSnapshotExporter(sqliteMgr).ExportAll();
+        Console.WriteLine($"[Startup][SQLite] snapshot_status={(snapRes.Success ? "COMPLETE" : "PARTIAL")} societies={snapRes.SocietiesProcessed} fys={snapRes.FinancialYearsProcessed} written={snapRes.SnapshotFilesWritten} unchanged={snapRes.SnapshotFilesUnchanged} records={snapRes.TotalRecordsExported} errors={snapRes.Errors.Count}");
+        foreach (var se in snapRes.Errors)
+            Console.WriteLine($"[Startup][SQLite] snapshot_warning=\"{se}\"");
+    }
+    catch (Exception snapEx)
+    {
+        Console.WriteLine($"[Startup][SQLite] snapshot_error=\"{snapEx.Message}\"");
+    }
 }
 catch (Exception ex)
 {
     JeevikaERP.Controllers.DatabaseManagementHost.RecordStartupError(ex.Message);
     var st = JeevikaERP.Controllers.DatabaseManagementHost.LastStartupStatus;
     Console.WriteLine($"[Startup][SQLite] status={st.State} error=\"{ex.Message}\"");
+}
+
+// ── 8. Separately identifiable Legacy PostgreSQL check (transitional only) ──
+var (dbOk, dbMsg) = DbHelper.TestConnection();
+if (dbOk)
+{
+    Console.WriteLine("[Startup][LegacyPG] status=CONNECTED");
+    DbHelper.EnsureDefaultAdmin(adminUser, adminPass);
+    try
+    {
+        using var initConn = DbHelper.GetDbConnection();
+        JeevikaERP.Controllers.CommunicationController.EnsureCommunicationTables(initConn);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Startup][LegacyPG] comm_schema_warning=\"{ex.Message}\"");
+    }
+    try
+    {
+        var (socEnsured, fyEnsured, syncErrors) =
+            JeevikaERP.Controllers.DatabaseManagementHost.SyncMissingLocalStructuresFromLegacyDb();
+        Console.WriteLine($"[Startup][LegacyPG] sync_status=COMPLETE societies={socEnsured} financialYears={fyEnsured} errors={syncErrors}");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Startup][LegacyPG] sync_warning=\"{ex.Message}\"");
+    }
+}
+else
+{
+    Console.WriteLine($"[Startup][LegacyPG] status=DISCONNECTED reason=\"{dbMsg}\" (SQLite remains independently available)");
 }
 
 Console.WriteLine($"[Startup] 🚀 HENU ERP v2 running at http://localhost:5002");

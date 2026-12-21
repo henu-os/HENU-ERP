@@ -124,26 +124,28 @@
     var data = await fetchApiData('/api/bill-types?societyId=' + sid);
     if (data && Array.isArray(data)) billTypes = data;
 
-    try {
-      var storedStr = localStorage.getItem('jeevika_bill_types_' + sid) || localStorage.getItem('jeevika_bill_types_global');
-      if (storedStr) {
-        var bObj = JSON.parse(storedStr);
-        Object.keys(bObj).forEach(function (typeName) {
-          var tClean = typeName.trim().toUpperCase();
-          if (!billTypes.some(function (existing) { return (existing.billTypeName || existing.name || '').trim().toUpperCase() === tClean; })) {
-            billTypes.push({ billTypeId: bObj[typeName].id || Date.now(), billTypeName: typeName });
-          }
-        });
-      }
-    } catch (e) {}
+    if (billTypes.length === 0) {
+      try {
+        var storedStr = localStorage.getItem('jeevika_bill_types_' + sid) || localStorage.getItem('jeevika_bill_types_global');
+        if (storedStr) {
+          var bObj = JSON.parse(storedStr);
+          Object.keys(bObj).forEach(function (typeName) {
+            var tClean = typeName.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+            if (tClean && !billTypes.some(function (existing) { return (existing.billTypeName || existing.name || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') === tClean; })) {
+              billTypes.push({ billTypeId: bObj[typeName].id || Date.now(), billTypeName: typeName });
+            }
+          });
+        }
+      } catch (e) {}
+    }
 
-    // Deduplicate billTypes strictly by uppercase trim name
+    // Deduplicate billTypes strictly by normalized uppercase name (ignoring spaces/punctuation)
     var uniqueList = [];
     var seenMap = {};
     billTypes.forEach(function (bt) {
       var n = (bt.billTypeName || bt.name || '').trim();
-      var key = n.toUpperCase();
-      if (n && !seenMap[key]) {
+      var key = n.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (n && key && !seenMap[key]) {
         seenMap[key] = true;
         uniqueList.push(bt);
       }
@@ -1315,6 +1317,7 @@
 
     var chqDateVal = (document.getElementById('frm-chqdate') ? document.getElementById('frm-chqdate').value : '').trim();
     var chqNoVal = (document.getElementById('frm-chqno') ? document.getElementById('frm-chqno').value : '').trim();
+    var refNoVal = (document.getElementById('frm-refno') ? document.getElementById('frm-refno').value : '').trim();
     var bankNameVal = (document.getElementById('frm-bank') ? document.getElementById('frm-bank').value : '').trim();
     var narrationVal = (document.getElementById('frm-particular1') ? document.getElementById('frm-particular1').value : '').trim() || (formattedBillTypeName.toUpperCase() + ' Receipt');
 
@@ -1341,6 +1344,7 @@
       interestAmount: parseFloat(document.getElementById('frm-interest').value) || 0,
       chqNo: chqNoVal || null,
       chqDate: chqDateVal ? chqDateVal : null,
+      refNo: refNoVal || null,
       bankName: bankNameVal || null,
       billNo: (billNoVal && billNoVal !== '—') ? billNoVal : null,
       particular1: narrationVal,

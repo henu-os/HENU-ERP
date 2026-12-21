@@ -572,6 +572,33 @@ namespace JeevikaERP.Controllers
             tx.Commit();
         }
 
+        [Obsolete("Legacy PostgreSQL shim kept only for unmigrated SocietyController. Remove when SocietyController migrates to SQLite.")]
+        public static void EnsureDefaultAccounts(Npgsql.NpgsqlConnection conn, int societyId)
+        {
+            if (societyId <= 0) return;
+#pragma warning disable CS0618
+            GroupController.EnsureDefaultGroups(conn, societyId);
+#pragma warning restore CS0618
+            foreach (var a in DefaultAccounts)
+            {
+                using var ins = conn.CreateCommand();
+                ins.CommandText = @"
+                    INSERT INTO jeevika_erp.SocAccount
+                        (SocietyId, AccCode, AccName, AccBSName, GrpMainId, IsDefault, IsDeleted, CreatedAt)
+                    SELECT @sid, @code, @name, @name, @mainId, @isDef, FALSE, NOW()
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM jeevika_erp.SocAccount
+                        WHERE SocietyId = @sid AND AccCode = @code
+                    );";
+                ins.Parameters.AddWithValue("@sid", societyId);
+                ins.Parameters.AddWithValue("@code", a.code);
+                ins.Parameters.AddWithValue("@name", a.name);
+                ins.Parameters.AddWithValue("@mainId", a.mainId);
+                ins.Parameters.AddWithValue("@isDef", ProtectedDefaultAccountCodes.Contains(a.code));
+                ins.ExecuteNonQuery();
+            }
+        }
+
         private static object MapAccount(SqliteDataReader r, int societyId)
         {
             string S(string col) { var i = r.GetOrdinal(col); return r.IsDBNull(i) ? "" : r.GetValue(i)?.ToString() ?? ""; }

@@ -79,9 +79,11 @@ namespace JeevikaERP.Controllers
                 }
 
                 using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MEMBER_TRANSFERS_READ");
+                EnsureTransferColumns(fConn);
                 using var cmd = fConn.CreateCommand();
                 cmd.CommandText = @"
-                    SELECT VoucherId, VoucherNo, VoucherDate, TotalAmount, ReferenceNo, Narration, Status
+                    SELECT VoucherId, VoucherNo, VoucherDate, TotalAmount, ReferenceNo, Narration, Status,
+                           COALESCE(TransType, ''), COALESCE(ChqNo, ''), COALESCE(ChqDate, ''), COALESCE(BankName, ''), COALESCE(UserRefNo, '')
                     FROM SocVoucherHeader
                     WHERE VoucherType = 'BillTypeTransfer' AND UPPER(COALESCE(Status, '')) != 'DELETED'
                     ORDER BY VoucherDate DESC, VoucherId DESC;";
@@ -98,6 +100,11 @@ namespace JeevikaERP.Controllers
                     var refStr = r["ReferenceNo"]?.ToString() ?? "";
                     var narr = r["Narration"]?.ToString() ?? "";
                     var status = r["Status"]?.ToString() ?? "Posted";
+                    var transType = r.IsDBNull(7) ? "" : r.GetString(7);
+                    var chqNo = r.IsDBNull(8) ? "" : r.GetString(8);
+                    var chqDate = r.IsDBNull(9) ? "" : r.GetString(9);
+                    var bankName = r.IsDBNull(10) ? "" : r.GetString(10);
+                    var userRefNo = r.IsDBNull(11) ? "" : r.GetString(11);
 
                     var parts = refStr.Split('|');
                     var leftBt = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0] : "Major Repair";
@@ -160,6 +167,11 @@ namespace JeevikaERP.Controllers
                         particular1 = narr,
                         particular2 = part2,
                         narration = narr,
+                        transType,
+                        chqNo,
+                        chqDate,
+                        bankName,
+                        refNo = userRefNo,
                         status = status
                     });
                 }
@@ -186,6 +198,7 @@ namespace JeevikaERP.Controllers
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "MEMBER_TRANSFER_CREATE");
+                EnsureTransferColumns(conn);
                 using var tx = conn.BeginTransaction();
 
                 var existingNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -260,6 +273,11 @@ namespace JeevikaERP.Controllers
                 string p1Text = $"[Transfer: {memberName} ({leftName}) -> {member2Name} ({rightName})]";
                 string p2Text = $"M1:{m1Id}:{memberCode} ({leftName} {leftType}) -> M2:{m2Id}:{member2Code} ({rightName} {rightType}) | {part2}";
                 var vDate = (model.TransferDate != default ? model.TransferDate : (model.TrfDate != default ? model.TrfDate : DateTime.Today)).ToString("yyyy-MM-dd");
+                string transTypeVal = (model.TransType ?? "").Trim();
+                string chqNoVal = (model.ChqNo ?? "").Trim();
+                string chqDateVal = (model.ChqDate ?? "").Trim();
+                string bankNameVal = (model.BankName ?? "").Trim();
+                string userRefNoVal = (model.RefNo ?? model.ReferenceNo ?? "").Trim();
 
                 int voucherId;
                 using (var vCmd = conn.CreateCommand())
@@ -267,15 +285,20 @@ namespace JeevikaERP.Controllers
                     vCmd.Transaction = tx;
                     vCmd.CommandText = @"
                         INSERT INTO SocVoucherHeader
-                            (VoucherUid, VoucherType, VoucherNo, VoucherDate, EntryDate, ReferenceNo, Narration, TotalAmount, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc)
+                            (VoucherUid, VoucherType, VoucherNo, VoucherDate, EntryDate, ReferenceNo, TransType, ChqNo, ChqDate, BankName, UserRefNo, Narration, TotalAmount, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc)
                         VALUES
-                            (@vuid, 'BillTypeTransfer', @vno, @vdate, @vdate, @ref, @narr, @amt, 'Posted', @user, datetime('now'), datetime('now'));
+                            (@vuid, 'BillTypeTransfer', @vno, @vdate, @vdate, @ref, @ttype, @cno, @cdate, @bname, @uref, @narr, @amt, 'Posted', @user, datetime('now'), datetime('now'));
                         SELECT last_insert_rowid();";
                     vCmd.Parameters.AddWithValue("@vuid", Guid.NewGuid().ToString("N"));
                     vCmd.Parameters.AddWithValue("@vno", vNo);
                     vCmd.Parameters.AddWithValue("@vdate", vDate);
                     vCmd.Parameters.AddWithValue("@amt", (double)model.Amount);
                     vCmd.Parameters.AddWithValue("@ref", metaRef);
+                    vCmd.Parameters.AddWithValue("@ttype", string.IsNullOrEmpty(transTypeVal) ? (object)DBNull.Value : transTypeVal);
+                    vCmd.Parameters.AddWithValue("@cno", string.IsNullOrEmpty(chqNoVal) ? (object)DBNull.Value : chqNoVal);
+                    vCmd.Parameters.AddWithValue("@cdate", string.IsNullOrEmpty(chqDateVal) ? (object)DBNull.Value : chqDateVal);
+                    vCmd.Parameters.AddWithValue("@bname", string.IsNullOrEmpty(bankNameVal) ? (object)DBNull.Value : bankNameVal);
+                    vCmd.Parameters.AddWithValue("@uref", string.IsNullOrEmpty(userRefNoVal) ? (object)DBNull.Value : userRefNoVal);
                     vCmd.Parameters.AddWithValue("@narr", narration);
                     vCmd.Parameters.AddWithValue("@user", User.Identity?.Name ?? "ADMIN");
                     voucherId = Convert.ToInt32(vCmd.ExecuteScalar());
@@ -311,6 +334,7 @@ namespace JeevikaERP.Controllers
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, model.SocietyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "MEMBER_TRANSFER_UPDATE");
+                EnsureTransferColumns(conn);
                 using var tx = conn.BeginTransaction();
 
                 var memberName = !string.IsNullOrWhiteSpace(model.MemberName) ? model.MemberName : (!string.IsNullOrWhiteSpace(model.Member1Name) ? model.Member1Name : "Member");
@@ -338,6 +362,11 @@ namespace JeevikaERP.Controllers
                 string p1Text = $"[Transfer: {memberName} ({leftName}) -> {member2Name} ({rightName})]";
                 string p2Text = $"M1:{m1Id}:{memberCode} ({leftName} {leftType}) -> M2:{m2Id}:{member2Code} ({rightName} {rightType}) | {part2}";
                 var vDate = (model.TransferDate != default ? model.TransferDate : (model.TrfDate != default ? model.TrfDate : DateTime.Today)).ToString("yyyy-MM-dd");
+                string transTypeVal = (model.TransType ?? "").Trim();
+                string chqNoVal = (model.ChqNo ?? "").Trim();
+                string chqDateVal = (model.ChqDate ?? "").Trim();
+                string bankNameVal = (model.BankName ?? "").Trim();
+                string userRefNoVal = (model.RefNo ?? model.ReferenceNo ?? "").Trim();
 
                 int resolvedVoucherId = 0;
                 using (var cmd = conn.CreateCommand())
@@ -349,6 +378,7 @@ namespace JeevikaERP.Controllers
                         cmd.CommandText = @"
                             UPDATE SocVoucherHeader
                             SET TotalAmount = @amt, ReferenceNo = @ref,
+                                TransType = @ttype, ChqNo = @cno, ChqDate = @cdate, BankName = @bname, UserRefNo = @uref,
                                 Narration = @narr,
                                 VoucherDate = @vdate, EntryDate = @vdate, UpdatedAtUtc = datetime('now')
                             WHERE (VoucherId = @numId OR VoucherNo = @id) AND VoucherType = 'BillTypeTransfer' AND UPPER(COALESCE(Status, '')) != 'DELETED';";
@@ -360,6 +390,7 @@ namespace JeevikaERP.Controllers
                         cmd.CommandText = @"
                             UPDATE SocVoucherHeader
                             SET TotalAmount = @amt, ReferenceNo = @ref,
+                                TransType = @ttype, ChqNo = @cno, ChqDate = @cdate, BankName = @bname, UserRefNo = @uref,
                                 Narration = @narr,
                                 VoucherDate = @vdate, EntryDate = @vdate, UpdatedAtUtc = datetime('now')
                             WHERE VoucherNo = @id AND VoucherType = 'BillTypeTransfer' AND UPPER(COALESCE(Status, '')) != 'DELETED';";
@@ -367,6 +398,11 @@ namespace JeevikaERP.Controllers
                     }
                     cmd.Parameters.AddWithValue("@amt", (double)model.Amount);
                     cmd.Parameters.AddWithValue("@ref", metaRef);
+                    cmd.Parameters.AddWithValue("@ttype", string.IsNullOrEmpty(transTypeVal) ? (object)DBNull.Value : transTypeVal);
+                    cmd.Parameters.AddWithValue("@cno", string.IsNullOrEmpty(chqNoVal) ? (object)DBNull.Value : chqNoVal);
+                    cmd.Parameters.AddWithValue("@cdate", string.IsNullOrEmpty(chqDateVal) ? (object)DBNull.Value : chqDateVal);
+                    cmd.Parameters.AddWithValue("@bname", string.IsNullOrEmpty(bankNameVal) ? (object)DBNull.Value : bankNameVal);
+                    cmd.Parameters.AddWithValue("@uref", string.IsNullOrEmpty(userRefNoVal) ? (object)DBNull.Value : userRefNoVal);
                     cmd.Parameters.AddWithValue("@narr", narration);
                     cmd.Parameters.AddWithValue("@vdate", vDate);
                     cmd.ExecuteNonQuery();
@@ -603,6 +639,27 @@ namespace JeevikaERP.Controllers
                 d2.ExecuteNonQuery();
             }
         }
+
+        private static void EnsureTransferColumns(SqliteConnection conn)
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var p = conn.CreateCommand())
+            {
+                p.CommandText = "PRAGMA table_info(SocVoucherHeader);";
+                using var r = p.ExecuteReader();
+                while (r.Read()) existing.Add(r.GetString(1));
+            }
+            foreach (var col in new[] { "TransType TEXT", "ChqNo TEXT", "ChqDate TEXT", "BankName TEXT", "UserRefNo TEXT" })
+            {
+                var name = col.Split(' ')[0];
+                if (!existing.Contains(name))
+                {
+                    using var a = conn.CreateCommand();
+                    a.CommandText = $"ALTER TABLE SocVoucherHeader ADD COLUMN {col};";
+                    a.ExecuteNonQuery();
+                }
+            }
+        }
     }
 
     public class BillTypeTransferModel
@@ -630,6 +687,9 @@ namespace JeevikaERP.Controllers
         public string? LeftBillType { get; set; }
         public string? RightBillType { get; set; }
         public string? TransType { get; set; }
+        public string? ChqNo { get; set; }
+        public string? ChqDate { get; set; }
+        public string? BankName { get; set; }
         public string? ReferenceNo { get; set; }
         public string? RefNo { get; set; }
         public string? Particulars { get; set; }

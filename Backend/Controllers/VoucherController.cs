@@ -57,11 +57,15 @@ namespace JeevikaERP.Controllers
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "VOUCHERS_READ");
+                EnsureVoucherColumns(conn);
                 using var cmd = conn.CreateCommand();
 
                 var sql = @"
                     SELECT VoucherId, VoucherNo, VoucherType, VoucherDate,
-                           TotalAmount, ReferenceNo, Narration, Status, CreatedBy
+                           TotalAmount, ReferenceNo, Narration, Status, CreatedBy,
+                           CashBankCode, CashBankName, ChqNo, ChqDate, BankName,
+                           PersonName, PersonType, Particular1, Particular2,
+                           InvNo, InvDate, InvDueDate, Period
                     FROM SocVoucherHeader
                     WHERE UPPER(COALESCE(Status, '')) != 'DELETED'";
 
@@ -315,6 +319,7 @@ namespace JeevikaERP.Controllers
                 var sid = ResolveSocietyId(mgr, societyId);
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "VOUCHER_GET_BY_ID");
+                EnsureVoucherColumns(conn);
 
                 using var cmdH = conn.CreateCommand();
                 cmdH.CommandText = "SELECT * FROM SocVoucherHeader WHERE VoucherId = @id AND UPPER(COALESCE(Status, '')) != 'DELETED' LIMIT 1;";
@@ -349,6 +354,7 @@ namespace JeevikaERP.Controllers
                 var mgr = SqliteScopeHelper.GetManager();
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "VOUCHER_FIND");
+                EnsureVoucherColumns(conn);
 
                 using var cmdH = conn.CreateCommand();
                 cmdH.CommandText = @"
@@ -449,6 +455,44 @@ namespace JeevikaERP.Controllers
                     }
                 }
 
+                if (typeClean.Contains("DebitNote", StringComparison.OrdinalIgnoreCase) || typeClean.Contains("CreditNote", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var nCmd = conn.CreateCommand();
+                    var ntPrefix = typeClean.Contains("Credit", StringComparison.OrdinalIgnoreCase) ? "CREDIT" : "DEBIT";
+                    nCmd.CommandText = @"
+                        SELECT NoteNo FROM SocMemberNote
+                        WHERE UPPER(NoteType) LIKE @nt || '%' AND UPPER(COALESCE(Status, '')) != 'DELETED'
+                          AND (NoteNo LIKE @pfxLike OR NoteNo LIKE @altPfxLike);";
+                    nCmd.Parameters.AddWithValue("@nt", ntPrefix);
+                    nCmd.Parameters.AddWithValue("@pfxLike", pfxLike);
+                    nCmd.Parameters.AddWithValue("@altPfxLike", altPfxLike);
+                    using var nr = nCmd.ExecuteReader();
+                    while (nr.Read())
+                    {
+                        var nNo = nr.IsDBNull(0) ? "" : nr.GetString(0);
+                        var match = Regex.Match(nNo, @"(\d+)$");
+                        if (match.Success && int.TryParse(match.Groups[1].Value, out int seq) && seq > maxSeq)
+                            maxSeq = seq;
+                    }
+                }
+                else if (typeClean.Equals("MemberBill", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var bCmd = conn.CreateCommand();
+                    bCmd.CommandText = @"
+                        SELECT BillNo FROM SocMemberBill
+                        WHERE COALESCE(IsDeleted, 0) = 0 AND (BillNo LIKE @pfxLike OR BillNo LIKE @altPfxLike);";
+                    bCmd.Parameters.AddWithValue("@pfxLike", pfxLike);
+                    bCmd.Parameters.AddWithValue("@altPfxLike", altPfxLike);
+                    using var br = bCmd.ExecuteReader();
+                    while (br.Read())
+                    {
+                        var bNo = br.IsDBNull(0) ? "" : br.GetString(0);
+                        var match = Regex.Match(bNo, @"(\d+)$");
+                        if (match.Success && int.TryParse(match.Groups[1].Value, out int seq) && seq > maxSeq)
+                            maxSeq = seq;
+                    }
+                }
+
                 int nextSeq = maxSeq + 1;
                 string nextVoucherNo = $"{actualPrefix}/{actualFy}/{nextSeq:D2}";
                 return Ok(new { success = true, nextVoucherNo, nextSeq, prefix = actualPrefix, fyLabel = actualFy });
@@ -510,6 +554,7 @@ namespace JeevikaERP.Controllers
                 }
 
                 using var conn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "VOUCHER_SAVE");
+                EnsureVoucherColumns(conn);
                 using var tx = conn.BeginTransaction();
 
                 int existingId = model.VoucherId;
@@ -583,6 +628,11 @@ namespace JeevikaERP.Controllers
                         UPDATE SocVoucherHeader
                         SET VoucherNo = @vno, VoucherType = @type, VoucherDate = @vdate, EntryDate = @vdate,
                             TotalAmount = @amt, ReferenceNo = @refNo, Narration = @narr,
+                            CashBankCode = @cbCode, CashBankName = @cbName,
+                            ChqNo = @chqNo, ChqDate = @chqDate, BankName = @bankName,
+                            PersonName = @pName, PersonType = @pType,
+                            Particular1 = @p1, Particular2 = @p2,
+                            InvNo = @invNo, InvDate = @invDate, InvDueDate = @invDue, Period = @period,
                             UpdatedAtUtc = datetime('now')
                         WHERE VoucherId = @vid;";
                     cmdU.Parameters.AddWithValue("@vid", existingId);
@@ -590,8 +640,21 @@ namespace JeevikaERP.Controllers
                     cmdU.Parameters.AddWithValue("@type", model.VoucherType.Trim());
                     cmdU.Parameters.AddWithValue("@vdate", vDateStr);
                     cmdU.Parameters.AddWithValue("@amt", (double)totalAmount);
-                    cmdU.Parameters.AddWithValue("@refNo", (object?)model.RefNo ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@refNo", (object?)(model.RefNo ?? model.InvNo) ?? DBNull.Value);
                     cmdU.Parameters.AddWithValue("@narr", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@cbCode", (object?)model.CashBankCode ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@cbName", (object?)model.CashBankName ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@chqNo", (object?)model.ChqNo ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@chqDate", chqDateVal);
+                    cmdU.Parameters.AddWithValue("@bankName", (object?)model.BankName ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@pName", (object?)model.PersonName ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@pType", (object?)model.PersonType ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@p1", (object?)(model.Particular1 ?? model.Narration) ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@p2", (object?)model.Particular2 ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@invNo", (object?)(model.InvNo ?? model.RefNo) ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@invDate", (object?)model.InvDate ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@invDue", (object?)model.InvDueDate ?? DBNull.Value);
+                    cmdU.Parameters.AddWithValue("@period", (object?)model.Period ?? DBNull.Value);
                     cmdU.ExecuteNonQuery();
 
                     using var cmdDelD = conn.CreateCommand();
@@ -625,17 +688,34 @@ namespace JeevikaERP.Controllers
                     cmdH.Transaction = tx;
                     cmdH.CommandText = @"
                         INSERT INTO SocVoucherHeader
-                            (VoucherUid, VoucherType, VoucherNo, VoucherDate, EntryDate, ReferenceNo, Narration, TotalAmount, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc)
+                            (VoucherUid, VoucherType, VoucherNo, VoucherDate, EntryDate, ReferenceNo, Narration, TotalAmount,
+                             CashBankCode, CashBankName, ChqNo, ChqDate, BankName, PersonName, PersonType, Particular1, Particular2,
+                             InvNo, InvDate, InvDueDate, Period, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc)
                         VALUES
-                            (@vuid, @type, @vno, @vdate, @vdate, @refNo, @narr, @amt, 'Posted', @user, datetime('now'), datetime('now'));
+                            (@vuid, @type, @vno, @vdate, @vdate, @refNo, @narr, @amt,
+                             @cbCode, @cbName, @chqNo, @chqDate, @bankName, @pName, @pType, @p1, @p2,
+                             @invNo, @invDate, @invDue, @period, 'Posted', @user, datetime('now'), datetime('now'));
                         SELECT last_insert_rowid();";
                     cmdH.Parameters.AddWithValue("@vuid", Guid.NewGuid().ToString("N"));
                     cmdH.Parameters.AddWithValue("@vno", model.VoucherNo.Trim());
                     cmdH.Parameters.AddWithValue("@type", model.VoucherType.Trim());
                     cmdH.Parameters.AddWithValue("@vdate", vDateStr);
                     cmdH.Parameters.AddWithValue("@amt", (double)totalAmount);
-                    cmdH.Parameters.AddWithValue("@refNo", (object?)model.RefNo ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@refNo", (object?)(model.RefNo ?? model.InvNo) ?? DBNull.Value);
                     cmdH.Parameters.AddWithValue("@narr", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@cbCode", (object?)model.CashBankCode ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@cbName", (object?)model.CashBankName ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@chqNo", (object?)model.ChqNo ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@chqDate", chqDateVal);
+                    cmdH.Parameters.AddWithValue("@bankName", (object?)model.BankName ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@pName", (object?)model.PersonName ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@pType", (object?)model.PersonType ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@p1", (object?)(model.Particular1 ?? model.Narration) ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@p2", (object?)model.Particular2 ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@invNo", (object?)(model.InvNo ?? model.RefNo) ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@invDate", (object?)model.InvDate ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@invDue", (object?)model.InvDueDate ?? DBNull.Value);
+                    cmdH.Parameters.AddWithValue("@period", (object?)model.Period ?? DBNull.Value);
                     cmdH.Parameters.AddWithValue("@user", User.Identity?.Name ?? "ADMIN");
                     targetVoucherId = Convert.ToInt32(cmdH.ExecuteScalar());
                 }
@@ -737,6 +817,7 @@ namespace JeevikaERP.Controllers
                 var sid = ResolveSocietyId(mgr, model.SocietyId);
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode);
                 using var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "VOUCHER_MULTI_CHANGE");
+                EnsureVoucherColumns(conn);
                 using var cmd = conn.CreateCommand();
 
                 string setClause;
@@ -818,21 +899,35 @@ namespace JeevikaERP.Controllers
                         matches.Add((ToInt(r["VoucherId"]), ToDec(r["TotalAmount"])));
                 }
 
+                var billCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var pBill = conn.CreateCommand())
+                {
+                    pBill.Transaction = tx;
+                    pBill.CommandText = "PRAGMA table_info(SocMemberBill);";
+                    using var rBill = pBill.ExecuteReader();
+                    while (rBill.Read()) billCols.Add(rBill.GetString(1));
+                }
+
                 foreach (var (vid, amt) in matches)
                 {
-                    using (var billCmd = conn.CreateCommand())
+                    if (billCols.Contains("VoucherId") && billCols.Contains("PaidAmount"))
                     {
+                        using var billCmd = conn.CreateCommand();
                         billCmd.Transaction = tx;
-                        billCmd.CommandText = @"
+                        var setBal = billCols.Contains("BalanceAmount")
+                            ? "BalanceAmount = MIN(TotalAmount, TotalAmount - MAX(0, PaidAmount - @amt)),"
+                            : "";
+                        var whereSoc = billCols.Contains("SocietyId") ? " AND SocietyId = @sid" : "";
+                        billCmd.CommandText = $@"
                             UPDATE SocMemberBill
                             SET PaidAmount = MAX(0, PaidAmount - @amt),
-                                BalanceAmount = MIN(TotalAmount, TotalAmount - MAX(0, PaidAmount - @amt)),
+                                {setBal}
                                 Status = CASE WHEN TotalAmount - MAX(0, PaidAmount - @amt) >= TotalAmount THEN 'Generated' ELSE 'PartPaid' END,
                                 VoucherId = NULL
-                            WHERE VoucherId = @vid AND SocietyId = @sid;";
+                            WHERE VoucherId = @vid{whereSoc};";
                         billCmd.Parameters.AddWithValue("@amt", (double)amt);
                         billCmd.Parameters.AddWithValue("@vid", vid);
-                        billCmd.Parameters.AddWithValue("@sid", sid);
+                        if (billCols.Contains("SocietyId")) billCmd.Parameters.AddWithValue("@sid", sid);
                         billCmd.ExecuteNonQuery();
                     }
 
@@ -921,6 +1016,12 @@ namespace JeevikaERP.Controllers
                 try { var v = r["ChqDate"]; return v == DBNull.Value ? null : FormatDate(v); } catch { return null; }
             }
 
+            var totalAmt = D("TotalAmount");
+            var amountVal = totalAmt > 0 ? totalAmt : D("Amount");
+            var refStr = !string.IsNullOrEmpty(S("ReferenceNo")) ? S("ReferenceNo") : S("RefNo");
+            var narrStr = S("Narration");
+            var p1Str = !string.IsNullOrEmpty(S("Particular1")) ? S("Particular1") : narrStr;
+
             return new
             {
                 voucherId = I("VoucherId"),
@@ -931,21 +1032,54 @@ namespace JeevikaERP.Controllers
                 voucherDate = FormatDate(r["VoucherDate"]),
                 cashBankCode = S("CashBankCode"),
                 cashBankName = S("CashBankName"),
-                amount = D("Amount"),
+                amount = amountVal,
                 chqNo = S("ChqNo"),
                 chqDate = ChqDate(),
                 bankName = S("BankName"),
                 personName = S("PersonName"),
                 personType = S("PersonType"),
-                refNo = S("RefNo"),
-                narration = S("Narration"),
-                particular1 = S("Particular1"),
+                refNo = refStr,
+                invNo = !string.IsNullOrEmpty(S("InvNo")) ? S("InvNo") : refStr,
+                invDate = S("InvDate"),
+                invDueDate = S("InvDueDate"),
+                period = S("Period"),
+                narration = narrStr,
+                particular1 = p1Str,
                 particular2 = S("Particular2"),
                 isAudited = B("IsAudited"),
                 status = S("Status"),
                 createdBy = S("CreatedBy"),
                 createdAt = S("CreatedAt")
             };
+        }
+
+        private static void EnsureVoucherColumns(SqliteConnection conn)
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var p = conn.CreateCommand())
+            {
+                p.CommandText = "PRAGMA table_info(SocVoucherHeader);";
+                using var r = p.ExecuteReader();
+                while (r.Read()) existing.Add(r.GetString(1));
+            }
+            var cols = new[]
+            {
+                "CashBankCode TEXT", "CashBankName TEXT",
+                "ChqNo TEXT", "ChqDate TEXT", "BankName TEXT",
+                "PersonName TEXT", "PersonType TEXT",
+                "Particular1 TEXT", "Particular2 TEXT",
+                "InvNo TEXT", "InvDate TEXT", "InvDueDate TEXT", "Period TEXT"
+            };
+            foreach (var col in cols)
+            {
+                var name = col.Split(' ')[0];
+                if (!existing.Contains(name))
+                {
+                    using var a = conn.CreateCommand();
+                    a.CommandText = $"ALTER TABLE SocVoucherHeader ADD COLUMN {col};";
+                    a.ExecuteNonQuery();
+                }
+            }
         }
     }
 
@@ -980,6 +1114,10 @@ namespace JeevikaERP.Controllers
         public string? Narration { get; set; }
         public string? Particular1 { get; set; }
         public string? Particular2 { get; set; }
+        public string? InvNo { get; set; }
+        public string? InvDate { get; set; }
+        public string? InvDueDate { get; set; }
+        public string? Period { get; set; }
         public List<VoucherItemModel> Items { get; set; } = new();
     }
 

@@ -54,7 +54,7 @@ namespace JeevikaERP.Database.Backup
             }
 
             var backupUid = Guid.NewGuid().ToString("D");
-            var stageDir = Path.Combine(_dbManager.Paths.RootPath, "System", "Temp", $"bkp_stage_{backupUid}");
+            var stageDir = Path.Combine(Path.GetTempPath(), "HENU_ERP", $"bkp_stage_{backupUid}");
 
             try
             {

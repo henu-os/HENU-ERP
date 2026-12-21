@@ -287,6 +287,8 @@
       pos = apiRecords.map(function(item) {
         item.poId = item.voucherId || item.poId;
         item.poNo = item.voucherNo || item.poNo;
+        item.poDate = item.poDate || item.voucherDate || '';
+        item.invNo = item.invNo || item.refNo || '';
         item.vendorName = resolvePersonDisplayName(item.vendorName || item.personName, item.personType || 'Vendor');
         item.personName = item.vendorName;
         item.particular1 = item.particular1 || item.narration || 'Purchase Order';
@@ -1388,7 +1390,7 @@
       var tr = pos.find(function (b) { return String(b.poId) === String(id) || String(b.poNo) === String(id) || String(b.voucherNo) === String(id); });
       var delId = (tr && tr.voucherId) ? tr.voucherId : (tr && tr.poId ? tr.poId : id);
       try {
-        await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId), {
+        await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {
           method: 'DELETE',
           headers: getAuthHeaders()
         });

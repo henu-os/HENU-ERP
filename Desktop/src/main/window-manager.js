@@ -37,6 +37,36 @@ function createMainWindow(config) {
   // Attach navigation and origin guards
   attachNavigationGuards(mainWindow);
 
+  // Intercept Ctrl+P in Desktop app so it opens real A4 PDF preview instead of Windows UWP dialog
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if ((input.control || input.meta) && !input.alt && input.key && input.key.toLowerCase() === 'p') {
+      event.preventDefault();
+      const os = require('os');
+      const fs = require('fs');
+      const path = require('path');
+      const tmpPdf = path.join(os.tmpdir(), `henu_ctrlp_${Date.now()}.pdf`);
+      mainWindow.webContents.printToPDF({
+        pageSize: 'A4',
+        landscape: false,
+        printBackground: true,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 }
+      }).then((buf) => {
+        fs.writeFileSync(tmpPdf, buf);
+        const previewWin = new BrowserWindow({
+          width: 960,
+          height: 820,
+          title: 'HENU ERP — A4 Print Preview',
+          autoHideMenuBar: true,
+          webPreferences: { plugins: true, sandbox: true }
+        });
+        previewWin.loadFile(tmpPdf);
+        previewWin.on('closed', () => {
+          try { fs.unlinkSync(tmpPdf); } catch (_) {}
+        });
+      }).catch(() => {});
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

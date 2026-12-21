@@ -451,26 +451,40 @@
     updateFooters(grandTotDebit, grandTotCredit);
   };
 
+  function cleanReceiptTagText(raw) {
+    if (!raw) return '';
+    const stripped = String(raw).replace(/\[(BillType|Bifurcation):[^\]]*\]/gi, '');
+    const seen = {};
+    const parts = [];
+    stripped.split('|').forEach(seg => {
+      const t = seg.trim();
+      if (t && !seen[t.toUpperCase()]) {
+        seen[t.toUpperCase()] = true;
+        parts.push(t);
+      }
+    });
+    return parts.join(' | ');
+  }
+
   // Helper: Extract Line 1 and Line 2 particulars / narration
   function getNarrationLines(v) {
-    let line1 = (v.particular1 || '').trim();
-    let line2 = (v.particular2 || '').trim();
+    let line1 = cleanReceiptTagText(v.particular1 || '');
+    let line2 = cleanReceiptTagText(v.particular2 || '');
+    const cleanNarr = cleanReceiptTagText(v.narration || '');
 
-    if (!line1 && v.narration) {
-      const parts = v.narration.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (!line1 && cleanNarr) {
+      const parts = cleanNarr.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
       line1 = parts[0] || '';
       if (!line2 && parts.length > 1) {
         line2 = parts.slice(1).join(' ');
       }
-    } else if (line1 && !line2 && v.narration) {
-      const narr = v.narration.trim();
-      if (narr !== line1) {
-        line2 = narr;
+    } else if (line1 && !line2 && cleanNarr) {
+      if (cleanNarr !== line1) {
+        line2 = cleanNarr;
       }
-    } else if (line1 && line2 && v.narration) {
-      const narr = v.narration.trim();
-      if (narr !== line1 && narr !== line2) {
-        line2 += ` (${narr})`;
+    } else if (line1 && line2 && cleanNarr) {
+      if (cleanNarr !== line1 && cleanNarr !== line2) {
+        line2 += ` (${cleanNarr})`;
       }
     }
 

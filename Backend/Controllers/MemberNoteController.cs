@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
@@ -47,10 +48,12 @@ namespace JeevikaERP.Controllers
                 var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
                 var list = new List<object>();
                 using (var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "NOTE_LIST"))
-                using (var cmd = fyConn.CreateCommand())
                 {
+                    EnsureNoteColumns(fyConn);
+                    using var cmd = fyConn.CreateCommand();
                     cmd.CommandText = @"
-                        SELECT NoteId, NoteNo, NoteDate, NoteType, MemberUid, Amount, Reason, TaxAmount, AccountId, VoucherId, Status
+                        SELECT NoteId, NoteNo, NoteDate, NoteType, MemberUid, Amount, Reason, TaxAmount, AccountId, VoucherId, Status,
+                               COALESCE(DueDate, ''), COALESCE(Period, ''), COALESCE(BillType, 'Maintenance'), COALESCE(Particular2, ''), COALESCE(ItemsJson, '')
                         FROM SocMemberNote
                         WHERE UPPER(NoteType) LIKE @nt || '%' AND UPPER(Status) != 'DELETED'
                         ORDER BY NoteDate DESC, NoteId DESC;";
@@ -66,6 +69,16 @@ namespace JeevikaERP.Controllers
                         var reason = r.IsDBNull(6) ? "" : r.GetString(6);
                         var vid = r.IsDBNull(9) ? 0 : r.GetInt32(9);
                         var status = r.IsDBNull(10) ? "POSTED" : r.GetString(10);
+                        var dueDt = r.IsDBNull(11) ? "" : r.GetString(11);
+                        var period = r.IsDBNull(12) ? "" : r.GetString(12);
+                        var billType = r.IsDBNull(13) || string.IsNullOrWhiteSpace(r.GetString(13)) ? "Maintenance" : r.GetString(13);
+                        var part2 = r.IsDBNull(14) ? "" : r.GetString(14);
+                        var itemsJson = r.IsDBNull(15) ? "" : r.GetString(15);
+                        List<MemberNoteItemModel>? items = null;
+                        if (!string.IsNullOrWhiteSpace(itemsJson))
+                        {
+                            try { items = JsonSerializer.Deserialize<List<MemberNoteItemModel>>(itemsJson); } catch { }
+                        }
                         var (mid, mCode, mName) = memMap.TryGetValue(mUid, out var info) ? info : (0, "", "");
 
                         list.Add(new
@@ -80,13 +93,18 @@ namespace JeevikaERP.Controllers
                             cnDate = nDt,
                             noteDate = nDt,
                             voucherDate = nDt,
-                            billType = "Maintenance",
+                            dueDate = dueDt,
+                            period,
+                            billType,
                             memberId = mid,
                             memberCode = mCode,
                             memberName = mName,
                             personName = mName,
                             amount = amt,
+                            particular1 = reason,
+                            particular2 = part2,
                             narration = reason,
+                            items = items ?? new List<MemberNoteItemModel>(),
                             status
                         });
                     }
@@ -135,33 +153,69 @@ namespace JeevikaERP.Controllers
                 var noteNo = string.IsNullOrWhiteSpace(model.NoteNo) ? $"{(isCredit ? "CN" : "DN")}/{DateTime.UtcNow:yyyyMMddHHmmss}" : model.NoteNo.Trim();
                 int noteId;
 
-                using (var fyConn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "NOTE_CREATE"))
-                using (var tx = fyConn.BeginTransaction())
-                {
-                    using (var clean = fyConn.CreateCommand())
-                    {
-                        clean.Transaction = tx;
-                        clean.CommandText = "DELETE FROM SocMemberNote WHERE NoteType = @nt AND NoteNo = @nno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
-                        clean.Parameters.AddWithValue("@nt", noteType);
-                        clean.Parameters.AddWithValue("@nno", noteNo);
-                        clean.ExecuteNonQuery();
-                    }
+                var itemsJson = (model.Items != null && model.Items.Count > 0)
+                    ? JsonSerializer.Serialize(model.Items)
+                    : "";
+                var dueDateStr = string.IsNullOrWhiteSpace(model.DueDate) ? "" : model.DueDate.Trim();
 
-                    using (var ins = fyConn.CreateCommand())
+                using (var fyConn = SqliteScopeHelper.OpenFy(mgr, model.SocietyId, resolvedFy, "NOTE_CREATE"))
+                {
+                    EnsureNoteColumns(fyConn);
+                    using var tx = fyConn.BeginTransaction();
+                    if (model.NoteId > 0)
                     {
-                        ins.Transaction = tx;
-                        ins.CommandText = @"
-                            INSERT INTO SocMemberNote (NoteUid, NoteType, NoteNo, NoteDate, MemberUid, Amount, Reason, Status)
-                            VALUES (@uid, @nt, @nno, @ndt, @muid, @amt, @reason, 'POSTED');
-                            SELECT last_insert_rowid();";
-                        ins.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
-                        ins.Parameters.AddWithValue("@nt", noteType);
-                        ins.Parameters.AddWithValue("@nno", noteNo);
-                        ins.Parameters.AddWithValue("@ndt", model.NoteDate.ToString("yyyy-MM-dd"));
-                        ins.Parameters.AddWithValue("@muid", memUid);
-                        ins.Parameters.AddWithValue("@amt", model.Amount);
-                        ins.Parameters.AddWithValue("@reason", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
-                        noteId = Convert.ToInt32(ins.ExecuteScalar());
+                        using var upd = fyConn.CreateCommand();
+                        upd.Transaction = tx;
+                        upd.CommandText = @"
+                            UPDATE SocMemberNote
+                            SET NoteDate = @ndt, DueDate = @ddt, MemberUid = @muid, Amount = @amt,
+                                Reason = @reason, Period = @per, BillType = @bt, Particular2 = @p2, ItemsJson = @items
+                            WHERE NoteId = @nid AND UPPER(COALESCE(Status, '')) != 'DELETED';";
+                        upd.Parameters.AddWithValue("@nid", model.NoteId);
+                        upd.Parameters.AddWithValue("@ndt", model.NoteDate.ToString("yyyy-MM-dd"));
+                        upd.Parameters.AddWithValue("@ddt", string.IsNullOrEmpty(dueDateStr) ? (object)DBNull.Value : dueDateStr);
+                        upd.Parameters.AddWithValue("@muid", memUid);
+                        upd.Parameters.AddWithValue("@amt", model.Amount);
+                        upd.Parameters.AddWithValue("@reason", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
+                        upd.Parameters.AddWithValue("@per", (object?)model.Period ?? DBNull.Value);
+                        upd.Parameters.AddWithValue("@bt", (object?)model.BillType ?? DBNull.Value);
+                        upd.Parameters.AddWithValue("@p2", (object?)model.Particular2 ?? DBNull.Value);
+                        upd.Parameters.AddWithValue("@items", string.IsNullOrEmpty(itemsJson) ? (object)DBNull.Value : itemsJson);
+                        upd.ExecuteNonQuery();
+                        noteId = model.NoteId;
+                    }
+                    else
+                    {
+                        using (var clean = fyConn.CreateCommand())
+                        {
+                            clean.Transaction = tx;
+                            clean.CommandText = "DELETE FROM SocMemberNote WHERE NoteType = @nt AND NoteNo = @nno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
+                            clean.Parameters.AddWithValue("@nt", noteType);
+                            clean.Parameters.AddWithValue("@nno", noteNo);
+                            clean.ExecuteNonQuery();
+                        }
+
+                        using (var ins = fyConn.CreateCommand())
+                        {
+                            ins.Transaction = tx;
+                            ins.CommandText = @"
+                                INSERT INTO SocMemberNote (NoteUid, NoteType, NoteNo, NoteDate, DueDate, MemberUid, Amount, Reason, Period, BillType, Particular2, ItemsJson, Status)
+                                VALUES (@uid, @nt, @nno, @ndt, @ddt, @muid, @amt, @reason, @per, @bt, @p2, @items, 'POSTED');
+                                SELECT last_insert_rowid();";
+                            ins.Parameters.AddWithValue("@uid", Guid.NewGuid().ToString("D"));
+                            ins.Parameters.AddWithValue("@nt", noteType);
+                            ins.Parameters.AddWithValue("@nno", noteNo);
+                            ins.Parameters.AddWithValue("@ndt", model.NoteDate.ToString("yyyy-MM-dd"));
+                            ins.Parameters.AddWithValue("@ddt", string.IsNullOrEmpty(dueDateStr) ? (object)DBNull.Value : dueDateStr);
+                            ins.Parameters.AddWithValue("@muid", memUid);
+                            ins.Parameters.AddWithValue("@amt", model.Amount);
+                            ins.Parameters.AddWithValue("@reason", (object?)(model.Narration ?? model.Particular1) ?? DBNull.Value);
+                            ins.Parameters.AddWithValue("@per", (object?)model.Period ?? DBNull.Value);
+                            ins.Parameters.AddWithValue("@bt", (object?)model.BillType ?? DBNull.Value);
+                            ins.Parameters.AddWithValue("@p2", (object?)model.Particular2 ?? DBNull.Value);
+                            ins.Parameters.AddWithValue("@items", string.IsNullOrEmpty(itemsJson) ? (object)DBNull.Value : itemsJson);
+                            noteId = Convert.ToInt32(ins.ExecuteScalar());
+                        }
                     }
                     tx.Commit();
                 }
@@ -279,6 +333,27 @@ namespace JeevikaERP.Controllers
                 return StatusCode(500, new { success = false, message = ex.Message });
             }
         }
+
+        private static void EnsureNoteColumns(SqliteConnection conn)
+        {
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var p = conn.CreateCommand())
+            {
+                p.CommandText = "PRAGMA table_info(SocMemberNote);";
+                using var r = p.ExecuteReader();
+                while (r.Read()) existing.Add(r.GetString(1));
+            }
+            foreach (var col in new[] { "DueDate TEXT", "Period TEXT", "BillType TEXT", "Particular2 TEXT", "ItemsJson TEXT" })
+            {
+                var name = col.Split(' ')[0];
+                if (!existing.Contains(name))
+                {
+                    using var a = conn.CreateCommand();
+                    a.CommandText = $"ALTER TABLE SocMemberNote ADD COLUMN {col};";
+                    a.ExecuteNonQuery();
+                }
+            }
+        }
     }
 
     public class MemberNoteItemModel
@@ -290,6 +365,7 @@ namespace JeevikaERP.Controllers
 
     public class MemberNoteModel
     {
+        public int NoteId { get; set; }
         public int SocietyId { get; set; }
         public string? FyCode { get; set; }
         public int FYId { get; set; }
@@ -301,6 +377,7 @@ namespace JeevikaERP.Controllers
         public string? BillType { get; set; }
         public int BillTypeId { get; set; }
         public DateTime NoteDate { get; set; } = DateTime.Today;
+        public string? DueDate { get; set; }
         public decimal Amount { get; set; } = 0;
         public string? PersonName { get; set; }
         public string? Period { get; set; }

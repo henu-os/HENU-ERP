@@ -34,6 +34,32 @@ namespace JeevikaERP.Controllers
                 return cachedId;
             }
 
+            try
+            {
+                using var conn = DbHelper.GetDbConnection();
+                if (conn.State != System.Data.ConnectionState.Open) conn.Open();
+                var prefix = conn.GetType().Name.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) ? "jeevika_erp." : "";
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"SELECT SocietyCode FROM {prefix}SocietyInfo WHERE SocietyId = @sid LIMIT 1";
+                var p = cmd.CreateParameter();
+                p.ParameterName = "@sid";
+                p.Value = societyId;
+                cmd.Parameters.Add(p);
+
+                var code = cmd.ExecuteScalar()?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(code))
+                {
+                    var match = mgr.Registry.ListSocieties()
+                        .Find(s => string.Equals(s.SocietyCode, code, StringComparison.OrdinalIgnoreCase));
+                    if (match != null)
+                    {
+                        _legacyToSqliteSocietyCache[societyId] = match.SocietyId;
+                        return match.SocietyId;
+                    }
+                }
+            }
+            catch { }
+
             return societyId;
         }
 

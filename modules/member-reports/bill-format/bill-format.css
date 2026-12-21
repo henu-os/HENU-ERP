@@ -1,19 +1,21 @@
 /**
- * bill-format.css — Professional Member Bill Format (A4 GST & Standard)
- * Identity: Deep Navy (#1E3A8A) & Crimson (#DC2626)
+ * bill-format.css — Executive Ink-Saving 6-Format A4 Portrait Design System
+ * Clean white paper, hairline slate borders, ultra-light #f8fafc tints (saves ink),
+ * crisp typography, and zero heavy dark-filled bars.
  */
 
 :root {
-  --bill-primary: #1e3a8a;
-  --bill-primary-dark: #172554;
-  --bill-accent: #dc2626;
-  --bill-bg: #f8fafc;
+  --bill-primary: #1e293b;
+  --bill-accent: #0f766e;
+  --bill-navy: #1e3a8a;
   --bill-surface: #ffffff;
+  --bill-tint: #f8fafc;
+  --bill-tint-2: #f1f5f9;
   --bill-border: #cbd5e1;
-  --bill-border-dark: #475569;
+  --bill-border-strong: #64748b;
   --bill-text: #0f172a;
-  --bill-text-muted: #64748b;
-  --bill-font: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --bill-text-muted: #475569;
+  --bill-font: 'Segoe UI', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
 }
 
 @page {
@@ -21,30 +23,29 @@
   margin: 0;
 }
 
-/* Outer preview container */
 .bill-module-wrapper {
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 16px;
-  background: #f1f5f9;
+  background: #e2e8f0;
   min-height: calc(100vh - 120px);
   overflow-y: auto;
 }
 
-/* A4 Sheet (210mm x 297mm) */
 .bill-page {
   width: 210mm;
   min-height: 297mm;
   background: var(--bill-surface);
   color: var(--bill-text);
   font-family: var(--bill-font);
-  font-size: 11px;
-  padding: 12mm 12mm 10mm 12mm;
+  font-size: 9pt;
+  line-height: 1.32;
+  padding: 8mm 10mm 7mm 10mm;
   box-sizing: border-box;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.12);
   border: 1px solid var(--bill-border);
-  margin-bottom: 24px;
+  margin-bottom: 20px;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -55,328 +56,439 @@
   break-after: page;
 }
 
-/* Sample Preview Watermark Badge */
-.sample-preview-badge {
-  background: #fef3c7;
-  border: 1px solid #f59e0b;
-  color: #b45309;
-  font-weight: 700;
-  font-size: 10px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 8px;
-  align-self: center;
-}
-
-/* 1. Header Section */
-.bill-header {
-  border-bottom: 2px solid var(--bill-primary);
-  padding-bottom: 8px;
-  margin-bottom: 8px;
+/* Top Executive Header (Logo Left + Society Info + Status Stamp + Doc Title Right) */
+.u-exec-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--bill-border);
+  border-bottom: 2px solid var(--bill-primary);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: var(--bill-surface);
 }
 
-.bill-header-left {
-  flex: 1;
-  text-align: center;
+.u-exec-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1.5;
 }
 
-.bill-soc-name {
-  font-size: 15pt;
+.u-soc-logo {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  border-radius: 4px;
+  border: 1px solid var(--bill-border);
+  padding: 2px;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.u-soc-monogram {
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  border: 1.5px solid var(--bill-navy);
+  color: var(--bill-navy);
   font-weight: 800;
-  color: var(--bill-primary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  line-height: 1.2;
+  font-size: 11pt;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bill-tint);
+  flex-shrink: 0;
 }
 
-.bill-soc-meta {
-  font-size: 8.5pt;
+.u-soc-name {
+  font-size: 12.5pt;
+  font-weight: 800;
+  color: var(--bill-text);
+  letter-spacing: 0.2px;
+  line-height: 1.15;
+}
+
+.u-soc-sub {
+  font-size: 7.5pt;
   color: var(--bill-text-muted);
-  margin-top: 3px;
+  margin-top: 2px;
   line-height: 1.3;
 }
 
-.bill-soc-reg {
-  font-size: 8.5pt;
-  font-weight: 600;
-  color: var(--bill-text);
+.u-soc-tax {
+  font-size: 7.5pt;
+  font-weight: 700;
+  color: var(--bill-accent);
   margin-top: 2px;
 }
 
-/* 2. Document Title & Type */
-.bill-title-bar {
+.u-exec-right {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  background: var(--bill-primary);
-  color: #ffffff;
-  padding: 4px 10px;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.u-status-stamp {
+  padding: 3px 9px;
+  font-size: 8.5pt;
+  font-weight: 800;
+  letter-spacing: 0.8px;
   border-radius: 3px;
-  margin-bottom: 10px;
-}
-
-.bill-doc-title {
-  font-size: 11pt;
-  font-weight: 800;
-  letter-spacing: 1px;
   text-transform: uppercase;
 }
 
-.bill-doc-period {
-  font-size: 9pt;
-  font-weight: 600;
+.u-status-stamp.paid {
+  border: 1.5px solid #16a34a;
+  color: #15803d;
+  background: #f0fdf4;
 }
 
-/* 3. Meta & Member Info Grid */
-.bill-meta-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 10px;
-  margin-bottom: 12px;
+.u-status-stamp.partial {
+  border: 1.5px solid #d97706;
+  color: #b45309;
+  background: #fffbeb;
 }
 
-.bill-meta-box {
-  border: 1px solid var(--bill-border);
-  border-radius: 4px;
-  padding: 8px 10px;
-  background: var(--bill-bg);
-  font-size: 9pt;
-  line-height: 1.45;
-}
-
-.bill-meta-title {
-  font-size: 8pt;
-  font-weight: 800;
-  color: var(--bill-primary);
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--bill-border);
-  padding-bottom: 3px;
-  margin-bottom: 5px;
-}
-
-.bill-meta-row {
-  display: flex;
-  margin-bottom: 2px;
-}
-
-.bill-meta-label {
-  width: 105px;
-  font-weight: 600;
-  color: var(--bill-text-muted);
-}
-
-.bill-meta-val {
-  flex: 1;
-  font-weight: 600;
-  color: var(--bill-text);
-}
-
-/* 4. Charge Table */
-.bill-table-wrapper {
-  margin-bottom: 10px;
-}
-
-.bill-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 9pt;
-  border: 1px solid var(--bill-border-dark);
-}
-
-.bill-table th {
-  background: var(--bill-primary);
-  color: #ffffff;
-  padding: 6px 8px;
-  font-weight: 700;
-  text-align: left;
-  border: 1px solid var(--bill-border-dark);
-  font-size: 8.5pt;
-  text-transform: uppercase;
-}
-
-.bill-table th.center, .bill-table td.center { text-align: center; }
-.bill-table th.right, .bill-table td.right { text-align: right; }
-
-.bill-table td {
-  padding: 5px 8px;
-  border: 1px solid var(--bill-border);
-  color: var(--bill-text);
-}
-
-.bill-table tbody tr:nth-child(even) {
+.u-status-stamp.due {
+  border: 1.5px solid #64748b;
+  color: #334155;
   background: #f8fafc;
 }
 
-/* 5. Summary & Calculations Block */
-.bill-summary-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 10px;
-  margin-bottom: 12px;
+.u-doc-title-block {
+  text-align: right;
 }
 
-.bill-words-box {
-  border: 1px dashed var(--bill-border-dark);
-  border-radius: 4px;
-  padding: 8px 10px;
-  background: #f1f5f9;
-  font-size: 8.5pt;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.bill-totals-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 9pt;
-  border: 1px solid var(--bill-border-dark);
-}
-
-.bill-totals-table td {
-  padding: 4px 8px;
-  border: 1px solid var(--bill-border);
-}
-
-.bill-totals-table tr.grand-total {
-  background: #e2e8f0;
+.u-doc-title {
+  font-size: 13pt;
   font-weight: 800;
-  font-size: 10pt;
-  color: var(--bill-primary-dark);
-  border-top: 2px solid var(--bill-primary);
+  color: var(--bill-navy);
+  letter-spacing: 0.5px;
+  line-height: 1.1;
 }
 
-/* 6. Payment & Bank Information */
-.bill-payment-box {
-  border: 1px solid var(--bill-border);
-  border-radius: 4px;
-  padding: 6px 10px;
-  background: #f8fafc;
-  font-size: 8pt;
-  margin-bottom: 10px;
-  display: flex;
-  justify-content: space-between;
-}
-
-/* 7. Footer Signatures & Terms */
-.bill-footer {
-  margin-top: auto;
-  border-top: 1px solid var(--bill-border);
-  padding-top: 8px;
-}
-
-.bill-terms {
+.u-doc-subtitle {
   font-size: 7.5pt;
   color: var(--bill-text-muted);
-  margin-bottom: 16px;
-  line-height: 1.3;
+  font-weight: 600;
+  margin-top: 2px;
 }
 
-.bill-signature-row {
+/* Member & Bill Meta (Clean 2-Column Bordered Strip) */
+.u-meta-grid {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  border: 1px solid var(--bill-border);
+  margin-bottom: 6px;
+  font-size: 8pt;
+}
+
+.u-meta-pane {
+  padding: 6px 9px;
+}
+
+.u-meta-pane:first-child {
+  border-right: 1px solid var(--bill-border);
+}
+
+.u-meta-col-title {
+  font-size: 7.5pt;
+  font-weight: 800;
+  color: var(--bill-navy);
+  text-transform: uppercase;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 2px;
+  margin-bottom: 4px;
+  letter-spacing: 0.4px;
+}
+
+.u-meta-col-title.teal {
+  color: var(--bill-accent);
+}
+
+.u-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+}
+
+.u-kv-row {
   display: flex;
   justify-content: space-between;
-  text-align: center;
-  font-size: 8.5pt;
-  margin-top: 15px;
-}
-
-.bill-sig-col {
-  width: 28%;
-}
-
-.bill-sig-line {
-  border-top: 1px solid var(--bill-border-dark);
-  padding-top: 4px;
-  font-weight: 600;
-  color: var(--bill-text);
-}
-
-/* 8. Tear-off Counterfoil Receipt Slip */
-.bill-tear-off-line {
-  border-top: 2px dashed #64748b;
-  margin: 18px 0 12px 0;
-  position: relative;
-  text-align: center;
-}
-
-.bill-tear-off-badge {
-  position: relative;
-  top: -9px;
-  background: #ffffff;
-  padding: 0 12px;
-  font-size: 7.5pt;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: #64748b;
-  text-transform: uppercase;
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
 }
 
-.bill-counterfoil-card {
-  border: 1px solid var(--bill-border-dark);
-  border-radius: 4px;
-  background: #f8fafc;
-  padding: 10px 12px;
-  font-size: 8pt;
-  line-height: 1.4;
-  margin-top: 4px;
+.u-k {
+  color: var(--bill-text-muted);
+  font-weight: 500;
 }
 
-.bill-counterfoil-grid {
+.u-v {
+  color: var(--bill-text);
+  font-weight: 700;
+  text-align: right;
+}
+
+/* Particulars Table (Ink-Saving Light Header) */
+.u-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 6px;
+  font-size: 8.2pt;
+  border: 1px solid var(--bill-border);
+}
+
+.u-table th {
+  background: var(--bill-tint-2);
+  color: var(--bill-text);
+  font-weight: 800;
+  padding: 4px 7px;
+  text-align: left;
+  font-size: 7.5pt;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  border-bottom: 1.5px solid var(--bill-primary);
+}
+
+.u-table th.right,
+.u-table td.right {
+  text-align: right;
+}
+
+.u-table th.center,
+.u-table td.center {
+  text-align: center;
+}
+
+.u-table td {
+  padding: 2.5px 7px;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: middle;
+}
+
+.u-sec-hdr td {
+  background: var(--bill-tint);
+  color: var(--bill-accent);
+  font-weight: 800;
+  font-size: 7.5pt;
+  padding: 3px 7px;
+  border-top: 1px solid var(--bill-border);
+  border-bottom: 1px solid var(--bill-border);
+  text-transform: uppercase;
+}
+
+.u-subtot-row td {
+  background: var(--bill-tint);
+  font-weight: 700;
+  border-top: 1px solid var(--bill-border-strong);
+  border-bottom: 1px solid var(--bill-border);
+}
+
+/* Summary + Amount in Words */
+.u-summary-wrap {
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 10px;
-  margin-bottom: 8px;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 8px;
+  margin-bottom: 6px;
+  break-inside: avoid;
 }
 
-.bill-fill-line {
-  display: inline-block;
-  border-bottom: 1px solid #475569;
-  min-width: 140px;
-  height: 12px;
-  margin: 0 4px;
-}
-
-.bill-marathi {
-  font-family: 'Noto Sans Devanagari', 'Segoe UI', Arial, sans-serif !important;
-}
-
-.bill-qr-box {
-  width: 78px;
-  height: 78px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  border-radius: 4px;
+.u-words-box {
+  border: 1px solid var(--bill-border);
+  padding: 6px 8px;
+  background: var(--bill-tint);
+  font-size: 8pt;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
+}
+
+.u-sum-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.2pt;
+  border: 1px solid var(--bill-border);
+}
+
+.u-sum-table td {
+  padding: 2.2px 7px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.u-sum-table td.right {
+  text-align: right;
+  font-weight: 600;
+}
+
+.u-dues-row td {
+  background: var(--bill-tint-2);
+  color: var(--bill-navy);
+  font-weight: 800;
+  font-size: 9.2pt;
+  padding: 4px 7px;
+  border-top: 1.5px solid var(--bill-primary);
+  border-bottom: 1.5px solid var(--bill-primary);
+}
+
+/* Payment + Arrow + Larger QR */
+.u-pay-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--bill-border);
+  padding: 6px 10px;
+  margin-bottom: 5px;
+  font-size: 8pt;
+  background: var(--bill-surface);
+  break-inside: avoid;
+}
+
+.u-pay-info {
+  flex: 1;
+  line-height: 1.4;
+}
+
+.u-qr-cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.u-qr-arrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--bill-accent);
+  background: #f0fdfa;
+  color: var(--bill-accent);
+  border-radius: 999px;
+  font-size: 7.5pt;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.u-qr-box {
+  width: 78px;
+  height: 78px;
+  display: flex;
   align-items: center;
   justify-content: center;
+  border: 1px solid var(--bill-border);
+  border-radius: 5px;
   padding: 4px;
-  box-shadow: inset 0 0 4px rgba(0,0,0,0.05);
+  background: #fff;
 }
 
-.bill-qr-box svg {
-  width: 60px;
-  height: 60px;
+.u-notes-block {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--bill-border);
 }
 
-.bill-qr-label {
-  font-size: 6pt;
+.u-notes-list {
+  margin: 0;
+  padding-left: 14px;
+  font-size: 7.3pt;
+  color: var(--bill-text-muted);
+  line-height: 1.32;
+}
+
+.u-sig-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin: 3px 0 5px;
+  font-size: 7.8pt;
+}
+
+.u-sig-box {
+  text-align: right;
+  min-width: 190px;
+}
+
+.u-sig-line {
+  border-top: 1px solid var(--bill-border-strong);
+  margin-top: 14px;
+  padding-top: 2px;
   font-weight: 700;
-  color: #1e3a8a;
-  text-transform: uppercase;
-  margin-top: 2px;
+  color: var(--bill-text);
 }
 
-/* Print Rules */
+/* Receipt Section (Ink-Saving Light Banner) */
+.u-receipt-tear {
+  border-top: 1px dashed var(--bill-border-strong);
+  margin: 3px 0 4px;
+  padding-top: 5px;
+  break-inside: avoid;
+}
+
+.u-receipt-banner {
+  background: var(--bill-tint-2);
+  color: var(--bill-accent);
+  border-top: 1.5px solid var(--bill-accent);
+  border-bottom: 1.5px solid var(--bill-accent);
+  text-align: center;
+  font-weight: 800;
+  font-size: 8.2pt;
+  letter-spacing: 1.2px;
+  padding: 2.5px 8px;
+  margin-bottom: 5px;
+  text-transform: uppercase;
+}
+
+.u-receipt-meta {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px 10px;
+  font-size: 7.8pt;
+  margin-bottom: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--bill-border);
+  background: var(--bill-tint);
+}
+
+.u-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--bill-border);
+  padding-top: 3px;
+  text-align: center;
+  font-size: 7.2pt;
+  color: var(--bill-text-muted);
+}
+
+/* Controlled fit-to-page tightening */
+.bill-page.u-compact {
+  padding: 5.5mm 8mm 5.5mm 8mm;
+  font-size: 8.3pt;
+  line-height: 1.22;
+}
+.bill-page.u-compact .u-exec-header { padding: 5px 8px; margin-bottom: 4px; }
+.bill-page.u-compact .u-soc-name { font-size: 11.5pt; }
+.bill-page.u-compact .u-meta-pane { padding: 4px 7px; }
+.bill-page.u-compact .u-table th { padding: 2.5px 6px; font-size: 7pt; }
+.bill-page.u-compact .u-table td { padding: 1.8px 6px; font-size: 7.8pt; }
+.bill-page.u-compact .u-sum-table td { padding: 1.5px 6px; font-size: 7.8pt; }
+.bill-page.u-compact .u-pay-notes { padding: 4px 7px; margin-bottom: 4px; }
+.bill-page.u-compact .u-sig-line { margin-top: 10px; }
+
+.u-fit-warning {
+  background: #fef2f2;
+  border: 1px solid #ef4444;
+  color: #991b1b;
+  font-size: 7.5pt;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 3px;
+  margin-bottom: 4px;
+}
+
 @media print {
   body, html {
     margin: 0 !important;
@@ -395,7 +507,7 @@
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    padding: 10mm 12mm !important;
+    padding: 7mm 9mm 6mm 9mm !important;
     width: 210mm !important;
     min-height: 297mm !important;
   }
