@@ -171,7 +171,6 @@
       return true;
     });
 
-    updateKpis(filtered);
     renderReceiptRegister(filtered, currentReportData);
   }
 

@@ -177,8 +177,6 @@
     } catch (err) {
       console.error('[DataSheet] Failed to load data sheet:', err);
       HenuOsReportEngine.renderError(container, 'Unable to load Data Sheet from backend server.', () => loadDataSheet(true));
-      const kpiStrip = document.getElementById('kpiStrip');
-      if (kpiStrip) kpiStrip.style.display = 'none';
     }
   }
 
@@ -218,9 +216,6 @@
                (r.bankName && r.bankName.toLowerCase().includes(searchFilter));
       });
     }
-
-    // Update KPI Strip
-    updateKpiStrip(rows);
 
     if (rows.length === 0) {
       HenuOsReportEngine.renderEmpty(container, 'No bill or collection records found for the selected criteria.');

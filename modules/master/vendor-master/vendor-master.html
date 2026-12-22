@@ -1373,7 +1373,11 @@
 
         var r = records.find(function (item) { return (item.VendorId === selectedId || item.StaffId === selectedId); });
         if (!r) return;
-        if (!confirm('Are you sure you want to delete vendor record: [' + (r.VendorCode || r.Code) + ' - ' + (r.VendorName || r.Name) + ']?')) return;
+        var msg = 'Are you sure you want to delete vendor record: [' + (r.VendorCode || r.Code) + ' - ' + (r.VendorName || r.Name) + ']?';
+        var ok = (typeof showConfirm === 'function')
+          ? await showConfirm(msg, 'Confirm Delete Vendor')
+          : confirm(msg);
+        if (!ok) return;
 
         try {
           var socId = parseInt(getActiveSocietyId(), 10) || 1;

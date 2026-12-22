@@ -77,6 +77,12 @@ namespace JeevikaERP.Controllers
                 using (var conn = OpenSociety(mgr, model.SocietyId, "STAFF_CREATE"))
                 {
                     EnsureStaffColumns(conn);
+                    using (var clean = conn.CreateCommand())
+                    {
+                        clean.CommandText = "DELETE FROM SocStaff WHERE LOWER(StaffCode) = LOWER(@code) AND COALESCE(IsActive, 1) = 0;";
+                        clean.Parameters.AddWithValue("@code", model.StaffCode.Trim());
+                        clean.ExecuteNonQuery();
+                    }
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                         INSERT INTO SocStaff

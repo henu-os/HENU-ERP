@@ -36,17 +36,6 @@
   let pendingLookupAccId = null;
   let accountsList = [];
 
-  let defaultAccountsList = [
-    { accountId: 1, accCode: 'A001', accName: 'Property Tax' },
-    { accountId: 2, accCode: 'A002', accName: 'Water Charges' },
-    { accountId: 3, accCode: 'A003', accName: 'Sinking Fund' },
-    { accountId: 4, accCode: 'A004', accName: 'Repairs & Maintenance' },
-    { accountId: 5, accCode: 'A005', accName: 'Electricity Charges' },
-    { accountId: 6, accCode: 'A006', accName: 'Non-Occupancy Charges' },
-    { accountId: 7, accCode: 'A007', accName: 'Parking Charges' },
-    { accountId: 8, accCode: 'A008', accName: 'Welfare Fund' }
-  ];
-
   function btmApiBase() {
     if (window.API_BASE_URL) return window.API_BASE_URL;
     if (window.AppConfig && window.AppConfig.apiBase) return window.AppConfig.apiBase;
@@ -827,11 +816,11 @@
               }))
               .filter(item => item.accName.length > 0);
           } else {
-            accountsList = defaultAccountsList;
+            accountsList = [];
           }
         })
         .catch(() => {
-          accountsList = defaultAccountsList;
+          accountsList = [];
         })
         .finally(() => {
           BTM.renderLookup();

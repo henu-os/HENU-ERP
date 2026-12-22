@@ -62,7 +62,7 @@ namespace JeevikaERP.Database.Migrations
             {
                 if (!Directory.Exists(_migrationsDirectory))
                 {
-                    result.Success = true;
+                    result.Success = false;
                     result.ErrorMessage = $"Migrations directory not found: {_migrationsDirectory}";
                     return result;
                 }

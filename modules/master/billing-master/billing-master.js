@@ -219,9 +219,9 @@
       await BM.loadToggles();
       billTypes = {};
 
-      // 1. Load active Bill Types & configured heads from LocalStorage first
+      // 1. Load active Bill Types & configured heads from society-scoped LocalStorage only (never global cross-society cache)
       try {
-        const localRaw = localStorage.getItem('jeevika_bill_types_' + socId) || localStorage.getItem('jeevika_bill_types_global');
+        const localRaw = localStorage.getItem('jeevika_bill_types_' + socId);
         if (localRaw) {
           const parsed = JSON.parse(localRaw);
           if (parsed && typeof parsed === 'object') {
@@ -263,6 +263,7 @@
               window._billingMasterGstOn = !!btData.isGstEnabled;
             }
             if (Array.isArray(btData.data) && btData.data.length > 0) {
+              billTypes = {};
               for (const t of btData.data) {
                 try {
                   const detailRes = await fetch(`${bmApiBase()}/api/bill-types/${t.billTypeId}?societyId=${socId}${fyParam}`, { headers: getAuthHeaders() });
@@ -272,9 +273,6 @@
                       const detailData = detailJson.data || detailJson;
                       const rawHeads = Array.isArray(detailData.heads) ? detailData.heads : (Array.isArray(detailJson.heads) ? detailJson.heads : []);
                       let cleanHeads = rawHeads.filter(h => !isReservedSystemHead(h));
-                      if (cleanHeads.length === 0 && defaultHeads.length > 0) {
-                        cleanHeads = defaultHeads;
-                      }
                       billTypes[t.billTypeName] = {
                         id: t.billTypeId,
                         heads: cleanHeads

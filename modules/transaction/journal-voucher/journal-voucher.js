@@ -914,7 +914,7 @@
     var vId = parseInt(b.voucherId || b.jvId, 10);
     if (vId && vId > 0 && vId < 1000000000000) {
       try {
-        var fullData = await fetchApiData('/api/vouchers/' + vId);
+        var fullData = await fetchApiData('/api/vouchers/' + vId + '?societyId=' + encodeURIComponent(getActiveSocietyId()));
         if (fullData && fullData.items && Array.isArray(fullData.items) && fullData.items.length > 0) {
           loadedItems = fullData.items;
         }
@@ -1202,7 +1202,7 @@
     for (var i = 0; i < toDelete.length; i++) {
       var vid = toDelete[i].voucherId || toDelete[i].jvId || toDelete[i].voucherNo;
       try {
-        await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(vid), {
+        await fetch(baseHost + '/api/vouchers/' + encodeURIComponent(vid) + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {
           method: 'DELETE',
           headers: getAuthHeaders()
         });

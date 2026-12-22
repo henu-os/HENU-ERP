@@ -439,6 +439,42 @@ namespace JeevikaERP.Database.Foundation
             return report;
         }
 
+        /// <summary>
+        /// Flushes WAL checkpoints and releases pooled SQLite connections for a society folder
+        /// so its directory can be moved or archived cleanly on Windows.
+        /// </summary>
+        public void ReleaseSocietyConnections(string relativeFolderPath)
+        {
+            if (string.IsNullOrWhiteSpace(relativeFolderPath)) return;
+            var prefix = relativeFolderPath.Replace('\\', '/').TrimEnd('/') + "/";
+            lock (_lifecycleLock)
+            {
+                foreach (var key in _factoryPool.Keys)
+                {
+                    var normKey = key.Replace('\\', '/');
+                    if (normKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (_factoryPool.TryRemove(key, out var factory))
+                        {
+                            try
+                            {
+                                using var conn = factory.CreateOpenSqliteConnection();
+                                using var cmd = conn.CreateCommand();
+                                cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                                cmd.ExecuteNonQuery();
+                            }
+                            catch
+                            {
+                                // Best-effort WAL flush before folder move
+                            }
+                        }
+                        _validatedPaths.TryRemove(key, out _);
+                    }
+                }
+                SqliteConnection.ClearAllPools();
+            }
+        }
+
         public void ShutdownSafely()
         {
             lock (_lifecycleLock)

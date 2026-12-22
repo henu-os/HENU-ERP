@@ -336,7 +336,10 @@ namespace JeevikaERP.Controllers
             {
                 var (mgr, cfgSvc, _) = DatabaseManagementHost.GetOrInit();
                 var cfg = cfgSvc.LoadOrCreateDefault();
-                var societies = mgr.Registry.ListSocieties();
+                var societies = mgr.Registry.ListSocieties()
+                    .Where(s => !string.Equals(s.Status, "DELETED", StringComparison.OrdinalIgnoreCase)
+                             && !string.Equals(s.Status, "INACTIVE", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
                 int totalFys = 0;
                 long dbBytes = System.IO.File.Exists(mgr.Paths.SystemDbFullPath) ? new FileInfo(mgr.Paths.SystemDbFullPath).Length : 0;
@@ -442,7 +445,10 @@ namespace JeevikaERP.Controllers
             try
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                var societies = mgr.Registry.ListSocieties();
+                var societies = mgr.Registry.ListSocieties()
+                    .Where(s => !string.Equals(s.Status, "DELETED", StringComparison.OrdinalIgnoreCase)
+                             && !string.Equals(s.Status, "INACTIVE", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
                 var tree = new List<object>();
 
                 foreach (var soc in societies)
@@ -762,7 +768,10 @@ namespace JeevikaERP.Controllers
             try
             {
                 var (mgr, _, _) = DatabaseManagementHost.GetOrInit();
-                var societies = mgr.Registry.ListSocieties();
+                var societies = mgr.Registry.ListSocieties()
+                    .Where(s => !string.Equals(s.Status, "DELETED", StringComparison.OrdinalIgnoreCase)
+                             && !string.Equals(s.Status, "INACTIVE", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
                 var list = new List<object>();
                 foreach (var s in societies)
                 {

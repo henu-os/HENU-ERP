@@ -10,8 +10,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using JeevikaERP.Database.ExportImport;
 using JeevikaERP.Database.Foundation;
 using Microsoft.AspNetCore.Authorization;
@@ -254,16 +256,67 @@ namespace JeevikaERP.Controllers
                     cmd.ExecuteNonQuery();
                 }
 
+                var relFolder = string.IsNullOrWhiteSpace(entry.RelativeFolderPath)
+                    ? $"Societies/{mgr.Paths.GetSocietyFolderName(entry.SocietyCode, entry.SocietyUid)}"
+                    : entry.RelativeFolderPath;
+                var srcFolder = mgr.Paths.ResolveFullPath(relFolder);
+                var archiveRelativePath = relFolder;
+
+                // Release all SQLite pools & flush WAL before moving the society folder to Archive\Societies
+                mgr.ReleaseSocietyConnections(relFolder);
+
+                if (Directory.Exists(srcFolder))
+                {
+                    var archiveSocietiesDir = Path.Combine(mgr.Paths.ArchiveRootPath, "Societies");
+                    Directory.CreateDirectory(archiveSocietiesDir);
+
+                    var baseFolderName = Path.GetFileName(srcFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    var archiveFolderName = $"{baseFolderName}_{DateTime.UtcNow:yyyyMMdd_HHmmss}";
+                    var destFolder = Path.Combine(archiveSocietiesDir, archiveFolderName);
+                    if (Directory.Exists(destFolder))
+                        destFolder = Path.Combine(archiveSocietiesDir, $"{archiveFolderName}_{Guid.NewGuid():N}"[..Math.Min(archiveFolderName.Length + 9, 80)]);
+
+                    Exception? moveEx = null;
+                    for (int attempt = 0; attempt < 3; attempt++)
+                    {
+                        try
+                        {
+                            Directory.Move(srcFolder, destFolder);
+                            moveEx = null;
+                            archiveRelativePath = $"Archive/Societies/{Path.GetFileName(destFolder)}";
+                            break;
+                        }
+                        catch (IOException ex)
+                        {
+                            moveEx = ex;
+                            SqliteConnection.ClearAllPools();
+                            Thread.Sleep(150);
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            moveEx = ex;
+                            SqliteConnection.ClearAllPools();
+                            Thread.Sleep(150);
+                        }
+                    }
+
+                    if (moveEx != null)
+                        return StatusCode(500, new { success = false, message = $"Society marked deleted, but failed to move folder to Archive: {moveEx.Message}" });
+                }
+
                 using (var sysConn = mgr.OpenConnection(new DatabaseOperationContext { Tier = DatabaseTier.System, OperationType = "SOCIETY_DELETE" }))
                 using (var cmd = sysConn.CreateCommand())
                 {
-                    cmd.CommandText = "UPDATE SocietyRegistry SET Status = 'DELETED', IsActive = 0 WHERE SocietyId = @sid;";
+                    cmd.CommandText = @"
+                        UPDATE SocietyRegistry SET Status = 'DELETED', IsActive = 0, RelativeFolderPath = @archPath WHERE SocietyId = @sid;
+                        UPDATE DatabaseRegistry SET Status = 'DELETED' WHERE SocietyId = @sid;";
                     cmd.Parameters.AddWithValue("@sid", id);
+                    cmd.Parameters.AddWithValue("@archPath", archiveRelativePath);
                     cmd.ExecuteNonQuery();
                 }
 
                 LiveDataChangePublisher.PublishCommitted(id, null, "SOCIETY_CORE", "Society", entry.SocietyCode, "DELETE");
-                return Ok(new { success = true, message = "Society deleted successfully." });
+                return Ok(new { success = true, message = "Society deleted and moved to Archive\\Societies.", archivePath = archiveRelativePath });
             }
             catch (Exception ex)
             {

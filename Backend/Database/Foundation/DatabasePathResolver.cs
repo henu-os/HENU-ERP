@@ -124,6 +124,7 @@ namespace JeevikaERP.Database.Foundation
         }
 
         public string RootPath => _rootPath;
+        public string ArchiveRootPath => Path.Combine(_rootPath, "Archive");
         public string SystemDbRelativePath => "_Global/Database/global.sqlite";
         public string SystemDbFullPath => Path.Combine(_rootPath, "_Global", "Database", "global.sqlite");
 
@@ -142,6 +143,9 @@ namespace JeevikaERP.Database.Foundation
                 Directory.CreateDirectory(Path.Combine(_rootPath, "Packages", pkg));
             }
             Directory.CreateDirectory(Path.Combine(_rootPath, "Societies"));
+            Directory.CreateDirectory(Path.Combine(_rootPath, "Archive", "Societies"));
+            Directory.CreateDirectory(Path.Combine(_rootPath, "Archive", "FinancialYears"));
+            Directory.CreateDirectory(Path.Combine(_rootPath, "Archive", "Records"));
         }
 
         public void EnsureSocietyDirectories(string societyFolderName)

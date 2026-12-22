@@ -1356,7 +1356,11 @@
         }
 
         var r = records.find(function (item) { return item.StaffId === selectedId; });
-        if (!confirm('Are you sure you want to delete staff record: [' + (r ? (r.Code || r.StaffCode) + ' - ' + (r.Name || r.StaffName) : '') + ']?')) return;
+        var msg = 'Are you sure you want to delete staff record: [' + (r ? (r.Code || r.StaffCode) + ' - ' + (r.Name || r.StaffName) : '') + ']?';
+        var ok = (typeof showConfirm === 'function')
+          ? await showConfirm(msg, 'Confirm Delete Staff')
+          : confirm(msg);
+        if (!ok) return;
 
         try {
           var delRes = await fetch(getApiBase() + '/api/staff/' + selectedId + '?societyId=' + encodeURIComponent(getActiveSocietyId()), {

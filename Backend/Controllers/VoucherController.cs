@@ -20,8 +20,14 @@ namespace JeevikaERP.Controllers
     [AllowAnonymous]
     public class VoucherController : ControllerBase
     {
-        private static int ResolveSocietyId(DatabaseManager mgr, int societyId)
+        private int ResolveSocietyId(DatabaseManager mgr, int societyId)
         {
+            if (societyId <= 0 && Request?.Headers != null &&
+                Request.Headers.TryGetValue("X-Society-Id", out var hdr) &&
+                int.TryParse(hdr.FirstOrDefault(), out var hdrSid) && hdrSid > 0)
+            {
+                societyId = hdrSid;
+            }
             if (societyId > 0) return societyId;
             using var gConn = SqliteScopeHelper.OpenGlobal(mgr, "VOUCHER_SOC_RESOLVE");
             using var cmd = gConn.CreateCommand();

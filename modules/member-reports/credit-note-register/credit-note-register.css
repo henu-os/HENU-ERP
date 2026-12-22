@@ -18,28 +18,28 @@
   margin: 0;
 }
 
-.cnr-module-wrapper {
+.report-viewport {
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 16px;
-  background: #f1f5f9;
-  min-height: calc(100vh - 120px);
+  min-height: calc(100vh - 110px);
   overflow-x: auto;
 }
 
 .cnr-report-page {
-  width: 297mm;
-  min-height: 210mm;
+  width: 100%;
+  max-width: 100%;
   background: var(--cnr-bg);
   color: var(--cnr-text);
   font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
   font-size: 9.5px;
-  padding: 12mm 14mm 10mm 14mm;
+  padding: 12px 16px;
   box-sizing: border-box;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
   border: 1px solid var(--cnr-border);
-  margin-bottom: 24px;
+  border-radius: 4px;
+  margin-bottom: 14px;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -212,7 +212,7 @@
   .module-top-bar, .filter-bar, .no-print, .sample-preview-badge {
     display: none !important;
   }
-  .cnr-module-wrapper {
+  .cnr-module-wrapper, .report-viewport {
     padding: 0 !important;
     background: #ffffff !important;
   }
@@ -220,9 +220,9 @@
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    padding: 10mm 12mm !important;
-    width: 297mm !important;
-    min-height: 210mm !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
     page-break-after: always !important;
     break-after: page !important;
   }

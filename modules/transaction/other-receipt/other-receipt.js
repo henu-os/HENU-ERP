@@ -1282,7 +1282,7 @@
     if (vId && vId > 0 && vId < 1000000000000) {
       try {
         var baseHost = (typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002';
-        var resp = await fetch(baseHost + '/api/vouchers/' + vId, { headers: getAuthHeaders() });
+        var resp = await fetch(baseHost + '/api/vouchers/' + vId + '?societyId=' + encodeURIComponent(getActiveSocietyId()), { headers: getAuthHeaders() });
         if (resp.ok) {
           var fullData = await resp.json();
           if (fullData) {

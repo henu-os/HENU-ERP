@@ -1054,8 +1054,22 @@
     var targetPerson = b.vendorName || b.personName || '';
     var pSel = document.getElementById('frm-person-name');
     var comboInp = document.getElementById('frm-person-name-combo-inp');
-    if (pSel) pSel.value = targetPerson;
-    if (comboInp) comboInp.value = targetPerson;
+    var resolvedPersonText = targetPerson;
+    if (pSel && targetPerson) {
+      var targetLower = targetPerson.toLowerCase();
+      var matchedOpt = Array.from(pSel.options).find(function (o) {
+        return o.value === targetPerson || o.text === targetPerson;
+      }) || Array.from(pSel.options).find(function (o) {
+        return o.value && (o.text.toLowerCase().includes(targetLower) || targetLower.includes(o.value.toLowerCase()));
+      });
+      if (matchedOpt) {
+        pSel.value = matchedOpt.value;
+        resolvedPersonText = matchedOpt.text;
+      } else {
+        pSel.value = targetPerson;
+      }
+    }
+    if (comboInp) comboInp.value = resolvedPersonText;
     onPersonSelect();
 
     // Fetch full lines from backend API if available
@@ -1063,14 +1077,15 @@
     var vId = parseInt(b.voucherId || b.poId, 10);
     if (vId && vId > 0 && vId < 1000000000000) {
       try {
+        var sidQuery = '?societyId=' + encodeURIComponent(getActiveSocietyId());
         var fullData = null;
         if (window.API && API.get) {
-          fullData = await API.get('/api/vouchers/' + vId);
+          fullData = await API.get('/api/vouchers/' + vId + sidQuery);
         } else if (typeof fetchApiData === 'function') {
-          fullData = await fetchApiData('/api/vouchers/' + vId);
+          fullData = await fetchApiData('/api/vouchers/' + vId + sidQuery);
         } else {
           var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
-          var resp = await fetch(baseHost + '/api/vouchers/' + vId, { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) });
+          var resp = await fetch(baseHost + '/api/vouchers/' + vId + sidQuery, { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) });
           if (resp.ok) fullData = await resp.json();
         }
         if (fullData && fullData.items && Array.isArray(fullData.items) && fullData.items.length > 0) {

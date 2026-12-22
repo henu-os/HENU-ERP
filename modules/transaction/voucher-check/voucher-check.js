@@ -277,7 +277,7 @@
     // If items are not loaded yet, fetch details from backend API
     if (!v.items && v.voucherId) {
       try {
-        var det = await fetchApiData('/api/vouchers/' + v.voucherId);
+        var det = await fetchApiData('/api/vouchers/' + v.voucherId + '?societyId=' + encodeURIComponent(getActiveSocietyId()));
         if (det && det.items) {
           v.items = det.items;
         }

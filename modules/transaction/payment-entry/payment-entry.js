@@ -1726,14 +1726,15 @@
       var vId = parseInt(b.voucherId || b.paymentId, 10);
       if (vId && vId > 0 && vId < 1000000000000) {
         try {
+          var sidQuery = '?societyId=' + encodeURIComponent(getActiveSocietyId());
           var fullData = null;
           if (window.API && API.get) {
-            fullData = await API.get('/api/vouchers/' + vId);
+            fullData = await API.get('/api/vouchers/' + vId + sidQuery);
           } else if (typeof fetchApiData === 'function') {
-            fullData = await fetchApiData('/api/vouchers/' + vId);
+            fullData = await fetchApiData('/api/vouchers/' + vId + sidQuery);
           } else {
             var baseHost = ((typeof window.getApiBaseUrl === 'function') ? window.getApiBaseUrl() : 'http://localhost:5002').replace(/\/api\/?$/, '');
-            var resp = await fetch(baseHost + '/api/vouchers/' + vId, { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) });
+            var resp = await fetch(baseHost + '/api/vouchers/' + vId + sidQuery, { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) });
             if (resp.ok) fullData = await resp.json();
           }
           if (fullData && fullData.items && Array.isArray(fullData.items) && fullData.items.length > 0) {
@@ -2234,7 +2235,7 @@
       var delId = toDelete[i].voucherId || toDelete[i].paymentId;
       try {
         if (window.API && API.delete) {
-          await API.delete('/api/vouchers/' + encodeURIComponent(delId));
+          await API.delete('/api/vouchers/' + encodeURIComponent(delId) + '?societyId=' + encodeURIComponent(getActiveSocietyId()));
         }
       } catch (e) {}
     }

@@ -67,15 +67,24 @@ namespace JeevikaERP.Controllers
         {
             var resolvedSocId = ResolveSocietyId(mgr, societyId);
 
-            if (!string.IsNullOrWhiteSpace(fyCode))
-                return DatabasePathResolver.NormalizeFyCode(fyCode);
-
             using var sConn = mgr.OpenConnection(new DatabaseOperationContext
             {
                 Tier = DatabaseTier.Society,
                 SocietyId = resolvedSocId,
                 OperationType = "FY_RESOLVE"
             });
+
+            if (!string.IsNullOrWhiteSpace(fyCode))
+            {
+                var normalized = DatabasePathResolver.NormalizeFyCode(fyCode);
+                using var chkCmd = sConn.CreateCommand();
+                chkCmd.CommandText = "SELECT FYCode FROM FinancialYearIndex WHERE UPPER(FYCode) = UPPER(@fyc) LIMIT 1;";
+                chkCmd.Parameters.AddWithValue("@fyc", normalized);
+                var matched = chkCmd.ExecuteScalar()?.ToString();
+                if (!string.IsNullOrWhiteSpace(matched))
+                    return matched;
+            }
+
             if (fyId > 0)
             {
                 using var fyCmd = sConn.CreateCommand();
