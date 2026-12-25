@@ -16,7 +16,7 @@
   <header class="module-top-bar">
     <div class="module-title">
       <i class="bi bi-shield-check text-primary"></i>
-      <span>Member Reports ➔ Member Control Account (Monthly Demand & Collection Reconciliation)</span>
+      <span>Member Reports ➔ Member Control Account</span>
     </div>
     <div class="top-actions">
       <button class="btn-top" id="btnRefresh" title="Reload from Server">
@@ -36,6 +36,27 @@
 
   <!-- Filter Strip -->
   <div class="filter-strip">
+    <div class="filter-group" style="width:150px;">
+      <label class="filter-label">Bill Type:</label>
+      <select class="filter-select" id="filterBillType">
+        <option value="">-- All Bill Types --</option>
+      </select>
+    </div>
+
+    <div class="filter-group" style="min-width:170px; flex:1; max-width:240px;">
+      <label class="filter-label">Member (From):</label>
+      <select class="filter-select" id="filterMemberFrom">
+        <option value="">All Members (Start)</option>
+      </select>
+    </div>
+
+    <div class="filter-group" style="min-width:170px; flex:1; max-width:240px;">
+      <label class="filter-label">Member (To):</label>
+      <select class="filter-select" id="filterMemberTo">
+        <option value="">All Members (End)</option>
+      </select>
+    </div>
+
     <div class="filter-group" style="width:130px;">
       <label class="filter-label">From Date:</label>
       <input type="date" class="filter-input" id="filterDateFrom">

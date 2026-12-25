@@ -141,7 +141,9 @@
             <td class="center" style="width:40px;">${e.srNo || (eIdx + 1)}</td>
             <td>
               <strong>${HenuOsReportEngine.escapeHtml(e.particulars || e.accountHead || 'Debit Adjustment')}</strong>
-              ${e.narration ? `<div style="font-size:8pt; color:#64748b; margin-top:2px;">${HenuOsReportEngine.escapeHtml(e.narration)}</div>` : ''}
+              ${e.narration && !/^(debit\s*note|credit\s*note)$/i.test(String(e.narration).trim()) && String(e.narration).trim().toLowerCase() !== String(e.particulars || e.accountHead || '').trim().toLowerCase()
+                ? `<div style="font-size:8pt; color:#64748b; margin-top:2px;">${HenuOsReportEngine.escapeHtml(e.narration)}</div>`
+                : ''}
             </td>
             <td class="right" style="width:120px; font-weight:700;">${HenuOsReportEngine.formatINR(e.amount || 0)}</td>
           </tr>

@@ -1721,25 +1721,36 @@
       toast(`Excel Template downloaded for ${currentBillType}.`, true);
     },
 
-    // ── EXPORT MATRIX (DYNAMIC HEADS ONLY) ──
+    // ── EXPORT MATRIX (DYNAMIC HEADS + SUMMARY/TAX COLUMNS) ──
     exportData: function (fmt) {
-      const { baseHeads } = BM.getDynamicHeadsConfig();
+      const { baseHeads, isGstEnabled } = BM.getDynamicHeadsConfig();
       const dateStr = new Date().toISOString().slice(0, 10);
       const isCsv = (fmt || '').toLowerCase() === 'csv';
 
-      // Headers: Fixed Info + Configured Dynamic Heads only
+      // Headers: Fixed Info + Configured Dynamic Heads + Principal, Interest, GST (if enabled), Total
       const headers = ['MEMB NO', 'WING', 'MEMBER NAME', 'CARPET SQ FT'];
       baseHeads.forEach(h => {
         headers.push(h.name.toUpperCase());
       });
+      headers.push('PRINCIPAL', 'INTEREST');
+      if (isGstEnabled) {
+        headers.push('CGST', 'SGST');
+      }
+      headers.push('TOTAL');
 
       // Calculate totals
       const headTotals = {};
       baseHeads.forEach(h => headTotals[h.name] = 0);
       let totSqft = 0;
+      let totPrincipal = 0;
+      let totInterest = 0;
+      let totCgst = 0;
+      let totSgst = 0;
+      let totGrand = 0;
 
       const rowsData = members.map(m => {
         totSqft += parseFloat(m.sqft) || 0;
+        const calc = recalcRowGSTAndPrincipal(m);
 
         const row = [
           m.memNo || m.flatNo || '',
@@ -1754,12 +1765,35 @@
           row.push(val);
         });
 
+        const prinVal = Math.round(calc.principalVal || 0);
+        const intVal = Math.round(calc.interestVal || 0);
+        const cgstVal = Math.round(calc.cgstVal || 0);
+        const sgstVal = Math.round(calc.sgstVal || 0);
+        const rowTot = Math.round(calc.rowTotal || 0);
+
+        totPrincipal += prinVal;
+        totInterest += intVal;
+        totCgst += cgstVal;
+        totSgst += sgstVal;
+        totGrand += rowTot;
+
+        row.push(prinVal, intVal);
+        if (isGstEnabled) {
+          row.push(cgstVal, sgstVal);
+        }
+        row.push(rowTot);
+
         return row;
       });
 
       // Summary Footer Row
       const footerRow = ['TOTAL', '', '', Math.round(totSqft * 100) / 100];
       baseHeads.forEach(h => footerRow.push(headTotals[h.name]));
+      footerRow.push(totPrincipal, totInterest);
+      if (isGstEnabled) {
+        footerRow.push(totCgst, totSgst);
+      }
+      footerRow.push(totGrand);
 
       if (isCsv) {
         let csvContent = headers.map(h => `"${h.replace(/"/g, '""')}"`).join(',') + '\r\n';

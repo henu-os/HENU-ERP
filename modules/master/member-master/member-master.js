@@ -15,11 +15,45 @@ let mmMultiMode = false;
 let mmConfirmCb = null;
 let mmActiveTab = 0;
 let mmEditId = 0;
+let mmSocietyAreaConfig = { areaType: '', areaCategory: '', areaUnit: 'Sq.Ft' };
+
+function mmApplyAreaTypeFields(m) {
+  const aType = (m && (m.areaType || m.AreaType)) ? (m.areaType || m.AreaType) : (mmSocietyAreaConfig.areaType || '');
+  const aCat  = (m && (m.areaCategory || m.AreaCategory)) ? (m.areaCategory || m.AreaCategory) : (mmSocietyAreaConfig.areaCategory || '');
+  const aUnit = (m && (m.areaUnit || m.AreaUnit)) ? (m.areaUnit || m.AreaUnit) : (mmSocietyAreaConfig.areaUnit || 'Sq.Ft');
+  if (typeof setVal === 'function') {
+    setVal('mm-areatype', aType);
+    setVal('mm-areacat', aCat);
+    setVal('mm-areaunit', aUnit);
+  }
+}
+
+async function mmLoadSocietyAreaConfig() {
+  const socId = mmGetActiveSocietyId();
+  if (!socId) return;
+  try {
+    const res = await fetch(`${mmApiBase()}/api/societies/${socId}`, { headers: getAuthHeaders() });
+    if (!res.ok) return;
+    const json = await res.json();
+    const s = (json && json.data) ? json.data : json;
+    if (s && typeof s === 'object') {
+      mmSocietyAreaConfig = {
+        areaType: (s.areaType || s.AreaType || '').trim(),
+        areaCategory: (s.areaCategory || s.AreaCategory || '').trim(),
+        areaUnit: (s.areaUnit || s.AreaUnit || 'Sq.Ft').trim() || 'Sq.Ft'
+      };
+      if (!mmSelectedId) mmApplyAreaTypeFields(null);
+    }
+  } catch (e) {
+    console.warn('Could not load society area config:', e);
+  }
+}
 
 // ── Init ─────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
   mmInitWorkspaceLabel();
   mmLoadCustomTypes();
+  await mmLoadSocietyAreaConfig();
   await mmLoadList();
   await mmLoadBillTypes();
   mmSetupKeyboardNav();
@@ -354,6 +388,7 @@ function mmSelectRow(id) {
       setVal('mm-gstin', m.gstin || '');
       setVal('mm-panno', m.panNo || m.PANNo || '');
       setVal('mm-areavalue', (m.areaSqft !== undefined && m.areaSqft !== null && m.areaSqft !== '') ? m.areaSqft : (m.sqft !== undefined && m.sqft !== null && m.sqft !== '' ? m.sqft : (m.AreaSqft !== undefined && m.AreaSqft !== null && m.AreaSqft !== '' ? m.AreaSqft : '')));
+      mmApplyAreaTypeFields(m);
 
       if (m.opBalances && typeof m.opBalances === 'object' && Object.keys(m.opBalances).length > 0) {
         mmOpBalStore = JSON.parse(JSON.stringify(m.opBalances));
@@ -688,6 +723,7 @@ function mmAdd() {
   setVal('mm-gstin', '');
   setVal('mm-panno', '');
   setVal('mm-areavalue', '');
+  mmApplyAreaTypeFields(null);
 
   mmOpBalStore = {};
   mmLastBillType = 'Maintenance';
@@ -823,6 +859,7 @@ function mmAlterById(id, code, name) {
   setVal('mm-gstin', m.gstinNo || m.GSTINNo || m.gstin || '');
   setVal('mm-panno', m.panNo || m.PANNo || '');
   setVal('mm-areavalue', (m.areaSqft !== undefined && m.areaSqft !== null && m.areaSqft !== '') ? m.areaSqft.toString() : ((m.AreaSqft !== undefined && m.AreaSqft !== null && m.AreaSqft !== '') ? m.AreaSqft.toString() : ((m.sqft !== undefined && m.sqft !== null && m.sqft !== '') ? m.sqft.toString() : '')));
+  mmApplyAreaTypeFields(m);
 
   const mPrin = parseFloat(m.opPrincipal || m.OpPrincipal || m.op_Prin || 0) || 0;
   const mInt = parseFloat(m.opInterest || m.OpInterest || m.op_Int || 0) || 0;
@@ -1159,9 +1196,9 @@ async function mmSave() {
     FlatType: val('mm-flattype'),
     UnitNo: val('mm-flatno').trim(),
     AreaSqft: parseFloat(val('mm-areavalue')) || 0,
-    AreaType: 'RERA',
-    AreaCategory: 'Carpet',
-    AreaUnit: 'Sq.Ft',
+    AreaType: (val('mm-areatype') || mmSocietyAreaConfig.areaType || '').trim(),
+    AreaCategory: (val('mm-areacat') || mmSocietyAreaConfig.areaCategory || '').trim(),
+    AreaUnit: (val('mm-areaunit') || mmSocietyAreaConfig.areaUnit || 'Sq.Ft').trim(),
     ContactNo: val('mm-phone1').trim(),
     ContactNo2: val('mm-phone2').trim(),
     Email: val('mm-email1').trim(),

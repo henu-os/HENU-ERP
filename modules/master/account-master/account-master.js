@@ -491,28 +491,39 @@ function amAlterById(id, code, name) {
   const targetCode = String(code || '').trim().toLowerCase();
   const targetName = String(name || '').trim().toLowerCase();
 
-  const a = amList.find(x => {
-    const xId = String(x.socAccId || x.accountId || x.SocAccId || x.id || '').trim();
-    const xCode = String(x.accCode || x.AccCode || '').trim().toLowerCase();
-    const xName = String(x.accName || x.AccName || '').trim().toLowerCase();
+  const getId = x => String(x.socAccId || x.accountId || x.SocAccId || x.id || '').trim();
+  const getCode = x => String(x.accCode || x.AccCode || '').trim().toLowerCase();
+  const getName = x => String(x.accName || x.AccName || '').trim().toLowerCase();
 
-    // 1. Direct ID match
-    if (targetId && xId && xId === targetId) return true;
+  // Check exact ID across all rows first so suffix matching on earlier codes never hijacks another account
+  let a = targetId ? amList.find(x => getId(x) === targetId) : null;
 
-    // 2. Direct Code match
-    if (targetCode && xCode && xCode === targetCode) return true;
-    if (targetId && xCode && xCode === targetId.toLowerCase()) return true;
+  // Fallback 2: Direct Code match
+  if (!a) {
+    a = amList.find(x => {
+      const xCode = getCode(x);
+      return (targetCode && xCode === targetCode) || (targetId && xCode === targetId.toLowerCase());
+    });
+  }
 
-    // 3. Direct Name match
-    if (targetName && xName && xName === targetName) return true;
-    if (targetId && xName && xName === targetId.toLowerCase()) return true;
+  // Fallback 3: Direct Name match
+  if (!a) {
+    a = amList.find(x => {
+      const xName = getName(x);
+      return (targetName && xName === targetName) || (targetId && xName === targetId.toLowerCase());
+    });
+  }
 
-    // 4. Code suffix / contains match: e.g. targetId is '1001' and xCode is 'inc-1001'
-    if (targetId && xCode && (xCode.endsWith('-' + targetId) || xCode.endsWith(targetId))) return true;
-    if (targetCode && xCode && (xCode.includes(targetCode) || targetCode.includes(xCode))) return true;
-
-    return false;
-  });
+  // Fallback 4: Code suffix / contains match (only when no exact ID/Code/Name matched)
+  if (!a) {
+    a = amList.find(x => {
+      const xCode = getCode(x);
+      if (!xCode) return false;
+      if (targetId && (xCode.endsWith('-' + targetId) || xCode.endsWith(targetId))) return true;
+      if (targetCode && (xCode.includes(targetCode) || targetCode.includes(xCode))) return true;
+      return false;
+    });
+  }
 
   if (!a) {
     amAlert('Account not found in ledger list.', true);

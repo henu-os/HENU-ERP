@@ -21,49 +21,49 @@
       <span>Member Bill Type Transfer Register (TRF)</span>
     </div>
     <div class="top-actions">
-      <button class="btn-top" onclick="printReport()"><i class="bi bi-printer"></i> Print</button>
-      <button class="btn-top" onclick="exportPdf()"><i class="bi bi-file-earmark-pdf"></i> PDF</button>
-      <button class="btn-top primary" onclick="loadTrfRegister()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+      <button class="btn-top btn-top-primary" onclick="printReport()"><i class="bi bi-printer"></i> Print</button>
+      <button class="btn-top btn-top-success" onclick="exportPdf()"><i class="bi bi-file-earmark-pdf"></i> Export PDF</button>
+      <button class="btn-top" onclick="loadTrfRegister()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
       <button class="btn-top" onclick="resetFilters()"><i class="bi bi-x-circle"></i> Reset</button>
     </div>
   </div>
 
   <!-- FILTER STRIP -->
   <div class="filter-strip no-print">
-    <div class="filter-group">
-      <label class="filter-label">From Date</label>
-      <input type="date" id="fromDate" class="filter-control">
+    <div class="filter-group" style="width:135px;">
+      <label class="filter-label">From Date:</label>
+      <input type="date" id="fromDate" class="filter-input">
     </div>
 
-    <div class="filter-group">
-      <label class="filter-label">To Date</label>
-      <input type="date" id="toDate" class="filter-control">
+    <div class="filter-group" style="width:135px;">
+      <label class="filter-label">To Date:</label>
+      <input type="date" id="toDate" class="filter-input">
     </div>
 
     <div class="filter-group" style="width:100px;">
-      <label class="filter-label">Wing</label>
-      <input type="text" id="wing" class="filter-control" placeholder="All">
+      <label class="filter-label">Wing:</label>
+      <input type="text" id="wing" class="filter-input" placeholder="All">
     </div>
 
-    <div class="filter-group" style="flex:1; min-width:180px;">
-      <label class="filter-label">Member Search</label>
-      <input type="text" id="fromMember" class="filter-control" placeholder="Search member code or name...">
+    <div class="filter-group" style="flex:1; min-width:200px; max-width:340px;">
+      <label class="filter-label">Member Search:</label>
+      <input type="text" id="fromMember" class="filter-input" placeholder="Search member code or name...">
     </div>
 
     <div class="filter-group" style="align-self:flex-end;">
-      <button class="btn-top primary" onclick="loadTrfRegister()"><i class="bi bi-funnel"></i> Apply Filter</button>
+      <button class="btn-top btn-top-primary" onclick="loadTrfRegister()"><i class="bi bi-funnel"></i> Apply Filter</button>
     </div>
   </div>
 
   <!-- KPI SUMMARY STRIP -->
   <div class="kpi-summary-strip no-print">
     <div class="kpi-pill">
-      <span class="kpi-pill-label">Total Transfers:</span>
-      <span class="kpi-pill-value" id="kpiTotalCount">0</span>
+      <span class="kpi-lbl">Total Transfers:</span>
+      <span class="kpi-val" id="kpiTotalCount">0</span>
     </div>
-    <div class="kpi-pill primary">
-      <span class="kpi-pill-label">Total Transferred Amount:</span>
-      <span class="kpi-pill-value" id="kpiTotalAmount">₹ 0.00</span>
+    <div class="kpi-pill">
+      <span class="kpi-lbl">Total Transferred Amount:</span>
+      <span class="kpi-val" id="kpiTotalAmount">₹ 0.00</span>
     </div>
   </div>
 

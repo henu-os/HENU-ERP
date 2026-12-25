@@ -11,6 +11,7 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
+    await loadMembersDropdown();
     activeDesign = await HenuOsReportEngine.loadActiveDesign(REPORT_KEY);
     loadControlAccount();
   });
@@ -19,14 +20,66 @@
     document.getElementById('btnRefresh')?.addEventListener('click', () => loadControlAccount());
     document.getElementById('btnApplyFilters')?.addEventListener('click', () => loadControlAccount());
     document.getElementById('btnReset')?.addEventListener('click', () => resetFilters());
+    document.getElementById('filterBillType')?.addEventListener('change', () => loadControlAccount());
     document.getElementById('btnPrint')?.addEventListener('click', () => window.print());
     document.getElementById('btnPdf')?.addEventListener('click', () => window.print());
   }
 
   function resetFilters() {
+    const bt = document.getElementById('filterBillType');
+    const mf = document.getElementById('filterMemberFrom');
+    const mt = document.getElementById('filterMemberTo');
+    if (bt) bt.value = '';
+    if (mf) mf.value = '';
+    if (mt) mt.value = '';
     document.getElementById('filterDateFrom').value = '';
     document.getElementById('filterDateTo').value = '';
     loadControlAccount();
+  }
+
+  async function loadMembersDropdown() {
+    const selFrom = document.getElementById('filterMemberFrom');
+    const selTo = document.getElementById('filterMemberTo');
+    if (!selFrom && !selTo) return;
+    const ctx = HenuOsReportEngine.getSystemContext();
+
+    try {
+      const res = await fetch(`${HenuOsReportEngine.API_BASE}/reports/member/data-sheet?societyId=${ctx.societyId}`);
+      if (res.ok) {
+        const json = await res.json();
+        const members = json.members || [];
+        let optsFrom = '<option value="">All Members (Start)</option>';
+        let optsTo = '<option value="">All Members (End)</option>';
+        members.forEach(m => {
+          const val = HenuOsReportEngine.escapeHtml(m.memberCode || m.memberId || '');
+          const lbl = HenuOsReportEngine.escapeHtml(`${m.flat || ''} ${m.wing ? '(' + m.wing + ')' : ''} - ${m.memberName || ''}`.trim());
+          optsFrom += `<option value="${val}">${lbl}</option>`;
+          optsTo += `<option value="${val}">${lbl}</option>`;
+        });
+        if (selFrom) selFrom.innerHTML = optsFrom;
+        if (selTo) selTo.innerHTML = optsTo;
+      }
+    } catch (err) {
+      console.warn('[Control Account] Could not load member dropdowns:', err);
+    }
+  }
+
+  function populateBillTypeDropdown(billTypes) {
+    const sel = document.getElementById('filterBillType');
+    if (!sel || !Array.isArray(billTypes) || billTypes.length === 0) return;
+    const prev = sel.value;
+    const seen = new Set();
+    let html = '<option value="">-- All Bill Types --</option>';
+    billTypes.forEach(bt => {
+      const name = String(bt || '').trim();
+      const key = name.toUpperCase();
+      if (name && !seen.has(key)) {
+        seen.add(key);
+        html += `<option value="${HenuOsReportEngine.escapeHtml(name)}">${HenuOsReportEngine.escapeHtml(name)}</option>`;
+      }
+    });
+    sel.innerHTML = html;
+    if (prev) sel.value = prev;
   }
 
   async function loadControlAccount() {
@@ -34,9 +87,12 @@
     const kpiStrip = document.getElementById('kpiStrip');
     if (!container) return;
 
-    HenuOsReportEngine.renderLoading(container, 'Loading control account ledger from HENU ERP database...');
+    HenuOsReportEngine.renderLoading(container, 'Loading member control account from HENU ERP database...');
 
     const ctx = HenuOsReportEngine.getSystemContext();
+    const billType = document.getElementById('filterBillType')?.value?.trim() || '';
+    const fromMember = document.getElementById('filterMemberFrom')?.value?.trim() || '';
+    const toMember = document.getElementById('filterMemberTo')?.value?.trim() || '';
     const fromDate = document.getElementById('filterDateFrom')?.value || '';
     const toDate = document.getElementById('filterDateTo')?.value || '';
 
@@ -44,6 +100,10 @@
       const params = new URLSearchParams();
       params.append('societyId', ctx.societyId);
       if (ctx.fyId) params.append('fyId', ctx.fyId);
+      if (ctx.fyCode) params.append('fyCode', ctx.fyCode);
+      if (billType) params.append('billType', billType);
+      if (fromMember) params.append('fromMember', fromMember);
+      if (toMember) params.append('toMember', toMember);
       if (fromDate) params.append('fromDate', fromDate);
       if (toDate) params.append('toDate', toDate);
 
@@ -53,22 +113,23 @@
       }
 
       const data = await res.json();
+      if (data.billTypes) populateBillTypeDropdown(data.billTypes);
       const rows = data.rows || data.items || [];
       const society = data.society || {};
       const summary = data.summary || {};
 
-      if (rows.length === 0 && (!summary.openingDebtors && !summary.closingReceivable)) {
-        HenuOsReportEngine.renderEmpty(container, 'No control account transactions found for the selected period.');
+      if (rows.length === 0) {
+        HenuOsReportEngine.renderEmpty(container, 'No member control account records found for the selected criteria.');
         if (kpiStrip) kpiStrip.style.display = 'none';
         return;
       }
 
       // Update KPI strip
       if (kpiStrip) {
-        document.getElementById('kpiOpening').textContent = HenuOsReportEngine.formatINR(data.openingDebtors || summary.openingDebtors || 0);
-        document.getElementById('kpiDemand').textContent = HenuOsReportEngine.formatINR(data.totalDebits || summary.totalMaintenanceRaised || 0);
-        document.getElementById('kpiCollections').textContent = HenuOsReportEngine.formatINR(data.totalCredits || summary.totalCollections || 0);
-        document.getElementById('kpiClosing').textContent = HenuOsReportEngine.formatINR(data.closingReceivable || summary.closingReceivable || 0);
+        document.getElementById('kpiOpening').textContent = HenuOsReportEngine.formatINR(summary.openingDebtors || 0);
+        document.getElementById('kpiDemand').textContent = HenuOsReportEngine.formatINR(summary.totalDemandRaised || 0);
+        document.getElementById('kpiCollections').textContent = HenuOsReportEngine.formatINR(summary.totalCollections || 0);
+        document.getElementById('kpiClosing').textContent = HenuOsReportEngine.formatINR(summary.closingReceivable || 0);
         kpiStrip.style.display = 'flex';
       }
 
@@ -76,9 +137,15 @@
       HenuOsReportEngine.applyDesignToDOM(activeDesign);
     } catch (err) {
       console.error('[Control Account] Error loading control account:', err);
-      HenuOsReportEngine.renderError(container, 'Unable to load member control account ledger from server.', () => loadControlAccount());
+      HenuOsReportEngine.renderError(container, 'Unable to load member control account from server.', () => loadControlAccount());
       if (kpiStrip) kpiStrip.style.display = 'none';
     }
+  }
+
+  function fmtNum(val) {
+    const num = Number(val || 0);
+    if (isNaN(num) || Math.abs(num) < 0.005) return '0.00';
+    return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   function renderControlAccountHTML(soc, data, rows, container) {
@@ -87,29 +154,42 @@
     const pan = soc.PANNumber || soc.pannumber || soc.pan || '';
     const addr = soc.Address || soc.address || '';
 
-    const opening = data.openingDebtors || data.summary?.openingDebtors || 0;
-    const closing = data.closingReceivable || data.summary?.closingReceivable || 0;
-    const totRaised = data.totalDebits || data.summary?.totalMaintenanceRaised || 0;
-    const totCol = data.totalCredits || data.summary?.totalCollections || 0;
-    const totAdj = data.summary?.totalAdjustments || 0;
+    const heads = Array.isArray(data.heads) ? data.heads : [];
+    const totals = data.totals || {};
+    const fromStr = data.fromDate ? HenuOsReportEngine.formatDate(data.fromDate) : '';
+    const toStr = data.toDate ? HenuOsReportEngine.formatDate(data.toDate) : '';
+    const btLabel = (data.billType && data.billType !== 'ALL') ? ` | Bill Type: ${data.billType}` : ' | All Bill Types';
+
+    const headThs = heads.map(h => `<th class="right" style="min-width:75px;">${HenuOsReportEngine.escapeHtml(h)}</th>`).join('');
 
     let trRows = '';
     rows.forEach(r => {
+      const unitLabel = r.flat || r.memberCode || '-';
+      const headMap = r.headAmounts || {};
+      const headTds = heads.map(h => {
+        const v = Number(headMap[h] || 0);
+        return `<td class="right">${v !== 0 ? fmtNum(v) : '0.00'}</td>`;
+      }).join('');
+
       trRows += `
         <tr>
-          <td class="center" style="width:35px;">${r.srNo || '-'}</td>
-          <td class="center" style="width:75px;">${HenuOsReportEngine.formatDate(r.postingDate || r.date)}</td>
-          <td class="center" style="font-weight:700; width:90px;">${HenuOsReportEngine.escapeHtml(r.voucher || r.voucherNo || '-')}</td>
-          <td>${HenuOsReportEngine.escapeHtml(r.transaction || r.particulars || r.monthName || '-')}</td>
-          <td class="right" style="width:105px; ${r.debit > 0 ? 'font-weight:700;' : 'color:#94a3b8;'}">${r.debit > 0 ? HenuOsReportEngine.formatINR(r.debit) : '-'}</td>
-          <td class="right" style="width:105px; ${r.credit > 0 ? 'font-weight:700; color:#15803d;' : 'color:#94a3b8;'}">${r.credit > 0 ? HenuOsReportEngine.formatINR(r.credit) : '-'}</td>
-          <td class="right" style="width:115px; font-weight:800; color:var(--ctrl-primary);">${HenuOsReportEngine.formatINR(r.runningBalance || 0)}</td>
+          <td style="white-space:nowrap; font-weight:700;">${HenuOsReportEngine.escapeHtml(unitLabel)}</td>
+          <td style="white-space:nowrap;">${HenuOsReportEngine.escapeHtml(r.memberName || '-')}</td>
+          <td class="right">${fmtNum(r.opening)}</td>
+          ${headTds}
+          <td class="right">${fmtNum(r.interest)}</td>
+          <td class="right" style="font-weight:700;">${fmtNum(r.debit)}</td>
+          <td class="right" style="font-weight:700; color:#15803d;">${fmtNum(r.credit)}</td>
+          <td class="right" style="font-weight:800; color:var(--ctrl-primary);">${fmtNum(r.balance)}</td>
         </tr>
       `;
     });
 
+    const totHeadMap = totals.headAmounts || {};
+    const totHeadTds = heads.map(h => `<td class="right">${fmtNum(totHeadMap[h] || 0)}</td>`).join('');
+
     container.innerHTML = `
-      <div class="ctrl-report-page">
+      <div class="ctrl-report-page" style="max-width:100%; width:100%;">
         <!-- Header -->
         <header class="ctrl-header">
           <div class="ctrl-soc-name">${HenuOsReportEngine.escapeHtml(socName)}</div>
@@ -122,72 +202,44 @@
 
         <!-- Title Bar -->
         <div class="ctrl-title-bar">
-          <div class="ctrl-doc-title">MEMBER CONTROL ACCOUNT LEDGER</div>
-          <div>Period: <strong>${data.fyLabel || 'Financial Year'}</strong></div>
+          <div class="ctrl-doc-title">MEMBER CONTROL ACCOUNT${HenuOsReportEngine.escapeHtml(btLabel)}</div>
+          <div>Period: <strong>${fromStr && toStr ? `${fromStr} to ${toStr}` : (data.fyLabel || 'Financial Year')}</strong></div>
         </div>
 
-        <!-- Opening Debtors Strip -->
-        <div class="ctrl-opening-box">
-          <div><strong style="color:var(--ctrl-primary);">Account Classification:</strong> Sundry Debtors (Member Receivables Control Account)</div>
-          <div>Opening Debtors Balance: <strong style="font-size:10pt; color:var(--ctrl-primary);">${HenuOsReportEngine.formatINR(opening)} Dr</strong></div>
-        </div>
-
-        <!-- Transactions Ledger Table -->
-        <table class="ctrl-table">
-          <thead>
-            <tr>
-              <th class="center">Sr</th>
-              <th class="center">Date</th>
-              <th class="center">Voucher Ref</th>
-              <th>Particulars / Monthly Summary</th>
-              <th class="right">Debit (Demand) (₹)</th>
-              <th class="right">Credit (Collected) (₹)</th>
-              <th class="right">Running Receivable (₹)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${trRows}
-            <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid var(--ctrl-primary);">
-              <td colspan="4" class="right">TOTAL TRANSACTIONS:</td>
-              <td class="right">${HenuOsReportEngine.formatINR(totRaised)}</td>
-              <td class="right" style="color:#15803d;">${HenuOsReportEngine.formatINR(totCol)}</td>
-              <td class="right" style="color:var(--ctrl-primary); font-size:9.5pt;">${HenuOsReportEngine.formatINR(closing)}</td>
-            </tr>
-          </tbody>
-        </table>
-
-        <!-- 6-Box Reconciliation Matrix -->
-        <div class="ctrl-recon-matrix">
-          <div class="ctrl-recon-item">
-            <div class="lbl">Opening Debtors</div>
-            <div class="val">${HenuOsReportEngine.formatINR(opening)}</div>
-          </div>
-          <div class="ctrl-recon-item">
-            <div class="lbl">Maintenance Raised (+)</div>
-            <div class="val">${HenuOsReportEngine.formatINR(totRaised)}</div>
-          </div>
-          <div class="ctrl-recon-item">
-            <div class="lbl">Total Collections (-)</div>
-            <div class="val" style="color:#15803d;">${HenuOsReportEngine.formatINR(totCol)}</div>
-          </div>
-          <div class="ctrl-recon-item">
-            <div class="lbl">Adjustments / Transfers</div>
-            <div class="val">${HenuOsReportEngine.formatINR(totAdj)}</div>
-          </div>
-          <div class="ctrl-recon-item">
-            <div class="lbl">Net Movement</div>
-            <div class="val">${HenuOsReportEngine.formatINR(totRaised - totCol)}</div>
-          </div>
-          <div class="ctrl-recon-item">
-            <div class="lbl">Closing Receivable</div>
-            <div class="val" style="color:var(--ctrl-primary);">${HenuOsReportEngine.formatINR(closing)}</div>
-          </div>
+        <!-- Head-Wise Control Matrix Table -->
+        <div style="overflow-x:auto; width:100%;">
+          <table class="ctrl-table" style="font-size:8pt;">
+            <thead>
+              <tr>
+                <th style="min-width:70px;">No.</th>
+                <th style="min-width:130px;">Member Name</th>
+                <th class="right" style="min-width:75px;">Opening</th>
+                ${headThs}
+                <th class="right" style="min-width:70px;">Interest</th>
+                <th class="right" style="min-width:75px;">Debit</th>
+                <th class="right" style="min-width:75px;">Credit</th>
+                <th class="right" style="min-width:80px;">Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${trRows}
+              <tr style="background:#e2e8f0; font-weight:800; border-top:2px solid var(--ctrl-primary); border-bottom:2px solid var(--ctrl-primary);">
+                <td colspan="2" class="right">Total</td>
+                <td class="right">${fmtNum(totals.opening)}</td>
+                ${totHeadTds}
+                <td class="right">${fmtNum(totals.interest)}</td>
+                <td class="right">${fmtNum(totals.debit)}</td>
+                <td class="right" style="color:#15803d;">${fmtNum(totals.credit)}</td>
+                <td class="right" style="color:var(--ctrl-primary);">${fmtNum(totals.balance)}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
 
         <!-- Footer -->
         <footer class="ctrl-footer">
           <div>Generated by HENU ERP on ${new Date().toLocaleString()}</div>
-          <div>Page 1 of 1</div>
+          <div>All figures in Indian Rupees (₹)</div>
         </footer>
       </div>
     `;

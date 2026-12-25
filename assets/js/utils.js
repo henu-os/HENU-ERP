@@ -1117,7 +1117,7 @@ var _masterAccountsList = [
   { accountId: 1005, accCode: 'INC-1005', accName: 'Non Occupancy Charges', accBSName: 'Non Occupancy Charges', mainGroup: 'Income', groupName: 'Maintenance & Service Charges', grpMainId: 3 },
   { accountId: 1006, accCode: 'INC-1006', accName: '4-Wheeler Parking Charges', accBSName: '4-Wheeler Parking Charges', mainGroup: 'Income', groupName: 'Maintenance & Service Charges', grpMainId: 3 },
   { accountId: 1007, accCode: 'INC-1007', accName: '2-Wheeler Parking Charges', accBSName: '2-Wheeler Parking Charges', mainGroup: 'Income', groupName: 'Maintenance & Service Charges', grpMainId: 3 },
-  { accountId: 1008, accCode: 'INC-1008', accName: 'Interest From Member', accBSName: 'Interest From Member', mainGroup: 'Income', groupName: 'Interest Received From', grpMainId: 3 },
+  { accountId: 1008, accCode: 'INC-1008', accName: 'Interest', accBSName: 'Interest', mainGroup: 'Income', groupName: 'Interest Received From', grpMainId: 3 },
   { accountId: 1009, accCode: 'INC-1009', accName: 'Bank SB A/c. Interest', accBSName: 'Bank SB A/c. Interest', mainGroup: 'Income', groupName: 'Interest Received From', grpMainId: 3 },
   { accountId: 1010, accCode: 'INC-1010', accName: 'Interest on FDR', accBSName: 'Interest on FDR', mainGroup: 'Income', groupName: 'Interest Received From', grpMainId: 3 },
   { accountId: 1011, accCode: 'INC-1011', accName: 'Bank Charges', accBSName: 'Bank Charges', mainGroup: 'Income', groupName: 'Interest Received From', grpMainId: 3 },
@@ -1210,8 +1210,8 @@ var _masterAccountsList = [
   { accountId: 4019, accCode: 'LIA-1019', accName: 'Prov. Income Tax', accBSName: 'Prov. Income Tax', mainGroup: 'Liability', groupName: 'Current Liabilities & Provisions', grpMainId: 2 },
   { accountId: 4020, accCode: 'LIA-1020', accName: 'Dues From Members', accBSName: 'Dues From Members', mainGroup: 'Liability', groupName: 'Dues from Members', grpMainId: 2 },
   { accountId: 4023, accCode: 'LIA-1023', accName: 'Output IGST', accBSName: 'Output IGST', mainGroup: 'Liability', groupName: 'OUTPUT GST', grpMainId: 2 },
-  { accountId: 4032, accCode: 'LIA-1032', accName: 'CGST 9%', accBSName: 'CGST 9%', mainGroup: 'Liability', groupName: 'Current Liabilities & Provisions', grpMainId: 2 },
-  { accountId: 4033, accCode: 'LIA-1033', accName: 'SGST 9%', accBSName: 'SGST 9%', mainGroup: 'Liability', groupName: 'Current Liabilities & Provisions', grpMainId: 2 },
+  { accountId: 4032, accCode: 'LIA-1032', accName: 'CGST 9%', accBSName: 'CGST 9%', mainGroup: 'Liability', groupName: 'OUTPUT GST', grpMainId: 2 },
+  { accountId: 4033, accCode: 'LIA-1033', accName: 'SGST 9%', accBSName: 'SGST 9%', mainGroup: 'Liability', groupName: 'OUTPUT GST', grpMainId: 2 },
   { accountId: 4999, accCode: 'LIA-1999', accName: 'INCOME & EXPENDITURE A/C', accBSName: 'INCOME & EXPENDITURE A/C', mainGroup: 'Liability', groupName: 'Income & Expenditure', grpMainId: 2 }
 ];
 

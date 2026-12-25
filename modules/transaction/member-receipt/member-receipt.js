@@ -2031,6 +2031,14 @@
       .trim();
   }
 
+  function parseNumericCell(val) {
+    if (val === null || val === undefined || val === '') return 0;
+    if (typeof val === 'number') return isNaN(val) ? 0 : val;
+    var cleaned = String(val).replace(/[₹$,\s]/g, '').replace(/^rs\.?/i, '').trim();
+    var num = parseFloat(cleaned);
+    return isNaN(num) ? 0 : num;
+  }
+
   function parseDateValue(val) {
     if (!val) return '';
     if (val instanceof Date) return formatReceiptDate(val);
@@ -2045,11 +2053,15 @@
     }
     if (/^\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}$/.test(str)) {
       var segs = str.split(/[\/\-\.]/);
-      var day = segs[0].padStart(2, '0');
-      var mon = segs[1].padStart(2, '0');
-      var yr  = segs[2];
+      var p1 = parseInt(segs[0], 10);
+      var p2 = parseInt(segs[1], 10);
+      var yr = segs[2];
       if (yr.length === 2) yr = '20' + yr;
-      return day + '-' + mon + '-' + yr;
+      // If second segment > 12 (e.g. US MM/DD/YYYY from Excel), swap day and month
+      if (p2 > 12 && p1 <= 12) {
+        return String(p2).padStart(2, '0') + '-' + String(p1).padStart(2, '0') + '-' + yr;
+      }
+      return String(p1).padStart(2, '0') + '-' + String(p2).padStart(2, '0') + '-' + yr;
     }
     return str;
   }
@@ -2107,7 +2119,9 @@
       toast('Active society not identified. Please select a society first.', false);
       return null;
     }
-    var meta = await fetchApiData('/api/member-receipts/template-meta?societyId=' + sid);
+    var fy = sessionStorage.getItem('activeFyCode') || localStorage.getItem('activeFyCode') || getFyLabel();
+    var metaUrl = '/api/member-receipts/template-meta?societyId=' + sid + (fy ? '&fyCode=' + encodeURIComponent(fy) : '');
+    var meta = await fetchApiData(metaUrl);
     if (meta && meta.success && meta.members && meta.members.length > 0) {
       meta.members = meta.members.map(function (m) {
         var wingStr = (m.wing || '').trim();
@@ -2152,13 +2166,22 @@
       };
     });
 
+    var depositEligible = (accounts || []).filter(function (a) {
+      var gName = (a.groupName || a.grpName || '').toLowerCase();
+      var mId = Number(a.grpMainId || a.mainGroup || 0);
+      var code = (a.accCode || '').toUpperCase();
+      var isCashBankGrp = gName.includes('cash & bank') || gName.includes('cash and bank') ||
+                          gName.includes('bank accounts') || gName.includes('cash in hand') || gName.includes('cash-in-hand');
+      return (mId === 1 && isCashBankGrp) || code === 'ASS-1001' || code === 'ASS-1002' || code === 'ASS-1003';
+    });
+
     return {
       success: true,
       billTypes: (billTypes && billTypes.length > 0) ? billTypes.map(function (bt) { return { billTypeId: bt.billTypeId || bt.id, billTypeName: bt.billTypeName || bt.name }; }) : [{ billTypeId: 1, billTypeName: 'Maintenance' }, { billTypeId: 2, billTypeName: 'Major Repair' }],
       members: fallbackMembers,
-      cashAccounts: (accounts || []).filter(function (a) { return (a.accCode === 'ASS-1001' || (a.accName || '').toLowerCase().includes('cash')); }),
-      bankAccounts: (accounts || []).filter(function (a) { return !(a.accCode === 'ASS-1001' || (a.accName || '').toLowerCase().includes('cash')); }),
-      allDepositAccounts: accounts || [],
+      cashAccounts: depositEligible.filter(function (a) { return (a.accCode === 'ASS-1001' || (a.accName || '').toLowerCase().includes('cash')); }),
+      bankAccounts: depositEligible.filter(function (a) { return !(a.accCode === 'ASS-1001' || (a.accName || '').toLowerCase().includes('cash')); }),
+      allDepositAccounts: depositEligible,
       transactionTypes: ['Cheque', 'NEFT', 'UPI', 'IMPS', 'IB [Internal Bank Transfer]', 'RTGS', 'Cash'],
       allocationModes: ['AUTO', 'MANUAL']
     };
@@ -2196,6 +2219,9 @@
 
     var todayStr = formatReceiptDate(new Date());
     var defaultBType = (activeBillType && activeBillType !== 'ALL') ? activeBillType : (meta.billTypes[0] ? meta.billTypes[0].billTypeName : 'Maintenance');
+    var matchedBTypeObj = (meta.billTypes || []).find(function (b) { return (b.billTypeName || '').toLowerCase() === String(defaultBType).toLowerCase(); });
+    var priorityOrder = (matchedBTypeObj && matchedBTypeObj.interestPriority) ? matchedBTypeObj.interestPriority : 'Interest First';
+    var isPrincipalFirst = priorityOrder.toLowerCase() === 'principal first';
     var defaultBankAcc = (meta.bankAccounts && meta.bankAccounts[0]) ? meta.bankAccounts[0].label : (meta.allDepositAccounts[0] ? meta.allDepositAccounts[0].label : '[ASS-1001] Cash in Hand');
     var memberRowsCount = (meta.members || []).length;
     var listMax = memberRowsCount + 1;
@@ -2228,14 +2254,26 @@
         var fMemName = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$C$2:$C$' + listMax + ', ' + matchC + '), "' + (m.memName || '').replace(/"/g, '""') + '"))';
         var fFlat = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$D$2:$D$' + listMax + ', ' + matchC + '), "' + (m.flatNo || '').replace(/"/g, '""') + '"))';
         var fAmt = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$J$2:$J$' + listMax + ', ' + matchC + '), ' + (m.netDue || 0) + '))';
+        var fPrinLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$K$2:$K$' + listMax + ', ' + matchC + '), 0))';
         var fIntLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$L$2:$L$' + listMax + ', ' + matchC + '), 0))';
-        var fInt = 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0), 0)';
-        var fPrin = 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0), 0)';
+        var fInt = isPrincipalFirst
+          ? 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - N' + excelRowNum + '), 0), 0)'
+          : 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0), 0)';
+        var fPrin = isPrincipalFirst
+          ? 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fPrinLookup + ')), 0), 0)'
+          : 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0), 0)';
 
         var mNet = m.netDue || 0;
+        var mPrinDue = m.principalDue || 0;
         var mIntDue = m.interestDue || 0;
-        var initInt = (mNet > 0 && mIntDue > 0) ? Math.min(mNet, mIntDue) : 0;
-        var initPrin = Math.max(0, mNet - initInt);
+        var initInt = 0, initPrin = 0;
+        if (isPrincipalFirst) {
+          initPrin = (mNet > 0 && mPrinDue > 0) ? Math.min(mNet, mPrinDue) : 0;
+          initInt = Math.max(0, mNet - initPrin);
+        } else {
+          initInt = (mNet > 0 && mIntDue > 0) ? Math.min(mNet, mIntDue) : 0;
+          initPrin = Math.max(0, mNet - initInt);
+        }
 
         wsData.push([
           todayStr, // Receipt Date (DD-MM-YYYY) [Optional]
@@ -2266,9 +2304,14 @@
         var fMemName = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$C$2:$C$' + listMax + ', ' + matchC + '), ""))';
         var fFlat = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$D$2:$D$' + listMax + ', ' + matchC + '), ""))';
         var fAmt = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$J$2:$J$' + listMax + ', ' + matchC + '), 0))';
+        var fPrinLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$K$2:$K$' + listMax + ', ' + matchC + '), 0))';
         var fIntLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$L$2:$L$' + listMax + ', ' + matchC + '), 0))';
-        var fInt = 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0), 0)';
-        var fPrin = 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0), 0)';
+        var fInt = isPrincipalFirst
+          ? 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - N' + excelRowNum + '), 0), 0)'
+          : 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0), 0)';
+        var fPrin = isPrincipalFirst
+          ? 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fPrinLookup + ')), 0), 0)'
+          : 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0), 0)';
 
         wsData.push([
           '', // Receipt Date (blank = today)
@@ -2486,8 +2529,27 @@
       toast('Active society not identified. Please select a society first.', false);
       return;
     }
-    var res = await fetchApiData('/api/member-receipts/export-data?societyId=' + sid);
+    var fy = sessionStorage.getItem('activeFyCode') || localStorage.getItem('activeFyCode') || getFyLabel();
+    var exportUrl = '/api/member-receipts/export-data?societyId=' + sid + (fy ? '&fyCode=' + encodeURIComponent(fy) : '');
+    if (activeBillType && activeBillType !== 'ALL') {
+      exportUrl += '&billType=' + encodeURIComponent(activeBillType);
+    }
+    var res = await fetchApiData(exportUrl);
     var exportRows = (res && res.data && Array.isArray(res.data)) ? res.data : (Array.isArray(res) ? res : []);
+
+    var fRcpt = (document.getElementById('flt-rcptno') && document.getElementById('flt-rcptno').value || '').trim().toLowerCase();
+    var fMem  = (document.getElementById('flt-member') && document.getElementById('flt-member').value || '').trim().toLowerCase();
+    var fChq  = (document.getElementById('flt-chqno')  && document.getElementById('flt-chqno').value  || '').trim().toLowerCase();
+    if (fRcpt || fMem || fChq) {
+      exportRows = exportRows.filter(function (r) {
+        if (fRcpt && String(r.receiptNo || '').toLowerCase().indexOf(fRcpt) === -1) return false;
+        if (fMem  && String(r.memberName || '').toLowerCase().indexOf(fMem) === -1 &&
+                     String(r.memberCode || '').toLowerCase().indexOf(fMem) === -1 &&
+                     String(r.wingFlat || '').toLowerCase().indexOf(fMem) === -1) return false;
+        if (fChq  && String(r.chqNo || '').toLowerCase().indexOf(fChq) === -1) return false;
+        return true;
+      });
+    }
 
     if (exportRows.length === 0) {
       toast('No receipts found to export.', false);
@@ -2762,28 +2824,59 @@
 
     var tbody = document.getElementById('mr-import-preview-tbody');
     if (tbody) tbody.innerHTML = '';
+    var statusEl = document.getElementById('mr-import-status-msg');
+    if (statusEl) {
+      statusEl.style.display = 'none';
+      statusEl.textContent = '';
+    }
     currentValidatedReceiptRows = [];
   };
 
+  function setImportStatusMsg(msg, isError) {
+    var el = document.getElementById('mr-import-status-msg');
+    if (!el) return;
+    if (!msg) {
+      el.style.display = 'none';
+      el.textContent = '';
+      return;
+    }
+    el.style.display = 'block';
+    el.style.background = isError ? '#fee2e2' : '#e0f2fe';
+    el.style.color = isError ? '#b91c1c' : '#0369a1';
+    el.style.border = isError ? '1px solid #fecaca' : '1px solid #bae6fd';
+    el.textContent = msg;
+  }
+
   window.handleReceiptImportFileSelected = function (inp) {
     if (!inp || !inp.files || !inp.files[0]) return;
-    handleReceiptImportFile(inp.files[0]);
+    var file = inp.files[0];
+    handleReceiptImportFile(file, function () {
+      try { inp.value = ''; } catch (e) {}
+    });
   };
 
-  async function handleReceiptImportFile(file) {
+  async function handleReceiptImportFile(file, onReadStarted) {
     if (!file) return;
 
+    setImportStatusMsg('Reading "' + file.name + '" and validating rows...', false);
     var fnameEl = document.getElementById('mr-import-filename');
     if (fnameEl) fnameEl.textContent = file.name;
 
     var reader = new FileReader();
+    reader.onerror = function () {
+      if (onReadStarted) onReadStarted();
+      var msg = 'Could not read the selected file.';
+      setImportStatusMsg(msg, true);
+      toast(msg, false);
+    };
     reader.onload = async function (e) {
+      if (onReadStarted) onReadStarted();
       try {
         var rawData = e.target.result;
         var allRows = [];
 
         if (typeof XLSX !== 'undefined') {
-          var wb = XLSX.read(rawData, { type: 'array', cellDates: true, raw: false });
+          var wb = XLSX.read(rawData, { type: 'array', cellDates: true, raw: false, dateNF: 'dd-mm-yyyy' });
           var sheetName = wb.SheetNames[0];
           allRows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
         } else {
@@ -2794,7 +2887,9 @@
         }
 
         if (!allRows || allRows.length < 2) {
-          toast('The uploaded file does not contain enough data rows.', false);
+          var msgEmpty = 'The uploaded file does not contain enough data rows.';
+          setImportStatusMsg(msgEmpty, true);
+          toast(msgEmpty, false);
           return;
         }
 
@@ -2853,29 +2948,29 @@
           if (firstCell.startsWith('TOTAL')) continue;
 
           var rcptNo   = String(getColVal(row, ['receiptno', 'rcptno', 'voucherno', 'receiptnum'])).trim();
-          var rcptDate = parseDateValue(getColVal(row, ['receiptdate', 'date', 'rcptdate', 'voucherdate', 'receiptdateddmmyyyyoptional', 'receiptdateoptional']));
+          var rcptDate = parseDateValue(getColVal(row, ['receiptdate', 'date', 'rcptdate', 'voucherdate', 'receiptdateddmmyyyy', 'receiptdateddmmyyyyoptional', 'receiptdateoptional']));
           var bType    = String(getColVal(row, ['billtype', 'billtypename', 'type'])).trim();
           var mCode    = String(getColVal(row, ['membercode', 'memcode', 'code'])).trim();
           var mName    = String(getColVal(row, ['membername', 'member', 'person', 'personname', 'memname'])).trim();
           var wFlat    = String(getColVal(row, ['flatno', 'flat', 'wingflat', 'unitno', 'unit'])).trim();
           var debType  = String(getColVal(row, ['debitaccounttype', 'debittype', 'debitaccount', 'accounttype'])).trim();
           var depAcc   = String(getColVal(row, ['deposittoaccount', 'depositaccount', 'bankcashaccount', 'account'])).trim();
-          var txnType  = String(getColVal(row, ['paymentmode', 'transactiontype', 'mode', 'paymode'])).trim();
+          var txnType  = String(getColVal(row, ['paymentmode', 'transactiontype', 'paymode', 'mode'])).trim();
           var chqNo    = String(getColVal(row, ['chequerefno', 'chequeno', 'chqno', 'refno', 'instrumentno'])).trim();
           var chqDate  = parseDateValue(getColVal(row, ['chequedate', 'chqdate', 'instrumentdate']));
           var bankName = String(getColVal(row, ['drawnonbank', 'bankname', 'drawnon', 'bank'])).trim();
           
           var rawAmt   = getColVal(row, ['receivedamount', 'amount', 'receivedamt', 'rcptamount', 'amt']);
-          var amtNum   = parseFloat(String(rawAmt).replace(/,/g, '')) || 0;
+          var amtNum   = parseNumericCell(rawAmt);
 
-          var allocMode = String(getColVal(row, ['allocationmode', 'mode'])).trim().toUpperCase();
+          var allocMode = String(getColVal(row, ['allocationmode', 'allocmode'])).trim().toUpperCase();
           if (!allocMode) allocMode = 'AUTO';
 
           var rawPrin  = getColVal(row, ['principalamount', 'principal', 'prinamt']);
-          var prinNum  = rawPrin !== '' ? (parseFloat(String(rawPrin).replace(/,/g, '')) || 0) : null;
+          var prinNum  = rawPrin !== '' ? parseNumericCell(rawPrin) : null;
 
           var rawInt   = getColVal(row, ['interestamount', 'interest', 'intamt']);
-          var intNum   = rawInt !== '' ? (parseFloat(String(rawInt).replace(/,/g, '')) || 0) : null;
+          var intNum   = rawInt !== '' ? parseNumericCell(rawInt) : null;
 
           var agstBill = String(getColVal(row, ['againstbillinvoiceno', 'againstbillno', 'againstbill', 'billno', 'invoiceno'])).trim();
           var part1    = String(getColVal(row, ['particulars1narration', 'particulars1', 'particular1', 'narration'])).trim();
@@ -2909,32 +3004,46 @@
         }
 
         if (parsedRows.length === 0) {
-          toast('No valid receipt data rows found in the uploaded file.', false);
+          var msgNoRows = 'No receipt rows found in "' + file.name + '". Please fill in at least one row with Member Code, Member Name, or Flat No.';
+          setImportStatusMsg(msgNoRows, true);
+          toast(msgNoRows, false);
           return;
         }
 
         // Validate via backend
-        var sid = getActiveSocietyId();
-        var fyid = getFyId();
+        var sid = parseInt(getActiveSocietyId(), 10) || 0;
+        if (!sid) {
+          var msgSoc = 'Active society not identified. Please select a society first.';
+          setImportStatusMsg(msgSoc, true);
+          toast(msgSoc, false);
+          return;
+        }
+        var fyid = parseInt(getFyId(), 10) || 1;
+        var fy = sessionStorage.getItem('activeFyCode') || localStorage.getItem('activeFyCode') || getFyLabel();
         var baseHost = getApiBaseHost();
         var resp = await fetch(baseHost + '/api/member-receipts/validate-bulk', {
           method: 'POST',
           headers: getAuthHeaders(),
-          body: JSON.stringify({ societyId: parseInt(sid), fyId: parseInt(fyid), rows: parsedRows })
+          body: JSON.stringify({ societyId: sid, fyId: fyid, fyCode: fy, rows: parsedRows })
         });
 
         if (!resp.ok) {
           var errJson = await resp.json().catch(function () { return {}; });
-          toast(errJson.message || 'Validation request failed with status ' + resp.status, false);
+          var errMsg = errJson.message || 'Validation request failed with status ' + resp.status;
+          setImportStatusMsg(errMsg, true);
+          toast(errMsg, false);
+          if (fnameEl) fnameEl.innerHTML = '<span style="color:#dc2626;font-weight:700;">' + escHtml(errMsg) + '</span>';
           return;
         }
 
+        setImportStatusMsg('', false);
         var valResult = await resp.json();
         currentValidatedReceiptRows = valResult.rows || [];
         renderValidationPreview(valResult);
 
       } catch (err) {
         console.error('File import error:', err);
+        setImportStatusMsg('Error processing file: ' + err.message, true);
         toast('Error processing file: ' + err.message, false);
       }
     };
@@ -3040,13 +3149,18 @@
     }
 
     try {
-      var sid = getActiveSocietyId();
-      var fyid = getFyId();
+      var sid = parseInt(getActiveSocietyId(), 10) || 0;
+      if (!sid) {
+        toast('Active society not identified. Please select a society first.', false);
+        return;
+      }
+      var fyid = parseInt(getFyId(), 10) || 1;
+      var fy = sessionStorage.getItem('activeFyCode') || localStorage.getItem('activeFyCode') || getFyLabel();
       var baseHost = getApiBaseHost();
       var resp = await fetch(baseHost + '/api/member-receipts/bulk-import', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ societyId: parseInt(sid), fyId: parseInt(fyid), rows: validRows })
+        body: JSON.stringify({ societyId: sid, fyId: fyid, fyCode: fy, rows: validRows })
       });
 
       var resJson = await resp.json();

@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
@@ -57,6 +58,7 @@ namespace JeevikaERP.Controllers
                 var opBalByUid = LoadOpBalancesByMemberUid(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_LIST");
                 EnsurePropertyUnitColumns(conn);
+                var socArea = ReadSocietyAreaConfig(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT m.MemberId, m.MemberUid, m.UnitId, m.MemberCode, m.MemberName, m.Email, m.Mobile,
@@ -65,7 +67,10 @@ namespace JeevikaERP.Controllers
                            COALESCE(u.Wing, '') AS UnitWing, COALESCE(u.Building, '') AS UnitBuilding,
                            COALESCE(u.Floor, '') AS UnitFloor, COALESCE(u.UnitNo, '') AS UnitNo,
                            COALESCE(u.UnitType, '') AS UnitType, COALESCE(u.FlatType, '') AS UnitFlatType,
-                           COALESCE(u.AreaSqFt, 0) AS UnitAreaSqFt
+                           COALESCE(u.AreaSqFt, 0) AS UnitAreaSqFt,
+                           COALESCE(u.AreaType, '') AS UnitAreaType,
+                           COALESCE(u.AreaCategory, '') AS UnitAreaCategory,
+                           COALESCE(u.AreaUnit, '') AS UnitAreaUnit
                     FROM SocMember m
                     LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
                     WHERE m.IsDeleted = 0
@@ -79,7 +84,7 @@ namespace JeevikaERP.Controllers
                 {
                     var uid = r.IsDBNull(1) ? "" : r.GetString(1);
                     opBalByUid.TryGetValue(uid, out var opMap);
-                    list.Add(MapMember(r, societyId, opMap));
+                    list.Add(MapMember(r, societyId, opMap, socArea));
                 }
 
                 return Ok(new { success = true, data = list, count = list.Count });
@@ -101,6 +106,7 @@ namespace JeevikaERP.Controllers
                 var opBalByUid = LoadOpBalancesByMemberUid(mgr, societyId, fyCode);
                 using var conn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MEMBER_GET");
                 EnsurePropertyUnitColumns(conn);
+                var socArea = ReadSocietyAreaConfig(conn);
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     SELECT m.MemberId, m.MemberUid, m.UnitId, m.MemberCode, m.MemberName, m.Email, m.Mobile,
@@ -109,7 +115,10 @@ namespace JeevikaERP.Controllers
                            COALESCE(u.Wing, '') AS UnitWing, COALESCE(u.Building, '') AS UnitBuilding,
                            COALESCE(u.Floor, '') AS UnitFloor, COALESCE(u.UnitNo, '') AS UnitNo,
                            COALESCE(u.UnitType, '') AS UnitType, COALESCE(u.FlatType, '') AS UnitFlatType,
-                           COALESCE(u.AreaSqFt, 0) AS UnitAreaSqFt
+                           COALESCE(u.AreaSqFt, 0) AS UnitAreaSqFt,
+                           COALESCE(u.AreaType, '') AS UnitAreaType,
+                           COALESCE(u.AreaCategory, '') AS UnitAreaCategory,
+                           COALESCE(u.AreaUnit, '') AS UnitAreaUnit
                     FROM SocMember m
                     LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
                     WHERE m.MemberId = @id
@@ -124,7 +133,7 @@ namespace JeevikaERP.Controllers
 
                 var uid = r.IsDBNull(1) ? "" : r.GetString(1);
                 opBalByUid.TryGetValue(uid, out var opMap);
-                return Ok(new { success = true, data = MapMember(r, societyId, opMap) });
+                return Ok(new { success = true, data = MapMember(r, societyId, opMap, socArea) });
             }
             catch (Exception ex)
             {
@@ -150,6 +159,10 @@ namespace JeevikaERP.Controllers
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, model.SocietyId, "MEMBER_CREATE"))
                 {
                     EnsurePropertyUnitColumns(conn);
+                    var socArea = ReadSocietyAreaConfig(conn);
+                    if (string.IsNullOrWhiteSpace(model.AreaType)) model.AreaType = socArea.AreaType;
+                    if (string.IsNullOrWhiteSpace(model.AreaCategory)) model.AreaCategory = socArea.AreaCategory;
+                    if (string.IsNullOrWhiteSpace(model.AreaUnit)) model.AreaUnit = socArea.AreaUnit;
                     int? unitId = UpsertPropertyUnit(conn, null, model, code);
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
@@ -204,6 +217,10 @@ namespace JeevikaERP.Controllers
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, model.SocietyId, "MEMBER_UPDATE"))
                 {
                     EnsurePropertyUnitColumns(conn);
+                    var socArea = ReadSocietyAreaConfig(conn);
+                    if (string.IsNullOrWhiteSpace(model.AreaType)) model.AreaType = socArea.AreaType;
+                    if (string.IsNullOrWhiteSpace(model.AreaCategory)) model.AreaCategory = socArea.AreaCategory;
+                    if (string.IsNullOrWhiteSpace(model.AreaUnit)) model.AreaUnit = socArea.AreaUnit;
                     int? existingUnitId = null;
                     string existingCode = "";
                     using (var getU = conn.CreateCommand())
@@ -685,6 +702,7 @@ namespace JeevikaERP.Controllers
                 using (var conn = SqliteScopeHelper.OpenSociety(mgr, req.SocietyId, "MEMBER_BULK_IMPORT"))
                 {
                     EnsurePropertyUnitColumns(conn);
+                    var socArea = ReadSocietyAreaConfig(conn);
                     var existingCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     using (var ec = conn.CreateCommand())
                     {
@@ -739,6 +757,9 @@ namespace JeevikaERP.Controllers
                             FlatType = m.FlatType,
                             Building = m.Building,
                             AreaSqft = m.AreaValue ?? 0m,
+                            AreaType = !string.IsNullOrWhiteSpace(m.AreaType) ? m.AreaType.Trim() : socArea.AreaType,
+                            AreaCategory = !string.IsNullOrWhiteSpace(m.AreaCategory) ? m.AreaCategory.Trim() : socArea.AreaCategory,
+                            AreaUnit = !string.IsNullOrWhiteSpace(m.AreaUnit) ? m.AreaUnit.Trim() : socArea.AreaUnit,
                             OpPrincipal = m.OpPrincipal ?? 0m,
                             OpInterest = m.OpInterest ?? 0m,
                             OpBalances = opDict
@@ -794,7 +815,39 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        private static object MapMember(SqliteDataReader r, int societyId, Dictionary<string, MemberOpBalItemDto>? opBalances = null)
+        private static (string AreaType, string AreaCategory, string AreaUnit) ReadSocietyAreaConfig(SqliteConnection conn)
+        {
+            string areaType = "", areaCategory = "", areaUnit = "Sq.Ft";
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT DocumentRefsJson
+                    FROM SocietyInfo
+                    WHERE COALESCE(IsDeleted, 0) = 0 AND COALESCE(IsActive, 1) = 1
+                    ORDER BY SocietyId ASC
+                    LIMIT 1;";
+                var raw = cmd.ExecuteScalar()?.ToString();
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("AreaType", out var at) || root.TryGetProperty("areaType", out at))
+                        areaType = at.GetString()?.Trim() ?? "";
+                    if (root.TryGetProperty("AreaCategory", out var ac) || root.TryGetProperty("areaCategory", out ac))
+                        areaCategory = ac.GetString()?.Trim() ?? "";
+                    if (root.TryGetProperty("AreaUnit", out var au) || root.TryGetProperty("areaUnit", out au))
+                    {
+                        var u = au.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(u)) areaUnit = u;
+                    }
+                }
+            }
+            catch { }
+            return (areaType, areaCategory, areaUnit);
+        }
+
+        private static object MapMember(SqliteDataReader r, int societyId, Dictionary<string, MemberOpBalItemDto>? opBalances = null, (string AreaType, string AreaCategory, string AreaUnit)? socArea = null)
         {
             string S(string col)
             {
@@ -837,6 +890,13 @@ namespace JeevikaERP.Controllers
                     }
                 }
             }
+            var unitAreaType = S("UnitAreaType");
+            var unitAreaCat = S("UnitAreaCategory");
+            var unitAreaUnit = S("UnitAreaUnit");
+            var resolvedAreaType = !string.IsNullOrWhiteSpace(unitAreaType) ? unitAreaType : (socArea?.AreaType ?? "");
+            var resolvedAreaCat = !string.IsNullOrWhiteSpace(unitAreaCat) ? unitAreaCat : (socArea?.AreaCategory ?? "");
+            var resolvedAreaUnit = !string.IsNullOrWhiteSpace(unitAreaUnit) ? unitAreaUnit : (!string.IsNullOrWhiteSpace(socArea?.AreaUnit) ? socArea!.Value.AreaUnit : "Sq.Ft");
+
             return new
             {
                 memberId = id,
@@ -853,6 +913,9 @@ namespace JeevikaERP.Controllers
                 flatType = S("UnitFlatType"),
                 areaSqft = D("UnitAreaSqFt"),
                 sqft = D("UnitAreaSqFt"),
+                areaType = resolvedAreaType,
+                areaCategory = resolvedAreaCat,
+                areaUnit = resolvedAreaUnit,
                 opPrincipal = mainPrin,
                 opInterest = mainInt,
                 opBalances = opBalances ?? new Dictionary<string, MemberOpBalItemDto>(StringComparer.OrdinalIgnoreCase),
@@ -876,7 +939,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                bool hasFlatType = false;
+                var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 using (var pragma = conn.CreateCommand())
                 {
                     pragma.CommandText = "PRAGMA table_info(SocPropertyUnit);";
@@ -884,18 +947,17 @@ namespace JeevikaERP.Controllers
                     while (r.Read())
                     {
                         var col = r.IsDBNull(1) ? "" : r.GetString(1);
-                        if (string.Equals(col, "FlatType", StringComparison.OrdinalIgnoreCase))
-                        {
-                            hasFlatType = true;
-                            break;
-                        }
+                        if (!string.IsNullOrWhiteSpace(col)) existing.Add(col);
                     }
                 }
-                if (!hasFlatType)
+                foreach (var col in new[] { "FlatType", "AreaType", "AreaCategory", "AreaUnit" })
                 {
-                    using var alt = conn.CreateCommand();
-                    alt.CommandText = "ALTER TABLE SocPropertyUnit ADD COLUMN FlatType TEXT;";
-                    alt.ExecuteNonQuery();
+                    if (!existing.Contains(col))
+                    {
+                        using var alt = conn.CreateCommand();
+                        alt.CommandText = $"ALTER TABLE SocPropertyUnit ADD COLUMN {col} TEXT;";
+                        alt.ExecuteNonQuery();
+                    }
                 }
             }
             catch { }
@@ -914,6 +976,9 @@ namespace JeevikaERP.Controllers
             var unitType = string.IsNullOrWhiteSpace(model.UnitType) ? "Residential" : model.UnitType.Trim();
             var flatType = (model.FlatType ?? "").Trim();
             var area = model.AreaSqft;
+            var areaType = (model.AreaType ?? "").Trim();
+            var areaCat = (model.AreaCategory ?? "").Trim();
+            var areaUnit = (model.AreaUnit ?? "").Trim();
 
             if (existingUnitId.HasValue && existingUnitId.Value > 0)
             {
@@ -927,6 +992,9 @@ namespace JeevikaERP.Controllers
                         UnitType = @utype,
                         FlatType = @ftype,
                         AreaSqFt = @area,
+                        AreaType = COALESCE(NULLIF(@atype, ''), AreaType),
+                        AreaCategory = COALESCE(NULLIF(@acat, ''), AreaCategory),
+                        AreaUnit = COALESCE(NULLIF(@aunit, ''), AreaUnit),
                         ShareCount = @shares,
                         UpdatedAtUtc = datetime('now')
                     WHERE UnitId = @uid;";
@@ -937,6 +1005,9 @@ namespace JeevikaERP.Controllers
                 upd.Parameters.AddWithValue("@utype", unitType);
                 upd.Parameters.AddWithValue("@ftype", string.IsNullOrEmpty(flatType) ? (object)DBNull.Value : flatType);
                 upd.Parameters.AddWithValue("@area", area);
+                upd.Parameters.AddWithValue("@atype", areaType);
+                upd.Parameters.AddWithValue("@acat", areaCat);
+                upd.Parameters.AddWithValue("@aunit", areaUnit);
                 upd.Parameters.AddWithValue("@shares", model.Shares);
                 upd.Parameters.AddWithValue("@uid", existingUnitId.Value);
                 upd.ExecuteNonQuery();
@@ -960,9 +1031,9 @@ namespace JeevikaERP.Controllers
             {
                 ins.CommandText = @"
                     INSERT INTO SocPropertyUnit
-                        (UnitUid, Wing, Building, Floor, UnitNo, UnitType, FlatType, AreaSqFt, ShareCount, IsActive, UpdatedAtUtc)
+                        (UnitUid, Wing, Building, Floor, UnitNo, UnitType, FlatType, AreaSqFt, AreaType, AreaCategory, AreaUnit, ShareCount, IsActive, UpdatedAtUtc)
                     VALUES
-                        (@uuid, @wing, @bldg, @floor, @unitNo, @utype, @ftype, @area, @shares, 1, datetime('now'));
+                        (@uuid, @wing, @bldg, @floor, @unitNo, @utype, @ftype, @area, @atype, @acat, @aunit, @shares, 1, datetime('now'));
                     SELECT last_insert_rowid();";
                 ins.Parameters.AddWithValue("@uuid", Guid.NewGuid().ToString("D"));
                 ins.Parameters.AddWithValue("@wing", string.IsNullOrEmpty(wing) ? (object)DBNull.Value : wing);
@@ -972,6 +1043,9 @@ namespace JeevikaERP.Controllers
                 ins.Parameters.AddWithValue("@utype", unitType);
                 ins.Parameters.AddWithValue("@ftype", string.IsNullOrEmpty(flatType) ? (object)DBNull.Value : flatType);
                 ins.Parameters.AddWithValue("@area", area);
+                ins.Parameters.AddWithValue("@atype", string.IsNullOrEmpty(areaType) ? (object)DBNull.Value : areaType);
+                ins.Parameters.AddWithValue("@acat", string.IsNullOrEmpty(areaCat) ? (object)DBNull.Value : areaCat);
+                ins.Parameters.AddWithValue("@aunit", string.IsNullOrEmpty(areaUnit) ? (object)DBNull.Value : areaUnit);
                 ins.Parameters.AddWithValue("@shares", model.Shares);
                 return Convert.ToInt32(ins.ExecuteScalar());
             }
@@ -1240,6 +1314,8 @@ namespace JeevikaERP.Controllers
         public string? PANNo { get; set; }
         public decimal? AreaValue { get; set; }
         public string? AreaType { get; set; }
+        public string? AreaCategory { get; set; }
+        public string? AreaUnit { get; set; }
         public string? ContactNo { get; set; }
         public string? ContactNo2 { get; set; }
         public string? Email { get; set; }

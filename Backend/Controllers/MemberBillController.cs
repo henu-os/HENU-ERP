@@ -1195,7 +1195,14 @@ namespace JeevikaERP.Controllers
                             {
                                 var hName = head.name;
                                 var hCode = head.code;
-                                if (hName.Equals("Interest", StringComparison.OrdinalIgnoreCase) || hCode.Equals("INC-1008", StringComparison.OrdinalIgnoreCase)) continue;
+                                if (hName.Equals("Interest", StringComparison.OrdinalIgnoreCase) ||
+                                    hName.Equals("Interest From Member", StringComparison.OrdinalIgnoreCase) ||
+                                    hCode.Equals("INC-1008", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    decimal intVal = userAmounts.TryGetValue(hCode, out var ic) ? ic : (userAmounts.TryGetValue(hName, out var iname) ? iname : 0m);
+                                    if (intVal > 0) interest = intVal;
+                                    continue;
+                                }
                                 if (hName.Equals("CGST", StringComparison.OrdinalIgnoreCase) || hName.Equals("SGST", StringComparison.OrdinalIgnoreCase) ||
                                     hName.Equals("Principal", StringComparison.OrdinalIgnoreCase) || hName.Equals("Total Heads", StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -1236,6 +1243,12 @@ namespace JeevikaERP.Controllers
                     if (principal <= 0 && m.OpPrin > 0) principal = m.OpPrin;
                     if (principal <= 0) continue;
 
+                    if (interest <= 0 && userAmounts != null)
+                    {
+                        decimal fallbackInt = userAmounts.TryGetValue("INC-1008", out var iByC) ? iByC : (userAmounts.TryGetValue("Interest", out var iByN) ? iByN : 0m);
+                        if (fallbackInt > 0) interest = fallbackInt;
+                    }
+
                     principal = Math.Round(principal, 0, MidpointRounding.AwayFromZero);
                     interest = Math.Round(interest, 0, MidpointRounding.AwayFromZero);
 
@@ -1270,10 +1283,10 @@ namespace JeevikaERP.Controllers
                         insCmd.CommandText = @"
                             INSERT INTO SocMemberBill
                                 (BillUid, SocietyId, FYId, BillNo, MemberId, MemberUid, BillTypeId, BillType, Period, Particular1, Particular2,
-                                 BillDate, DueDate, PrincipalAmount, SubTotal, InterestAmount, TotalAmount, PaidAmount, BalanceAmount, Status, IsDeleted, CreatedAt)
+                                 BillDate, DueDate, PrincipalAmount, SubTotal, InterestAmount, TaxAmount, TotalAmount, PaidAmount, BalanceAmount, Status, IsDeleted, CreatedAt)
                             VALUES
                                 (@buid, @sid, @fyid, @bno, @mid, @muid, @btid, @btype, @period, @p1, '',
-                                 @bdate, @ddate, @prin, @prin, @interest, @total, 0, @total, 'Unpaid', 0, datetime('now'))
+                                 @bdate, @ddate, @prin, @prin, @interest, @tax, @total, 0, @total, 'Unpaid', 0, datetime('now'))
                             ON CONFLICT (SocietyId, FYId, BillNo) DO UPDATE
                             SET MemberId        = excluded.MemberId,
                                 MemberUid       = excluded.MemberUid,
@@ -1286,6 +1299,7 @@ namespace JeevikaERP.Controllers
                                 PrincipalAmount = excluded.PrincipalAmount,
                                 SubTotal        = excluded.SubTotal,
                                 InterestAmount  = excluded.InterestAmount,
+                                TaxAmount       = excluded.TaxAmount,
                                 TotalAmount     = excluded.TotalAmount,
                                 BalanceAmount   = CASE WHEN UPPER(COALESCE(SocMemberBill.Status, '')) = 'DELETED' THEN excluded.TotalAmount ELSE excluded.TotalAmount - SocMemberBill.PaidAmount END,
                                 PaidAmount      = CASE WHEN UPPER(COALESCE(SocMemberBill.Status, '')) = 'DELETED' THEN 0 ELSE SocMemberBill.PaidAmount END,
@@ -1306,6 +1320,7 @@ namespace JeevikaERP.Controllers
                         insCmd.Parameters.AddWithValue("@ddate", dueDate.ToString("yyyy-MM-dd"));
                         insCmd.Parameters.AddWithValue("@prin", (double)billPrincipal);
                         insCmd.Parameters.AddWithValue("@interest", (double)interest);
+                        insCmd.Parameters.AddWithValue("@tax", (double)(cgstAmt + sgstAmt));
                         insCmd.Parameters.AddWithValue("@total", (double)total);
                         newBillId = Convert.ToInt32(insCmd.ExecuteScalar());
                     }

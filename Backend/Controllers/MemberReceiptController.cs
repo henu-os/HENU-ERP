@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
@@ -105,30 +106,37 @@ namespace JeevikaERP.Controllers
             }
 
             decimal billedPrin = 0m, billedInt = 0m;
-            using (var bCmd = fConn.CreateCommand())
+            if (!string.IsNullOrWhiteSpace(memUid))
             {
+                using var bCmd = fConn.CreateCommand();
                 bCmd.CommandText = @"
-                    SELECT BillId, BillNo, BillDate, PrincipalAmount, InterestAmount, TotalAmount, BalanceAmount, Status
-                    FROM SocMemberBill
-                    WHERE SocietyId = @sid AND MemberId = @mid
-                      AND LOWER(COALESCE(BillType, 'Maintenance')) = LOWER(@btype)
-                      AND COALESCE(IsDeleted, 0) = 0
-                      AND UPPER(COALESCE(Status, '')) != 'DELETED'
-                    ORDER BY BillDate ASC, BillId ASC;";
-                bCmd.Parameters.AddWithValue("@sid", societyId);
-                bCmd.Parameters.AddWithValue("@mid", memberId);
+                    SELECT b.BillId,
+                           COALESCE(b.BillNo, ''),
+                           COALESCE(b.BillDate, ''),
+                           (COALESCE(b.SubTotal, 0) + COALESCE(b.TaxAmount, 0)) AS PrincipalAmount,
+                           COALESCE(b.InterestAmount, 0) AS InterestAmount,
+                           COALESCE(b.TotalAmount, 0) AS TotalAmount,
+                           MAX(0, COALESCE(b.TotalAmount, 0) - COALESCE(b.PaidAmount, 0)) AS BalanceAmount,
+                           COALESCE(b.Status, 'POSTED') AS Status
+                    FROM SocMemberBill b
+                    LEFT JOIN SocBillType bt ON bt.BillTypeId = b.BillTypeId
+                    WHERE b.MemberUid = @uid
+                      AND LOWER(COALESCE(bt.BillTypeName, 'Maintenance')) = LOWER(@btype)
+                      AND UPPER(COALESCE(b.Status, '')) != 'DELETED'
+                    ORDER BY b.BillDate ASC, b.BillId ASC;";
+                bCmd.Parameters.AddWithValue("@uid", memUid);
                 bCmd.Parameters.AddWithValue("@btype", res.BillType);
                 using var rB = bCmd.ExecuteReader();
                 while (rB.Read())
                 {
                     var bId = rB.GetInt32(0);
-                    var bNo = rB.IsDBNull(1) ? $"BILL-{bId}" : rB.GetString(1);
-                    var bDate = rB.IsDBNull(2) ? "" : rB.GetString(2);
-                    var bPrin = rB.IsDBNull(3) ? 0m : Convert.ToDecimal(rB.GetValue(3));
-                    var bInt = rB.IsDBNull(4) ? 0m : Convert.ToDecimal(rB.GetValue(4));
-                    var bTot = rB.IsDBNull(5) ? 0m : Convert.ToDecimal(rB.GetValue(5));
-                    var bBal = rB.IsDBNull(6) ? 0m : Convert.ToDecimal(rB.GetValue(6));
-                    var status = rB.IsDBNull(7) ? "Generated" : rB.GetString(7);
+                    var bNo = string.IsNullOrWhiteSpace(rB.GetString(1)) ? $"BILL-{bId}" : rB.GetString(1);
+                    var bDate = rB.GetString(2);
+                    var bPrin = Convert.ToDecimal(rB.GetValue(3));
+                    var bInt = Convert.ToDecimal(rB.GetValue(4));
+                    var bTot = Convert.ToDecimal(rB.GetValue(5));
+                    var bBal = Convert.ToDecimal(rB.GetValue(6));
+                    var status = rB.GetString(7);
                     billedPrin += bPrin;
                     billedInt += bInt;
                     res.UnpaidBills.Add(new
@@ -197,6 +205,33 @@ namespace JeevikaERP.Controllers
             }
             res.SettledAmount = settledAmount;
 
+            // Read InterestPriority ("Interest First" vs "Principal First") from SocBillTypeNote
+            bool isPrincipalFirst = false;
+            try
+            {
+                using var pCmd = fConn.CreateCommand();
+                pCmd.CommandText = @"
+                    SELECT COALESCE(n.Note4, '')
+                    FROM SocBillType bt
+                    LEFT JOIN SocBillTypeNote n ON n.BillTypeId = bt.BillTypeId
+                    WHERE LOWER(bt.BillTypeName) = LOWER(@btype)
+                      AND COALESCE(bt.IsActive, 1) = 1
+                    LIMIT 1;";
+                pCmd.Parameters.AddWithValue("@btype", res.BillType);
+                var note4 = pCmd.ExecuteScalar()?.ToString()?.Trim() ?? "";
+                if (!string.IsNullOrEmpty(note4) && note4.StartsWith("{"))
+                {
+                    using var jdoc = JsonDocument.Parse(note4);
+                    if (jdoc.RootElement.TryGetProperty("InterestPriority", out var ip) ||
+                        jdoc.RootElement.TryGetProperty("interestPriority", out ip))
+                    {
+                        var pVal = ip.GetString()?.Trim() ?? "";
+                        isPrincipalFirst = pVal.Equals("Principal First", StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+            }
+            catch { }
+
             decimal totalPrin = res.OpPrincipal + billedPrin;
             decimal totalInt = res.OpInterest + billedInt;
             decimal rem = settledAmount;
@@ -204,12 +239,24 @@ namespace JeevikaERP.Controllers
             decimal curPrin = totalPrin;
             if (rem > 0)
             {
-                if (curInt > 0)
+                if (isPrincipalFirst)
                 {
-                    if (rem <= curInt) { curInt -= rem; rem = 0; }
-                    else { rem -= curInt; curInt = 0; curPrin = Math.Max(0, curPrin - rem); }
+                    if (curPrin > 0)
+                    {
+                        if (rem <= curPrin) { curPrin -= rem; rem = 0; }
+                        else { rem -= curPrin; curPrin = 0; curInt = Math.Max(0, curInt - rem); }
+                    }
+                    else curInt = Math.Max(0, curInt - rem);
                 }
-                else curPrin = Math.Max(0, curPrin - rem);
+                else
+                {
+                    if (curInt > 0)
+                    {
+                        if (rem <= curInt) { curInt -= rem; rem = 0; }
+                        else { rem -= curInt; curInt = 0; curPrin = Math.Max(0, curPrin - rem); }
+                    }
+                    else curPrin = Math.Max(0, curPrin - rem);
+                }
             }
             res.PrincipalDue = curPrin;
             res.InterestDue = curInt;
@@ -220,7 +267,7 @@ namespace JeevikaERP.Controllers
                 txCmd.CommandText = $@"
                     SELECT BillDate AS TxDate, BillNo AS VchNo, TotalAmount AS Dr, 0.0 AS Cr
                     FROM SocMemberBill
-                    WHERE SocietyId = @sid AND MemberId = @mid AND COALESCE(IsDeleted, 0) = 0 AND UPPER(COALESCE(Status, '')) != 'DELETED'
+                    WHERE MemberUid = @uid AND UPPER(COALESCE(Status, '')) != 'DELETED'
                     UNION ALL
                     SELECT VoucherDate AS TxDate, VoucherNo AS VchNo,
                            CASE WHEN VoucherType IN ('DebitNote', 'MemberDebitNote', 'MemberReceiptReversal', 'ReceiptReversal') THEN {amtExpr} ELSE 0.0 END AS Dr,
@@ -231,6 +278,7 @@ namespace JeevikaERP.Controllers
                       AND (LOWER({refExpr}) = LOWER(@mcode) {personCond})
                     ORDER BY TxDate DESC
                     LIMIT 5;";
+                txCmd.Parameters.AddWithValue("@uid", memUid ?? "");
                 txCmd.Parameters.AddWithValue("@sid", societyId);
                 txCmd.Parameters.AddWithValue("@mid", memberId);
                 txCmd.Parameters.AddWithValue("@mcode", memCode);
@@ -1183,21 +1231,28 @@ namespace JeevikaERP.Controllers
 
         // ── GET /api/member-receipts/template-meta?societyId=X ───────
         [HttpGet("template-meta")]
-        public IActionResult GetTemplateMeta([FromQuery] int societyId)
+        public IActionResult GetTemplateMeta([FromQuery] int societyId, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0)
                 return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MR_TMPL_META_SOC");
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MR_TMPL_META_FY");
 
-                // 1. Bill Types
+                // 1. Bill Types + InterestPriority (FY DB)
                 var billTypes = new List<object>();
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = fConn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT BillTypeId, BillTypeName FROM jeevika_erp.SocBillType WHERE SocietyId = @sid ORDER BY BillTypeId ASC";
-                    cmd.Parameters.AddWithValue("@sid", societyId);
+                    cmd.CommandText = @"
+                        SELECT bt.BillTypeId, bt.BillTypeName, COALESCE(n.Note4, '') AS Note4
+                        FROM SocBillType bt
+                        LEFT JOIN SocBillTypeNote n ON n.BillTypeId = bt.BillTypeId
+                        WHERE COALESCE(bt.IsActive, 1) = 1
+                        ORDER BY bt.BillTypeId ASC;";
                     using var r = cmd.ExecuteReader();
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     while (r.Read())
@@ -1205,31 +1260,54 @@ namespace JeevikaERP.Controllers
                         var name = r["BillTypeName"]?.ToString()?.Trim() ?? "";
                         if (!string.IsNullOrEmpty(name) && seen.Add(name))
                         {
-                            billTypes.Add(new { billTypeId = Convert.ToInt32(r["BillTypeId"]), billTypeName = name });
+                            string priority = "Interest First";
+                            var note4 = r["Note4"]?.ToString()?.Trim() ?? "";
+                            if (!string.IsNullOrEmpty(note4) && note4.StartsWith("{"))
+                            {
+                                try
+                                {
+                                    using var jdoc = JsonDocument.Parse(note4);
+                                    if (jdoc.RootElement.TryGetProperty("InterestPriority", out var ip) ||
+                                        jdoc.RootElement.TryGetProperty("interestPriority", out ip))
+                                    {
+                                        var pVal = ip.GetString()?.Trim();
+                                        if (!string.IsNullOrEmpty(pVal)) priority = pVal;
+                                    }
+                                }
+                                catch { }
+                            }
+                            billTypes.Add(new { billTypeId = Convert.ToInt32(r["BillTypeId"]), billTypeName = name, interestPriority = priority });
                         }
                     }
                 }
                 if (billTypes.Count == 0)
                 {
-                    billTypes.Add(new { billTypeId = 1, billTypeName = "Maintenance" });
-                    billTypes.Add(new { billTypeId = 2, billTypeName = "Major Repair" });
+                    billTypes.Add(new { billTypeId = 1, billTypeName = "Maintenance", interestPriority = "Interest First" });
+                    billTypes.Add(new { billTypeId = 2, billTypeName = "Major Repair", interestPriority = "Interest First" });
                 }
 
-                // 2. Members with current dues
+                // 2. Members with current dues (Society DB + FY DB)
                 var rawMembers = new List<(int MemberId, string Code, string Name, string Wing, string Flat, string FlatStr, string Label)>();
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = sConn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT MemberId, MemCode, MemName, Wing, FlatNo FROM jeevika_erp.SocMember WHERE SocietyId = @sid AND IsDeleted = FALSE ORDER BY MemCode ASC, MemName ASC";
-                    cmd.Parameters.AddWithValue("@sid", societyId);
+                    cmd.CommandText = @"
+                        SELECT m.MemberId, m.MemberCode, m.MemberName,
+                               COALESCE(u.Wing, '') AS Wing, COALESCE(u.UnitNo, '') AS FlatNo
+                        FROM SocMember m
+                        LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                        WHERE COALESCE(m.IsDeleted, 0) = 0 AND COALESCE(m.IsActive, 1) = 1
+                        ORDER BY m.MemberCode ASC, m.MemberName ASC;";
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
                         var mid = Convert.ToInt32(r["MemberId"]);
-                        var code = r["MemCode"]?.ToString()?.Trim() ?? mid.ToString();
-                        var name = r["MemName"]?.ToString()?.Trim() ?? "";
+                        var code = r["MemberCode"]?.ToString()?.Trim() ?? mid.ToString();
+                        var name = r["MemberName"]?.ToString()?.Trim() ?? "";
                         var wing = r["Wing"]?.ToString()?.Trim() ?? "";
                         var flat = r["FlatNo"]?.ToString()?.Trim() ?? "";
-                        var flatStr = !string.IsNullOrEmpty(wing) ? $"{wing}-{flat}" : flat;
+                        var flatStr = !string.IsNullOrEmpty(wing) && !flat.StartsWith(wing, StringComparison.OrdinalIgnoreCase)
+                            ? $"{wing}-{flat}"
+                            : flat;
                         var label = !string.IsNullOrEmpty(flatStr) ? $"[{code}] {name} ({flatStr})" : $"[{code}] {name}";
                         rawMembers.Add((mid, code, name, wing, flat, flatStr, label));
                     }
@@ -1243,7 +1321,7 @@ namespace JeevikaERP.Controllers
                     decimal netDue = 0;
                     try
                     {
-                        var d = CalculateMemberDueInternal(conn, societyId, rm.MemberId, "Maintenance");
+                        var d = CalculateMemberDueSqlite(sConn, fConn, societyId, rm.MemberId, "Maintenance");
                         prinDue = d.PrincipalDue;
                         intDue = d.InterestDue;
                         netDue = d.NetDue;
@@ -1264,42 +1342,48 @@ namespace JeevikaERP.Controllers
                     });
                 }
 
-                // 3. Accounts under Asset -> Cash & Bank Balance
+                // 3. Accounts strictly under Asset -> Cash & Bank Balance (FY DB)
                 var cashAccounts = new List<object>();
                 var bankAccounts = new List<object>();
                 var allDepositAccounts = new List<object>();
                 var seenAcc = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = fConn.CreateCommand())
                 {
                     cmd.CommandText = @"
-                        SELECT a.AccountId, a.AccCode, a.AccName, a.GroupId, g.GrpName, a.GrpMainId
-                        FROM jeevika_erp.SocAccount a
-                        LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
-                        WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE
-                        ORDER BY a.AccCode ASC, a.AccName ASC";
-                    cmd.Parameters.AddWithValue("@sid", societyId);
+                        SELECT a.AccountId, a.AccountCode, a.AccountName, a.AccountType,
+                               COALESCE(g.GroupName, '') AS GroupName,
+                               COALESCE(g.MainGroup, '') AS MainGroup
+                        FROM SocAccount a
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0 AND COALESCE(a.IsActive, 1) = 1
+                        ORDER BY a.AccountCode ASC, a.AccountName ASC;";
 
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
                         var aid = Convert.ToInt32(r["AccountId"]);
-                        var code = r["AccCode"]?.ToString()?.Trim() ?? "";
-                        var name = r["AccName"]?.ToString()?.Trim() ?? "";
-                        var gmName = r["GrpName"]?.ToString()?.Trim()?.ToLower() ?? "";
-                        var grpMainId = r["GrpMainId"] != DBNull.Value ? Convert.ToInt32(r["GrpMainId"]) : 0;
+                        var code = r["AccountCode"]?.ToString()?.Trim() ?? "";
+                        var name = r["AccountName"]?.ToString()?.Trim() ?? "";
+                        var gmName = r["GroupName"]?.ToString()?.Trim()?.ToLowerInvariant() ?? "";
+                        var mainGrp = r["MainGroup"]?.ToString()?.Trim() ?? "";
+                        var accType = r["AccountType"]?.ToString()?.Trim()?.ToUpperInvariant() ?? "";
 
-                        bool isAsset = (grpMainId == 1);
+                        bool isAsset = mainGrp == "1" || accType == "ASSET";
                         bool isCashBankGrp = gmName.Contains("cash & bank") || gmName.Contains("cash and bank") ||
                                              gmName.Contains("bank accounts") || gmName.Contains("cash in hand") || gmName.Contains("cash-in-hand");
 
                         if (!isAsset || !isCashBankGrp)
                         {
-                            if (code != "ASS-1001" && code != "ASS-1002" && code != "ASS-1003" && !name.ToLower().Contains("cash in hand"))
+                            if (!string.Equals(code, "ASS-1001", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(code, "ASS-1002", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(code, "ASS-1003", StringComparison.OrdinalIgnoreCase))
+                            {
                                 continue;
+                            }
                         }
 
-                        var key = (!string.IsNullOrEmpty(code) ? code : name).ToLower();
+                        var key = (!string.IsNullOrEmpty(code) ? code : name).ToLowerInvariant();
                         if (seenAcc.Contains(key)) continue;
                         seenAcc.Add(key);
 
@@ -1307,15 +1391,13 @@ namespace JeevikaERP.Controllers
                         var accObj = new { accountId = aid, accCode = code, accName = name, label };
                         allDepositAccounts.Add(accObj);
 
-                        bool isCashAcc = (code == "ASS-1001" || name.ToLower().Contains("cash in hand") || (name.ToLower().Contains("cash") && !name.ToLower().Contains("bank")));
+                        bool isCashAcc = (string.Equals(code, "ASS-1001", StringComparison.OrdinalIgnoreCase) ||
+                                          name.ToLowerInvariant().Contains("cash in hand") ||
+                                          (name.ToLowerInvariant().Contains("cash") && !name.ToLowerInvariant().Contains("bank")));
                         if (isCashAcc)
-                        {
                             cashAccounts.Add(accObj);
-                        }
                         else
-                        {
                             bankAccounts.Add(accObj);
-                        }
                     }
                 }
 
@@ -1347,84 +1429,98 @@ namespace JeevikaERP.Controllers
             }
         }
 
-        // ── GET /api/member-receipts/export-data?societyId=X&fyId=Y ──
+        // ── GET /api/member-receipts/export-data?societyId=X&fyCode=Y ──
         [HttpGet("export-data")]
-        public IActionResult GetExportData([FromQuery] int societyId = 0, [FromQuery] int fyId = 0, [FromQuery] string? billType = null)
+        public IActionResult GetExportData([FromQuery] int societyId = 0, [FromQuery] int fyId = 0, [FromQuery] string? billType = null, [FromQuery] string? fyCode = null)
         {
             if (societyId <= 0)
                 return BadRequest(new { success = false, message = "societyId is required." });
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                EnsureReceiptLedgerEntries(conn, societyId);
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, societyId, fyCode);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, societyId, "MR_EXPORT_SOC");
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "MR_EXPORT_FY");
+                EnsureReceiptColumns(fConn);
 
-                using var cmd = conn.CreateCommand();
-                string sql = @"
-                    SELECT vh.VoucherId, vh.SocietyId, vh.FYId, vh.VoucherNo, vh.VoucherDate, vh.CashBankCode, vh.CashBankName,
-                           vh.Amount, vh.ChqNo, vh.ChqDate, vh.BankName, vh.PersonName, vh.PersonCode, vh.RefNo, vh.Narration, vh.Particular1, vh.Particular2, vh.Status,
-                           m.MemberId, m.MemCode, m.MemName, m.Wing, m.FlatNo
-                    FROM jeevika_erp.SocVoucherHeader vh
-                    LEFT JOIN jeevika_erp.SocMember m 
-                           ON (vh.PersonCode = m.MemCode OR vh.PersonCode = CAST(m.MemberId AS VARCHAR) OR vh.RefNo = m.MemCode)
-                          AND m.SocietyId = vh.SocietyId AND m.IsDeleted = FALSE
-                    WHERE vh.SocietyId = @sid AND vh.VoucherType = 'MemberReceipt' AND vh.IsDeleted = FALSE";
-
-                if (fyId > 0)
+                var membersByUid = new Dictionary<string, (int Id, string Code, string Name, string Flat)>(StringComparer.OrdinalIgnoreCase);
+                var membersByCode = new Dictionary<string, (int Id, string Code, string Name, string Flat)>(StringComparer.OrdinalIgnoreCase);
+                using (var mCmd = sConn.CreateCommand())
                 {
-                    sql += " AND vh.FYId = @fyid";
-                    cmd.Parameters.AddWithValue("@fyid", fyId);
+                    mCmd.CommandText = @"
+                        SELECT m.MemberId, COALESCE(m.MemberUid, ''), COALESCE(m.MemberCode, ''), COALESCE(m.MemberName, ''),
+                               COALESCE(u.Wing, ''), COALESCE(u.UnitNo, '')
+                        FROM SocMember m
+                        LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                        WHERE COALESCE(m.IsDeleted, 0) = 0;";
+                    using var mr = mCmd.ExecuteReader();
+                    while (mr.Read())
+                    {
+                        var mid = mr.GetInt32(0);
+                        var uid = mr.GetString(1).Trim();
+                        var code = mr.GetString(2).Trim();
+                        var name = mr.GetString(3).Trim();
+                        var w = mr.GetString(4).Trim();
+                        var u = mr.GetString(5).Trim();
+                        var flat = !string.IsNullOrEmpty(w) && !u.StartsWith(w, StringComparison.OrdinalIgnoreCase) ? $"{w}-{u}" : u;
+                        if (!string.IsNullOrEmpty(uid)) membersByUid[uid] = (mid, code, name, flat);
+                        if (!string.IsNullOrEmpty(code)) membersByCode[code] = (mid, code, name, flat);
+                    }
                 }
 
-                sql += " ORDER BY vh.VoucherDate DESC, vh.VoucherId DESC";
-                cmd.CommandText = sql;
-                cmd.Parameters.AddWithValue("@sid", societyId);
-
                 var list = new List<object>();
+                using var cmd = fConn.CreateCommand();
+                cmd.CommandText = @"
+                    SELECT vh.VoucherId,
+                           COALESCE(vh.VoucherNo, ''),
+                           COALESCE(vh.VoucherDate, ''),
+                           COALESCE(a.AccountCode, ''),
+                           COALESCE(a.AccountName, 'Cash in Hand'),
+                           COALESCE(vh.TotalAmount, 0),
+                           COALESCE(d.InstrumentNo, ''),
+                           COALESCE(d.InstrumentDate, ''),
+                           COALESCE(vh.ReferenceNo, ''),
+                           COALESCE(vh.Narration, ''),
+                           COALESCE(vh.Status, 'Posted'),
+                           COALESCE(d.MemberUid, ''),
+                           COALESCE(vh.UserRefNo, ''),
+                           COALESCE(vh.BankName, '')
+                    FROM SocVoucherHeader vh
+                    LEFT JOIN SocVoucherDetail d ON d.VoucherId = vh.VoucherId AND d.LineNo = 1
+                    LEFT JOIN SocAccount a ON a.AccountId = d.AccountId
+                    WHERE vh.VoucherType IN ('MemberReceipt', 'Receipt')
+                      AND UPPER(COALESCE(vh.Status, '')) != 'DELETED'
+                    ORDER BY vh.VoucherDate DESC, vh.VoucherId DESC;";
+
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
                 {
-                    var personStr = r["PersonName"].ToString() ?? "";
-                    string parsedMemberName = personStr;
-                    string parsedFlat = "";
-                    var matchFlat = System.Text.RegularExpressions.Regex.Match(personStr, @"^(.*?)\s*\((.*?)\)$");
-                    if (matchFlat.Success)
-                    {
-                        parsedMemberName = matchFlat.Groups[1].Value.Trim();
-                        parsedFlat = matchFlat.Groups[2].Value.Trim();
-                    }
-                    if (r["MemName"] != DBNull.Value && !string.IsNullOrWhiteSpace(r["MemName"]?.ToString()))
-                    {
-                        parsedMemberName = r["MemName"]?.ToString()?.Trim() ?? parsedMemberName;
-                        var w = r["Wing"]?.ToString()?.Trim() ?? "";
-                        var f = r["FlatNo"]?.ToString()?.Trim() ?? "";
-                        parsedFlat = !string.IsNullOrEmpty(w) ? $"{w}-{f}" : f;
-                    }
+                    var vDateRaw = r.GetString(2);
+                    var vDateFormatted = DateTime.TryParse(vDateRaw, out var dtV) ? dtV.ToString("dd-MM-yyyy") : vDateRaw;
+                    var cbCode = r.GetString(3).Trim();
+                    var cbName = r.GetString(4).Trim();
+                    var amt = Convert.ToDecimal(r.GetValue(5));
+                    var chq = r.GetString(6).Trim();
+                    var chqDateRaw = r.GetString(7).Trim();
+                    var chqDateFormatted = DateTime.TryParse(chqDateRaw, out var dtC) ? dtC.ToString("dd-MM-yyyy") : chqDateRaw;
+                    var refNo = r.GetString(8).Trim();
+                    var narrStr = r.GetString(9);
+                    var status = r.GetString(10);
+                    var memUid = r.GetString(11).Trim();
+                    var userRefNo = r.GetString(12).Trim();
+                    var drawnBank = r.GetString(13).Trim();
 
-                    var part1Str = r["Particular1"] != DBNull.Value ? r["Particular1"].ToString() ?? "" : "";
-                    var narrStr = r["Narration"] != DBNull.Value ? r["Narration"].ToString() ?? "" : "";
                     string parsedBillType = "Maintenance";
-
-                    var btMatch = System.Text.RegularExpressions.Regex.Match(part1Str + " " + narrStr, @"\[BillType:\s*([^\]]+)\]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    if (btMatch.Success)
-                    {
-                        parsedBillType = btMatch.Groups[1].Value.Trim();
-                    }
-                    else if (part1Str.IndexOf("major repair", StringComparison.OrdinalIgnoreCase) >= 0 || narrStr.IndexOf("major repair", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        parsedBillType = "Major Repair";
-                    }
-                    else if (part1Str.IndexOf("sinking", StringComparison.OrdinalIgnoreCase) >= 0 || narrStr.IndexOf("sinking", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        parsedBillType = "Sinking Fund";
-                    }
+                    var btMatch = System.Text.RegularExpressions.Regex.Match(narrStr, @"\[BillType:\s*([^\]]+)\]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (btMatch.Success) parsedBillType = btMatch.Groups[1].Value.Trim();
+                    else if (narrStr.IndexOf("major repair", StringComparison.OrdinalIgnoreCase) >= 0) parsedBillType = "Major Repair";
+                    else if (narrStr.IndexOf("sinking", StringComparison.OrdinalIgnoreCase) >= 0) parsedBillType = "Sinking Fund";
                     else
                     {
-                        var rMatch = System.Text.RegularExpressions.Regex.Match(part1Str + " " + narrStr, @"^([A-Za-z\s]+?)\s+Receipt", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        var rMatch = System.Text.RegularExpressions.Regex.Match(narrStr, @"^([A-Za-z\s]+?)\s+Receipt", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                         if (rMatch.Success && !string.IsNullOrWhiteSpace(rMatch.Groups[1].Value))
-                        {
                             parsedBillType = rMatch.Groups[1].Value.Trim();
-                        }
                     }
 
                     if (!string.IsNullOrWhiteSpace(billType) && !billType.Equals("ALL", StringComparison.OrdinalIgnoreCase))
@@ -1433,11 +1529,25 @@ namespace JeevikaERP.Controllers
                             continue;
                     }
 
-                    var part2Str = r["Particular2"] != DBNull.Value ? r["Particular2"].ToString() ?? "" : "";
-                    decimal parsedPrinAmt = Convert.ToDecimal(r["Amount"]);
-                    decimal parsedIntAmt = 0.00m;
+                    string memCode = refNo;
+                    string parsedMemberName = "";
+                    string parsedFlat = "";
+                    if (!string.IsNullOrEmpty(memUid) && membersByUid.TryGetValue(memUid, out var mByU))
+                    {
+                        memCode = mByU.Code;
+                        parsedMemberName = mByU.Name;
+                        parsedFlat = mByU.Flat;
+                    }
+                    else if (!string.IsNullOrEmpty(refNo) && membersByCode.TryGetValue(refNo, out var mByC))
+                    {
+                        memCode = mByC.Code;
+                        parsedMemberName = mByC.Name;
+                        parsedFlat = mByC.Flat;
+                    }
 
-                    var mBif = System.Text.RegularExpressions.Regex.Match(part2Str, @"\[Bifurcation:\s*Principal=([\d\.]+),\s*Interest=([\d\.]+)\]");
+                    decimal parsedPrinAmt = amt;
+                    decimal parsedIntAmt = 0.00m;
+                    var mBif = System.Text.RegularExpressions.Regex.Match(narrStr, @"\[Bifurcation:\s*Principal=([\d\.]+),\s*Interest=([\d\.]+)\]");
                     if (mBif.Success)
                     {
                         if (decimal.TryParse(mBif.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out decimal pVal))
@@ -1446,39 +1556,38 @@ namespace JeevikaERP.Controllers
                             parsedIntAmt = iVal;
                     }
 
-                    var cbName = r["CashBankName"]?.ToString() ?? "Cash in Hand";
-                    var cbCode = r["CashBankCode"]?.ToString() ?? "";
-                    bool isCash = cbCode == "ASS-1001" || cbName.ToLower().Contains("cash in hand") || (cbName.ToLower().Contains("cash") && !cbName.ToLower().Contains("bank"));
+                    bool isCash = string.Equals(cbCode, "ASS-1001", StringComparison.OrdinalIgnoreCase) ||
+                                  cbName.ToLowerInvariant().Contains("cash in hand") ||
+                                  (cbName.ToLowerInvariant().Contains("cash") && !cbName.ToLowerInvariant().Contains("bank"));
                     var debitType = isCash ? "Cash" : "Bank";
                     var depositAcc = !string.IsNullOrEmpty(cbCode) ? $"[{cbCode}] {cbName}" : cbName;
-
-                    var memCode = r["MemCode"]?.ToString() ?? (r["PersonCode"]?.ToString() ?? "");
-                    var chq = r["ChqNo"]?.ToString() ?? "";
                     string transType = isCash ? "Cash" : (!string.IsNullOrWhiteSpace(chq) ? "Cheque" : "NEFT");
+                    var cleanPart1 = CleanReceiptText(narrStr);
+                    string againstBill = (!string.IsNullOrEmpty(refNo) && !refNo.Equals(memCode, StringComparison.OrdinalIgnoreCase)) ? refNo : "";
 
                     list.Add(new
                     {
-                        receiptNo   = r["VoucherNo"].ToString() ?? "",
-                        receiptDate = ((DateTime)r["VoucherDate"]).ToString("dd-MM-yyyy"),
-                        billType    = parsedBillType,
-                        memberCode  = memCode,
-                        memberName  = parsedMemberName,
-                        wingFlat    = parsedFlat,
+                        receiptNo = r.GetString(1),
+                        receiptDate = vDateFormatted,
+                        billType = parsedBillType,
+                        memberCode = memCode,
+                        memberName = parsedMemberName,
+                        wingFlat = parsedFlat,
                         debitAccountType = debitType,
                         depositToAccount = depositAcc,
-                        transactionType  = transType,
-                        chqNo       = chq,
-                        chqDate     = r["ChqDate"] != DBNull.Value ? ((DateTime)r["ChqDate"]).ToString("dd-MM-yyyy") : "",
-                        refNo       = r["RefNo"]?.ToString() ?? "",
-                        drawnOnBank = r["BankName"]?.ToString() ?? "",
-                        amount      = Convert.ToDecimal(r["Amount"]),
+                        transactionType = transType,
+                        chqNo = chq,
+                        chqDate = chqDateFormatted,
+                        refNo = userRefNo,
+                        drawnOnBank = drawnBank,
+                        amount = amt,
                         allocationMode = (parsedIntAmt > 0) ? "MANUAL" : "AUTO",
                         principalAmount = parsedPrinAmt,
-                        interestAmount  = parsedIntAmt,
-                        againstBillNo = r["RefNo"]?.ToString() ?? "",
-                        particular1 = part1Str,
-                        particular2 = part2Str,
-                        status      = r["Status"].ToString() ?? "Posted"
+                        interestAmount = parsedIntAmt,
+                        againstBillNo = againstBill,
+                        particular1 = cleanPart1,
+                        particular2 = "",
+                        status
                     });
                 }
 
@@ -1492,7 +1601,7 @@ namespace JeevikaERP.Controllers
 
         // ── POST /api/member-receipts/validate-bulk ───────────────────
         [HttpPost("validate-bulk")]
-        public IActionResult ValidateBulk([FromBody] BulkReceiptValidateRequest req)
+        public IActionResult ValidateBulk([FromBody] BulkReceiptValidateRequest req, [FromQuery] string? fyCode = null)
         {
             if (req == null || req.Rows == null || req.Rows.Count == 0)
                 return BadRequest(new { success = false, message = "No receipt rows provided." });
@@ -1501,79 +1610,102 @@ namespace JeevikaERP.Controllers
                 return BadRequest(new { success = false, message = "societyId is required." });
 
             int sid = req.SocietyId;
-            int fyid = req.FYId > 0 ? req.FYId : 1;
 
             try
             {
-                using var conn = DbHelper.GetConn();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode ?? req.FyCode);
+                using var sConn = SqliteScopeHelper.OpenSociety(mgr, sid, "MR_VAL_BULK_SOC");
+                using var fConn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "MR_VAL_BULK_FY");
 
-                // 1. Preload master entities for resolution
+                // 1. Preload master entities from Society DB & FY DB
                 var members = new List<(int Id, string Code, string Name, string Wing, string Flat)>();
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = sConn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT MemberId, MemCode, MemName, Wing, FlatNo FROM jeevika_erp.SocMember WHERE SocietyId = @sid AND IsDeleted = FALSE";
-                    cmd.Parameters.AddWithValue("@sid", sid);
+                    cmd.CommandText = @"
+                        SELECT m.MemberId, COALESCE(m.MemberCode, ''), COALESCE(m.MemberName, ''),
+                               COALESCE(u.Wing, ''), COALESCE(u.UnitNo, '')
+                        FROM SocMember m
+                        LEFT JOIN SocPropertyUnit u ON m.UnitId = u.UnitId
+                        WHERE COALESCE(m.IsDeleted, 0) = 0 AND COALESCE(m.IsActive, 1) = 1;";
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
                         members.Add((
-                            Convert.ToInt32(r["MemberId"]),
-                            r["MemCode"]?.ToString()?.Trim() ?? "",
-                            r["MemName"]?.ToString()?.Trim() ?? "",
-                            r["Wing"]?.ToString()?.Trim() ?? "",
-                            r["FlatNo"]?.ToString()?.Trim() ?? ""
+                            r.GetInt32(0),
+                            r.GetString(1).Trim(),
+                            r.GetString(2).Trim(),
+                            r.GetString(3).Trim(),
+                            r.GetString(4).Trim()
                         ));
                     }
                 }
 
-                var billTypes = new Dictionary<string, (int Id, string Name)>(StringComparer.OrdinalIgnoreCase);
-                using (var cmd = conn.CreateCommand())
+                var billTypes = new Dictionary<string, (int Id, string Name, string Priority)>(StringComparer.OrdinalIgnoreCase);
+                using (var cmd = fConn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT BillTypeId, BillTypeName FROM jeevika_erp.SocBillType WHERE SocietyId = @sid";
-                    cmd.Parameters.AddWithValue("@sid", sid);
+                    cmd.CommandText = @"
+                        SELECT bt.BillTypeId, bt.BillTypeName, COALESCE(n.Note4, '') AS Note4
+                        FROM SocBillType bt
+                        LEFT JOIN SocBillTypeNote n ON n.BillTypeId = bt.BillTypeId
+                        WHERE COALESCE(bt.IsActive, 1) = 1;";
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
-                        var n = r["BillTypeName"]?.ToString()?.Trim() ?? "";
+                        var n = r.IsDBNull(1) ? "" : r.GetString(1).Trim();
                         if (!string.IsNullOrEmpty(n) && !billTypes.ContainsKey(n))
                         {
-                            billTypes[n] = (Convert.ToInt32(r["BillTypeId"]), n);
+                            string prio = "Interest First";
+                            var note4 = r.IsDBNull(2) ? "" : r.GetString(2).Trim();
+                            if (!string.IsNullOrEmpty(note4) && note4.StartsWith("{"))
+                            {
+                                try
+                                {
+                                    using var jdoc = JsonDocument.Parse(note4);
+                                    if (jdoc.RootElement.TryGetProperty("InterestPriority", out var ip) ||
+                                        jdoc.RootElement.TryGetProperty("interestPriority", out ip))
+                                    {
+                                        var pVal = ip.GetString()?.Trim();
+                                        if (!string.IsNullOrEmpty(pVal)) prio = pVal;
+                                    }
+                                }
+                                catch { }
+                            }
+                            billTypes[n] = (r.GetInt32(0), n, prio);
                         }
                     }
                 }
-                if (!billTypes.ContainsKey("Maintenance")) billTypes["Maintenance"] = (1, "Maintenance");
-                if (!billTypes.ContainsKey("Major Repair")) billTypes["Major Repair"] = (2, "Major Repair");
+                if (!billTypes.ContainsKey("Maintenance")) billTypes["Maintenance"] = (1, "Maintenance", "Interest First");
+                if (!billTypes.ContainsKey("Major Repair")) billTypes["Major Repair"] = (2, "Major Repair", "Interest First");
 
                 var accounts = new List<(int Id, string Code, string Name, bool IsCash)>();
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = fConn.CreateCommand())
                 {
                     cmd.CommandText = @"
-                        SELECT a.AccountId, a.AccCode, a.AccName, g.GrpName
-                        FROM jeevika_erp.SocAccount a
-                        LEFT JOIN jeevika_erp.SocGroup g ON a.GroupId = g.GroupId
-                        WHERE a.SocietyId = @sid AND a.IsDeleted = FALSE";
-                    cmd.Parameters.AddWithValue("@sid", sid);
+                        SELECT a.AccountId, COALESCE(a.AccountCode, ''), COALESCE(a.AccountName, ''), COALESCE(g.GroupName, '')
+                        FROM SocAccount a
+                        LEFT JOIN SocGroup g ON a.GroupId = g.GroupId
+                        WHERE COALESCE(a.IsDeleted, 0) = 0 AND COALESCE(a.IsActive, 1) = 1;";
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
-                        var c = r["AccCode"]?.ToString()?.Trim() ?? "";
-                        var n = r["AccName"]?.ToString()?.Trim() ?? "";
-                        var g = r["GrpName"]?.ToString()?.Trim()?.ToLower() ?? "";
-                        bool isCash = c == "ASS-1001" || n.ToLower().Contains("cash") || g.Contains("cash");
-                        accounts.Add((Convert.ToInt32(r["AccountId"]), c, n, isCash));
+                        var c = r.GetString(1).Trim();
+                        var n = r.GetString(2).Trim();
+                        var g = r.GetString(3).Trim().ToLowerInvariant();
+                        bool isCash = string.Equals(c, "ASS-1001", StringComparison.OrdinalIgnoreCase) ||
+                                      n.ToLowerInvariant().Contains("cash") || g.Contains("cash");
+                        accounts.Add((r.GetInt32(0), c, n, isCash));
                     }
                 }
 
                 var existingVouchers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = fConn.CreateCommand())
                 {
-                    cmd.CommandText = "SELECT VoucherNo FROM jeevika_erp.SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND IsDeleted = FALSE";
-                    cmd.Parameters.AddWithValue("@sid", sid);
-                    cmd.Parameters.AddWithValue("@fyid", fyid);
+                    cmd.CommandText = "SELECT VoucherNo FROM SocVoucherHeader WHERE UPPER(COALESCE(Status, '')) != 'DELETED';";
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
-                        var v = r["VoucherNo"]?.ToString()?.Trim();
+                        var v = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
                         if (!string.IsNullOrEmpty(v)) existingVouchers.Add(v);
                     }
                 }
@@ -1591,14 +1723,9 @@ namespace JeevikaERP.Controllers
                     {
                         row.ReceiptDate = DateTime.Today.ToString("dd-MM-yyyy");
                     }
-                    else
+                    else if (!TryParseReceiptDate(row.ReceiptDate, out _))
                     {
-                        if (!DateTime.TryParseExact(row.ReceiptDate.Trim(), new[] { "yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy", "d/M/yyyy", "d-M-yyyy", "yyyy/MM/dd", "yyyy-MM-dd HH:mm:ss", "dd-MM-yyyy HH:mm:ss", "dd/MM/yyyy HH:mm:ss" },
-                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _) &&
-                            !DateTime.TryParse(row.ReceiptDate.Trim(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
-                        {
-                            row.Errors.Add($"Invalid Date format '{row.ReceiptDate}'. Expected DD-MM-YYYY or YYYY-MM-DD.");
-                        }
+                        row.Errors.Add($"Invalid Date format '{row.ReceiptDate}'. Expected DD-MM-YYYY or YYYY-MM-DD.");
                     }
 
                     // 3. Resolve Member & Strictly Detect Conflicts (Rule 11)
@@ -1774,7 +1901,7 @@ namespace JeevikaERP.Controllers
                     // 7. Calculate Bifurcation & Ledger Outstanding
                     if (row.ResolvedMemberId.HasValue && !string.IsNullOrEmpty(row.ResolvedBillTypeName))
                     {
-                        var due = CalculateMemberDueInternal(conn, sid, row.ResolvedMemberId.Value, row.ResolvedBillTypeName);
+                        var due = CalculateMemberDueSqlite(sConn, fConn, sid, row.ResolvedMemberId.Value, row.ResolvedBillTypeName);
                         row.OutstandingPrincipal = due.PrincipalDue;
                         row.OutstandingInterest  = due.InterestDue;
 
@@ -1807,16 +1934,35 @@ namespace JeevikaERP.Controllers
                         }
                         else
                         {
-                            // AUTO waterfall: Interest First
-                            if (due.InterestDue > 0)
+                            bool isPrincipalFirst = billTypes.TryGetValue(row.ResolvedBillTypeName, out var btMeta) &&
+                                                    btMeta.Priority.Equals("Principal First", StringComparison.OrdinalIgnoreCase);
+
+                            if (isPrincipalFirst)
                             {
-                                row.AllocatedInterest = Math.Min(row.Amount, due.InterestDue);
-                                row.AllocatedPrincipal = Math.Max(0, row.Amount - row.AllocatedInterest);
+                                if (due.PrincipalDue > 0)
+                                {
+                                    row.AllocatedPrincipal = Math.Min(row.Amount, due.PrincipalDue);
+                                    row.AllocatedInterest = Math.Max(0, row.Amount - row.AllocatedPrincipal);
+                                }
+                                else
+                                {
+                                    row.AllocatedPrincipal = row.Amount;
+                                    row.AllocatedInterest = 0;
+                                }
                             }
                             else
                             {
-                                row.AllocatedInterest = 0;
-                                row.AllocatedPrincipal = row.Amount;
+                                // AUTO waterfall: Interest First
+                                if (due.InterestDue > 0)
+                                {
+                                    row.AllocatedInterest = Math.Min(row.Amount, due.InterestDue);
+                                    row.AllocatedPrincipal = Math.Max(0, row.Amount - row.AllocatedInterest);
+                                }
+                                else
+                                {
+                                    row.AllocatedInterest = 0;
+                                    row.AllocatedPrincipal = row.Amount;
+                                }
                             }
                         }
 
@@ -1853,7 +1999,7 @@ namespace JeevikaERP.Controllers
 
         // ── POST /api/member-receipts/bulk-import ─────────────────────
         [HttpPost("bulk-import")]
-        public IActionResult BulkImport([FromBody] BulkReceiptImportRequest req)
+        public IActionResult BulkImport([FromBody] BulkReceiptImportRequest req, [FromQuery] string? fyCode = null)
         {
             if (req == null || req.Rows == null || req.Rows.Count == 0)
                 return BadRequest(new { success = false, message = "No receipt rows to import." });
@@ -1862,67 +2008,59 @@ namespace JeevikaERP.Controllers
                 return BadRequest(new { success = false, message = "societyId is required." });
 
             int sid = req.SocietyId;
-            int fyid = req.FYId > 0 ? req.FYId : 1;
 
             try
             {
-                using var conn = DbHelper.GetConn();
-                using var tx = conn.BeginTransaction();
+                var mgr = SqliteScopeHelper.GetManager();
+                var resolvedFy = SqliteScopeHelper.ResolveFyCode(mgr, sid, fyCode ?? req.FyCode);
 
-                // 1. Fetch FY Label
-                string fyLabel = "2026-27";
-                using (var fyCmd = conn.CreateCommand())
+                var memUidById = new Dictionary<int, string>();
+                using (var sConn = SqliteScopeHelper.OpenSociety(mgr, sid, "MR_BULK_IMP_SOC"))
+                using (var mCmd = sConn.CreateCommand())
                 {
-                    fyCmd.Transaction = tx;
-                    fyCmd.CommandText = "SELECT FYStart, FYEnd FROM jeevika_erp.FinancialYear WHERE FYId = @fyid LIMIT 1";
-                    fyCmd.Parameters.AddWithValue("@fyid", fyid);
-                    using var rFy = fyCmd.ExecuteReader();
-                    if (rFy.Read())
+                    mCmd.CommandText = "SELECT MemberId, COALESCE(MemberUid, '') FROM SocMember WHERE COALESCE(IsDeleted, 0) = 0;";
+                    using var mr = mCmd.ExecuteReader();
+                    while (mr.Read())
                     {
-                        var sDate = Convert.ToDateTime(rFy["FYStart"]);
-                        var eDate = Convert.ToDateTime(rFy["FYEnd"]);
-                        fyLabel = $"{sDate.Year}-{eDate.ToString("yy")}";
+                        var uid = mr.GetString(1).Trim();
+                        if (!string.IsNullOrEmpty(uid)) memUidById[mr.GetInt32(0)] = uid;
                     }
                 }
 
-                // 2. Fetch Max Voucher Sequence
+                using var conn = SqliteScopeHelper.OpenFy(mgr, sid, resolvedFy, "MR_BULK_IMP_FY");
+                EnsureReceiptColumns(conn);
+                using var tx = conn.BeginTransaction();
+
+                // 1. Determine display FY label for voucher numbering (e.g., "2026-2027") & fetch Max Voucher Sequence
+                string voucherFy = (!string.IsNullOrWhiteSpace(fyCode ?? req.FyCode) ? (fyCode ?? req.FyCode)!.Trim() : resolvedFy);
+                var fyMatch = System.Text.RegularExpressions.Regex.Match(voucherFy, @"^FY_(\d{4})_(\d{2,4})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (fyMatch.Success && int.TryParse(fyMatch.Groups[1].Value, out int fyStartYear))
+                {
+                    voucherFy = $"{fyStartYear}-{fyStartYear + 1}";
+                }
+
                 int maxSeq = 0;
                 using (var countCmd = conn.CreateCommand())
                 {
                     countCmd.Transaction = tx;
-                    countCmd.CommandText = "SELECT VoucherNo FROM jeevika_erp.SocVoucherHeader WHERE SocietyId = @sid AND FYId = @fyid AND VoucherType IN ('MemberReceipt', 'Receipt') AND IsDeleted = FALSE AND (VoucherNo LIKE @prefix OR VoucherNo LIKE @altPrefix)";
-                    countCmd.Parameters.AddWithValue("@sid", sid);
-                    countCmd.Parameters.AddWithValue("@fyid", fyid);
-                    countCmd.Parameters.AddWithValue("@prefix", $"MRV/{fyLabel}/%");
-                    countCmd.Parameters.AddWithValue("@altPrefix", $"REC/{fyLabel}/%");
+                    countCmd.CommandText = "SELECT VoucherNo FROM SocVoucherHeader WHERE VoucherType IN ('MemberReceipt', 'Receipt') AND UPPER(COALESCE(Status, '')) != 'DELETED' AND (VoucherNo LIKE 'MRV/%' OR VoucherNo LIKE 'REC/%');";
                     using var r = countCmd.ExecuteReader();
                     while (r.Read())
                     {
-                        var v = r["VoucherNo"]?.ToString() ?? "";
+                        var v = r.IsDBNull(0) ? "" : r.GetString(0);
                         var match = System.Text.RegularExpressions.Regex.Match(v, @"(\d+)$");
-                        if (match.Success && int.TryParse(match.Groups[1].Value, out int s))
-                        {
-                            if (s > maxSeq) maxSeq = s;
-                        }
+                        if (match.Success && int.TryParse(match.Groups[1].Value, out int s) && s > maxSeq) maxSeq = s;
                     }
                 }
 
-                // Resolve Dues Account
+                // 2. Resolve Dues Account
                 int duesAccId = 0;
-                string duesCode = "ASS-1025";
-                string duesName = "Dues From Members";
                 using (var accCmd = conn.CreateCommand())
                 {
                     accCmd.Transaction = tx;
-                    accCmd.CommandText = "SELECT AccountId, AccCode, AccName FROM jeevika_erp.SocAccount WHERE SocietyId = @sid AND (AccCode = 'ASS-1025' OR AccName ILIKE 'Dues From Members%') AND IsDeleted = FALSE ORDER BY (CASE WHEN AccCode = 'ASS-1025' THEN 0 ELSE 1 END) LIMIT 1";
-                    accCmd.Parameters.AddWithValue("@sid", sid);
-                    using var rA = accCmd.ExecuteReader();
-                    if (rA.Read())
-                    {
-                        duesAccId = Convert.ToInt32(rA["AccountId"]);
-                        duesCode = rA["AccCode"]?.ToString() ?? "ASS-1025";
-                        duesName = rA["AccName"]?.ToString() ?? "Dues From Members";
-                    }
+                    accCmd.CommandText = "SELECT AccountId FROM SocAccount WHERE (AccountCode = 'ASS-1025' OR LOWER(AccountName) LIKE 'dues from members%') AND COALESCE(IsDeleted, 0) = 0 LIMIT 1;";
+                    var val = accCmd.ExecuteScalar();
+                    if (val != null && val != DBNull.Value) duesAccId = Convert.ToInt32(val);
                 }
 
                 var importedReceipts = new List<object>();
@@ -1935,113 +2073,90 @@ namespace JeevikaERP.Controllers
                     if (string.IsNullOrWhiteSpace(rNo))
                     {
                         maxSeq++;
-                        rNo = $"MRV/{fyLabel}/{maxSeq:D2}";
+                        rNo = $"MRV/{voucherFy}/{maxSeq:D2}";
                     }
 
                     DateTime rDate = DateTime.Today;
-                    if (!string.IsNullOrWhiteSpace(row.ReceiptDate))
+                    if (!string.IsNullOrWhiteSpace(row.ReceiptDate) && TryParseReceiptDate(row.ReceiptDate, out DateTime pDate))
                     {
-                        if (DateTime.TryParseExact(row.ReceiptDate.Trim(), new[] { "yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy", "d/M/yyyy", "yyyy/MM/dd" },
-                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime pDate))
-                        {
-                            rDate = pDate;
-                        }
+                        rDate = pDate;
                     }
 
                     string bType = !string.IsNullOrWhiteSpace(row.ResolvedBillTypeName) ? row.ResolvedBillTypeName : (!string.IsNullOrWhiteSpace(row.BillType) ? row.BillType.Trim() : "Maintenance");
                     string part1 = !string.IsNullOrWhiteSpace(row.Particular1) ? row.Particular1.Trim() : $"{bType} Receipt";
                     if (!part1.Contains("[BillType:", StringComparison.OrdinalIgnoreCase))
-                    {
                         part1 = $"[BillType: {bType}] " + part1;
-                    }
 
-                    decimal prinAmt = row.AllocatedPrincipal > 0 ? row.AllocatedPrincipal : (row.Amount - (row.AllocatedInterest > 0 ? row.AllocatedInterest : 0));
+                    decimal prinAmt = row.AllocatedPrincipal > 0 ? row.AllocatedPrincipal : Math.Max(0, row.Amount - row.AllocatedInterest);
                     decimal intAmt = row.AllocatedInterest;
                     if (prinAmt + intAmt != row.Amount && intAmt > 0)
-                    {
                         prinAmt = Math.Max(0, row.Amount - intAmt);
-                    }
 
                     string bifTag = $"[Bifurcation: Principal={prinAmt:F2}, Interest={intAmt:F2}]";
-                    string rawPart2 = row.Particular2 ?? "";
-                    string part2 = rawPart2;
-                    if (part2.Contains("[Bifurcation:"))
-                    {
-                        part2 = System.Text.RegularExpressions.Regex.Replace(part2, @"\[Bifurcation:[^\]]+\]", bifTag).Trim();
-                    }
-                    else
-                    {
-                        part2 = (part2 + " " + bifTag).Trim();
-                    }
+                    string part2 = (row.Particular2 ?? "").Trim();
+                    part2 = part2.Contains("[Bifurcation:")
+                        ? System.Text.RegularExpressions.Regex.Replace(part2, @"\[Bifurcation:[^\]]+\]", bifTag).Trim()
+                        : (part2 + " " + bifTag).Trim();
+
+                    string combinedNarr = string.IsNullOrWhiteSpace(part2) ? part1 : $"{part1} | {part2}";
 
                     string memCode = row.MemberCode?.Trim() ?? "";
                     string memName = row.ResolvedMemberName ?? row.MemberName ?? "Member";
                     string flatStr = row.ResolvedFlatNo ?? "";
                     string personName = !string.IsNullOrEmpty(flatStr) ? $"{memName} ({flatStr})" : memName;
+                    string memUid = (row.ResolvedMemberId.HasValue && memUidById.TryGetValue(row.ResolvedMemberId.Value, out var u)) ? u : "";
 
-                    string cbCode = row.ResolvedAccountCode ?? "ASS-1001";
-                    string cbName = row.ResolvedAccountName ?? "Cash in Hand";
                     int cbAccId = row.ResolvedAccountId ?? 0;
-
-                    DateTime? chqDate = null;
-                    if (!string.IsNullOrWhiteSpace(row.ChqDate))
+                    if (cbAccId <= 0)
                     {
-                        if (DateTime.TryParseExact(row.ChqDate.Trim(), new[] { "yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy" },
-                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime pCDate))
-                        {
-                            chqDate = pCDate;
-                        }
+                        using var fbCb = conn.CreateCommand();
+                        fbCb.Transaction = tx;
+                        fbCb.CommandText = "SELECT AccountId FROM SocAccount WHERE COALESCE(IsDeleted, 0) = 0 ORDER BY IsBankOrCash DESC, AccountId ASC LIMIT 1;";
+                        var fbVal = fbCb.ExecuteScalar();
+                        if (fbVal != null && fbVal != DBNull.Value) cbAccId = Convert.ToInt32(fbVal);
+                    }
+                    int effectiveDuesId = duesAccId > 0 ? duesAccId : cbAccId;
+
+                    object chqDateVal = DBNull.Value;
+                    if (!string.IsNullOrWhiteSpace(row.ChqDate) && TryParseReceiptDate(row.ChqDate, out DateTime pCDate))
+                    {
+                        chqDateVal = pCDate.ToString("yyyy-MM-dd");
                     }
 
-                    // Clean up any soft-deleted voucher with same number to prevent unique constraint violation
                     using (var cleanCmd = conn.CreateCommand())
                     {
                         cleanCmd.Transaction = tx;
-                        cleanCmd.CommandText = @"
-                            DELETE FROM jeevika_erp.SocVoucherDetail WHERE VoucherId IN (
-                                SELECT VoucherId FROM jeevika_erp.SocVoucherHeader 
-                                WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND IsDeleted = TRUE
-                            );
-                            DELETE FROM jeevika_erp.SocVoucherHeader 
-                            WHERE SocietyId = @sid AND FYId = @fyid AND VoucherNo = @vno AND IsDeleted = TRUE;";
-                        cleanCmd.Parameters.AddWithValue("@sid",  sid);
-                        cleanCmd.Parameters.AddWithValue("@fyid", fyid);
-                        cleanCmd.Parameters.AddWithValue("@vno",  rNo);
+                        cleanCmd.CommandText = "DELETE FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
+                        cleanCmd.Parameters.AddWithValue("@vno", rNo);
                         cleanCmd.ExecuteNonQuery();
                     }
 
-                    // Insert SocVoucherHeader
+                    string refNo = !string.IsNullOrWhiteSpace(row.AgainstBillNo)
+                        ? row.AgainstBillNo.Trim()
+                        : (!string.IsNullOrWhiteSpace(memCode) ? memCode : (row.ResolvedMemberId?.ToString() ?? ""));
+                    string userRefNo = (row.RefNo ?? "").Trim();
+                    string bankNameVal = (row.DrawnOnBank ?? "").Trim();
+                    string vDateStr = rDate.ToString("yyyy-MM-dd");
+
                     int voucherId = 0;
                     using (var vCmd = conn.CreateCommand())
                     {
                         vCmd.Transaction = tx;
                         vCmd.CommandText = @"
-                            INSERT INTO jeevika_erp.SocVoucherHeader
-                                (SocietyId, FYId, VoucherNo, VoucherType, VoucherDate, CashBankCode, CashBankName,
-                                 Amount, ChqNo, ChqDate, BankName, PersonName, PersonType, PersonCode, RefNo, Narration, Particular1, Particular2, Status, IsDeleted, CreatedBy, CreatedAt, UpdatedAt)
+                            INSERT INTO SocVoucherHeader
+                                (VoucherUid, VoucherType, VoucherNo, VoucherDate, EntryDate, ReferenceNo, UserRefNo, BankName, Narration, TotalAmount, Status, CreatedBy, CreatedAtUtc, UpdatedAtUtc)
                             VALUES
-                                (@sid, @fyid, @vno, 'MemberReceipt', @vdate, @cbCode, @cbName,
-                                 @amt, @chqNo, @chqDate, @bank, @person, 'Member', @pcode, @refNo, @narr, @part1, @part2, 'Posted', FALSE, @user, NOW(), NOW())
-                            RETURNING VoucherId";
-
-                        vCmd.Parameters.AddWithValue("@sid", sid);
-                        vCmd.Parameters.AddWithValue("@fyid", fyid);
+                                (@vuid, 'MemberReceipt', @vno, @vdate, @vdate, @refNo, @uRefNo, @bankName, @narr, @amt, 'Posted', @user, datetime('now'), datetime('now'));
+                            SELECT last_insert_rowid();";
+                        vCmd.Parameters.AddWithValue("@vuid", Guid.NewGuid().ToString("N"));
                         vCmd.Parameters.AddWithValue("@vno", rNo);
-                        vCmd.Parameters.AddWithValue("@vdate", rDate);
-                        vCmd.Parameters.AddWithValue("@cbCode", cbCode);
-                        vCmd.Parameters.AddWithValue("@cbName", cbName);
-                        vCmd.Parameters.AddWithValue("@amt", row.Amount);
-                        vCmd.Parameters.AddWithValue("@chqNo", (object?)row.ChqNo ?? DBNull.Value);
-                        vCmd.Parameters.AddWithValue("@chqDate", chqDate.HasValue ? (object)chqDate.Value : DBNull.Value);
-                        vCmd.Parameters.AddWithValue("@bank", (object?)row.DrawnOnBank ?? DBNull.Value);
-                        vCmd.Parameters.AddWithValue("@person", personName);
-                        vCmd.Parameters.AddWithValue("@pcode", !string.IsNullOrEmpty(memCode) ? memCode : (row.ResolvedMemberId.HasValue ? row.ResolvedMemberId.Value.ToString() : ""));
-                        vCmd.Parameters.AddWithValue("@refNo", (object?)row.AgainstBillNo ?? DBNull.Value);
-                        vCmd.Parameters.AddWithValue("@narr", part1);
-                        vCmd.Parameters.AddWithValue("@part1", part1);
-                        vCmd.Parameters.AddWithValue("@part2", part2);
+                        vCmd.Parameters.AddWithValue("@vdate", vDateStr);
+                        vCmd.Parameters.AddWithValue("@refNo", string.IsNullOrEmpty(refNo) ? (object)DBNull.Value : refNo);
+                        vCmd.Parameters.AddWithValue("@uRefNo", string.IsNullOrEmpty(userRefNo) ? (object)DBNull.Value : userRefNo);
+                        vCmd.Parameters.AddWithValue("@bankName", string.IsNullOrEmpty(bankNameVal) ? (object)DBNull.Value : bankNameVal);
+                        vCmd.Parameters.AddWithValue("@narr", combinedNarr);
+                        vCmd.Parameters.AddWithValue("@amt", (double)row.Amount);
                         vCmd.Parameters.AddWithValue("@user", User.Identity?.Name ?? "ADMIN");
-
                         voucherId = Convert.ToInt32(vCmd.ExecuteScalar());
                     }
 
@@ -2049,53 +2164,43 @@ namespace JeevikaERP.Controllers
                     using (var dCmd1 = conn.CreateCommand())
                     {
                         dCmd1.Transaction = tx;
-                        dCmd1.CommandText = @"
-                            INSERT INTO jeevika_erp.SocVoucherDetail
-                                (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                            VALUES
-                                (@vid, 1, @aid, @code, @name, @amt, 0, @narr)";
+                        dCmd1.CommandText = "INSERT INTO SocVoucherDetail (VoucherId, LineNo, AccountId, MemberUid, DrAmount, CrAmount, InstrumentNo, InstrumentDate, Narration) VALUES (@vid, 1, @aid, @muid, @amt, 0, @instNo, @instDate, @narr);";
                         dCmd1.Parameters.AddWithValue("@vid", voucherId);
-                        dCmd1.Parameters.AddWithValue("@aid", cbAccId > 0 ? cbAccId : (object)DBNull.Value);
-                        dCmd1.Parameters.AddWithValue("@code", cbCode);
-                        dCmd1.Parameters.AddWithValue("@name", cbName);
-                        dCmd1.Parameters.AddWithValue("@amt", row.Amount);
+                        dCmd1.Parameters.AddWithValue("@aid", cbAccId);
+                        dCmd1.Parameters.AddWithValue("@muid", string.IsNullOrEmpty(memUid) ? (object)DBNull.Value : memUid);
+                        dCmd1.Parameters.AddWithValue("@amt", (double)row.Amount);
+                        dCmd1.Parameters.AddWithValue("@instNo", string.IsNullOrWhiteSpace(row.ChqNo) ? (object)DBNull.Value : row.ChqNo.Trim());
+                        dCmd1.Parameters.AddWithValue("@instDate", chqDateVal);
                         dCmd1.Parameters.AddWithValue("@narr", part1);
                         dCmd1.ExecuteNonQuery();
                     }
 
-                    // Line 2 & 3: Credit Member Dues (with split if interest > 0)
+                    // Line 2 & 3: Credit Member Dues
                     if (intAmt > 0)
                     {
-                        using (var dCmd2 = conn.CreateCommand())
+                        int nextLine = 2;
+                        if (prinAmt > 0)
                         {
+                            using var dCmd2 = conn.CreateCommand();
                             dCmd2.Transaction = tx;
-                            dCmd2.CommandText = @"
-                                INSERT INTO jeevika_erp.SocVoucherDetail
-                                    (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                                VALUES
-                                    (@vid, 2, @aid, @code, @name, 0, @amt, @narr)";
+                            dCmd2.CommandText = "INSERT INTO SocVoucherDetail (VoucherId, LineNo, AccountId, MemberUid, DrAmount, CrAmount, Narration) VALUES (@vid, @lno, @aid, @muid, 0, @amt, @narr);";
                             dCmd2.Parameters.AddWithValue("@vid", voucherId);
-                            dCmd2.Parameters.AddWithValue("@aid", duesAccId > 0 ? duesAccId : (object)DBNull.Value);
-                            dCmd2.Parameters.AddWithValue("@code", duesCode);
-                            dCmd2.Parameters.AddWithValue("@name", duesName);
-                            dCmd2.Parameters.AddWithValue("@amt", prinAmt);
+                            dCmd2.Parameters.AddWithValue("@lno", nextLine++);
+                            dCmd2.Parameters.AddWithValue("@aid", effectiveDuesId);
+                            dCmd2.Parameters.AddWithValue("@muid", string.IsNullOrEmpty(memUid) ? (object)DBNull.Value : memUid);
+                            dCmd2.Parameters.AddWithValue("@amt", (double)prinAmt);
                             dCmd2.Parameters.AddWithValue("@narr", $"{personName} - {bType} Principal Receipt {rNo}");
                             dCmd2.ExecuteNonQuery();
                         }
-
                         using (var dCmd3 = conn.CreateCommand())
                         {
                             dCmd3.Transaction = tx;
-                            dCmd3.CommandText = @"
-                                INSERT INTO jeevika_erp.SocVoucherDetail
-                                    (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                                VALUES
-                                    (@vid, 3, @aid, @code, @name, 0, @amt, @narr)";
+                            dCmd3.CommandText = "INSERT INTO SocVoucherDetail (VoucherId, LineNo, AccountId, MemberUid, DrAmount, CrAmount, Narration) VALUES (@vid, @lno, @aid, @muid, 0, @amt, @narr);";
                             dCmd3.Parameters.AddWithValue("@vid", voucherId);
-                            dCmd3.Parameters.AddWithValue("@aid", duesAccId > 0 ? duesAccId : (object)DBNull.Value);
-                            dCmd3.Parameters.AddWithValue("@code", duesCode);
-                            dCmd3.Parameters.AddWithValue("@name", "Interest on Dues");
-                            dCmd3.Parameters.AddWithValue("@amt", intAmt);
+                            dCmd3.Parameters.AddWithValue("@lno", nextLine);
+                            dCmd3.Parameters.AddWithValue("@aid", effectiveDuesId);
+                            dCmd3.Parameters.AddWithValue("@muid", string.IsNullOrEmpty(memUid) ? (object)DBNull.Value : memUid);
+                            dCmd3.Parameters.AddWithValue("@amt", (double)intAmt);
                             dCmd3.Parameters.AddWithValue("@narr", $"{personName} - {bType} Interest Collection {rNo}");
                             dCmd3.ExecuteNonQuery();
                         }
@@ -2105,38 +2210,29 @@ namespace JeevikaERP.Controllers
                         using (var dCmd2 = conn.CreateCommand())
                         {
                             dCmd2.Transaction = tx;
-                            dCmd2.CommandText = @"
-                                INSERT INTO jeevika_erp.SocVoucherDetail
-                                    (VoucherId, SrNo, AccountId, AccountCode, AccountName, Debit, Credit, Narration)
-                                VALUES
-                                    (@vid, 2, @aid, @code, @name, 0, @amt, @narr)";
+                            dCmd2.CommandText = "INSERT INTO SocVoucherDetail (VoucherId, LineNo, AccountId, MemberUid, DrAmount, CrAmount, Narration) VALUES (@vid, 2, @aid, @muid, 0, @amt, @narr);";
                             dCmd2.Parameters.AddWithValue("@vid", voucherId);
-                            dCmd2.Parameters.AddWithValue("@aid", duesAccId > 0 ? duesAccId : (object)DBNull.Value);
-                            dCmd2.Parameters.AddWithValue("@code", duesCode);
-                            dCmd2.Parameters.AddWithValue("@name", duesName);
-                            dCmd2.Parameters.AddWithValue("@amt", row.Amount);
+                            dCmd2.Parameters.AddWithValue("@aid", effectiveDuesId);
+                            dCmd2.Parameters.AddWithValue("@muid", string.IsNullOrEmpty(memUid) ? (object)DBNull.Value : memUid);
+                            dCmd2.Parameters.AddWithValue("@amt", (double)row.Amount);
                             dCmd2.Parameters.AddWithValue("@narr", $"{personName} - {bType} Receipt {rNo}");
                             dCmd2.ExecuteNonQuery();
                         }
                     }
 
                     // Update SocMemberBill if bill matched
-                    if (!string.IsNullOrWhiteSpace(row.AgainstBillNo) && row.ResolvedMemberId.HasValue)
+                    if (!string.IsNullOrWhiteSpace(row.AgainstBillNo) && !string.IsNullOrEmpty(memUid))
                     {
                         using var bCmd = conn.CreateCommand();
                         bCmd.Transaction = tx;
                         bCmd.CommandText = @"
-                            UPDATE jeevika_erp.SocMemberBill
-                            SET PaidAmount = PaidAmount + @amt,
-                                BalanceAmount = TotalAmount - (PaidAmount + @amt),
-                                Status = CASE WHEN TotalAmount - (PaidAmount + @amt) <= 0 THEN 'Paid' ELSE 'PartPaid' END,
-                                VoucherId = @vid
-                            WHERE BillNo = @bno AND SocietyId = @sid AND MemberId = @mid";
-                        bCmd.Parameters.AddWithValue("@amt", row.Amount);
-                        bCmd.Parameters.AddWithValue("@vid", voucherId);
+                            UPDATE SocMemberBill
+                            SET PaidAmount = COALESCE(PaidAmount, 0) + @amt,
+                                Status = CASE WHEN COALESCE(TotalAmount, 0) - (COALESCE(PaidAmount, 0) + @amt) <= 0 THEN 'PAID' ELSE 'PARTPAID' END
+                            WHERE BillNo = @bno AND MemberUid = @muid;";
+                        bCmd.Parameters.AddWithValue("@amt", (double)row.Amount);
                         bCmd.Parameters.AddWithValue("@bno", row.AgainstBillNo.Trim());
-                        bCmd.Parameters.AddWithValue("@sid", sid);
-                        bCmd.Parameters.AddWithValue("@mid", row.ResolvedMemberId.Value);
+                        bCmd.Parameters.AddWithValue("@muid", memUid);
                         bCmd.ExecuteNonQuery();
                     }
 
@@ -2144,6 +2240,7 @@ namespace JeevikaERP.Controllers
                 }
 
                 tx.Commit();
+                SqliteScopeHelper.NotifyCommitted(mgr, sid, resolvedFy, "TRANSACTIONS", "SocVoucherHeader", importedReceipts.Count.ToString(), "CREATE");
 
                 return Ok(new
                 {
@@ -2158,6 +2255,20 @@ namespace JeevikaERP.Controllers
             {
                 return StatusCode(500, new { success = false, message = "Import failed: " + ex.Message });
             }
+        }
+
+        private static bool TryParseReceiptDate(string? raw, out DateTime parsed)
+        {
+            parsed = DateTime.Today;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            var s = raw.Trim();
+            var formats = new[]
+            {
+                "yyyy-MM-dd", "dd-MM-yyyy", "dd/MM/yyyy", "d/M/yyyy", "d-M-yyyy", "yyyy/MM/dd",
+                "yyyy-MM-dd HH:mm:ss", "dd-MM-yyyy HH:mm:ss", "dd/MM/yyyy HH:mm:ss"
+            };
+            return DateTime.TryParseExact(s, formats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed) ||
+                   DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed);
         }
 
         private static void EnsureReceiptColumns(SqliteConnection conn)
@@ -2244,6 +2355,7 @@ namespace JeevikaERP.Controllers
     {
         public int SocietyId { get; set; }
         public int FYId { get; set; }
+        public string? FyCode { get; set; }
         public List<ReceiptImportRowDto> Rows { get; set; } = new();
     }
 
@@ -2251,6 +2363,7 @@ namespace JeevikaERP.Controllers
     {
         public int SocietyId { get; set; }
         public int FYId { get; set; }
+        public string? FyCode { get; set; }
         public List<ReceiptImportRowDto> Rows { get; set; } = new();
     }
 

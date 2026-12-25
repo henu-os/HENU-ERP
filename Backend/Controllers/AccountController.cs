@@ -39,7 +39,7 @@ namespace JeevikaERP.Controllers
             ("INC-1005", "Non Occupancy Charges", "Maintenance & Service Charges", 3),
             ("INC-1006", "4-Wheeler Parking Charges", "Maintenance & Service Charges", 3),
             ("INC-1007", "2-Wheeler Parking Charges", "Maintenance & Service Charges", 3),
-            ("INC-1008", "Interest From Member", "Interest Received From", 3),
+            ("INC-1008", "Interest", "Interest Received From", 3),
             ("INC-1009", "Bank SB A/c. Interest", "Interest Received From", 3),
             ("INC-1010", "Interest on FDR", "Interest Received From", 3),
             ("INC-1011", "Bank Charges", "Interest Received From", 3),
@@ -132,8 +132,8 @@ namespace JeevikaERP.Controllers
             ("LIA-1020", "Advance From Members", "Advance from Members", 2),
             ("LIA-1021", "Professional Tax Payable", "Current Liabilities & Provisions", 2),
             ("LIA-1023", "Output IGST", "OUTPUT GST", 2),
-            ("LIA-1032", "CGST 9%", "Current Liabilities & Provisions", 2),
-            ("LIA-1033", "SGST 9%", "Current Liabilities & Provisions", 2),
+            ("LIA-1032", "CGST 9%", "OUTPUT GST", 2),
+            ("LIA-1033", "SGST 9%", "OUTPUT GST", 2),
             ("LIA-1999", "INCOME & EXPENDITURE A/C", "Income & Expenditure", 2)
         };
 
@@ -530,6 +530,22 @@ namespace JeevikaERP.Controllers
                 upd.Parameters.AddWithValue("@gid", gid);
                 upd.Parameters.AddWithValue("@isDef", isDef);
                 upd.ExecuteNonQuery();
+            }
+
+            // Migrate CGST 9% (LIA-1032) & SGST 9% (LIA-1033) from Current Liabilities & Provisions to OUTPUT GST
+            if (grpMap.TryGetValue("OUTPUT GST", out var outputGstGid) &&
+                grpMap.TryGetValue("Current Liabilities & Provisions", out var currLiabGid))
+            {
+                using var gstUpd = conn.CreateCommand();
+                gstUpd.Transaction = tx;
+                gstUpd.CommandText = @"
+                    UPDATE SocAccount
+                    SET GroupId = @outGid, UpdatedAtUtc = datetime('now')
+                    WHERE AccountCode IN ('LIA-1032', 'LIA-1033')
+                      AND (GroupId IS NULL OR GroupId = @currLiabGid);";
+                gstUpd.Parameters.AddWithValue("@outGid", outputGstGid);
+                gstUpd.Parameters.AddWithValue("@currLiabGid", currLiabGid);
+                gstUpd.ExecuteNonQuery();
             }
 
             // 3. Guarantee Professional Tax Payable exists even if LIA-1021 is occupied by Output CGST

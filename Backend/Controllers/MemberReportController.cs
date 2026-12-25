@@ -3837,6 +3837,7 @@ namespace JeevikaERP.Controllers
         public IActionResult GetMemberAdjustmentApi(
             [FromQuery] int societyId,
             [FromQuery] int fyId,
+            [FromQuery] string? fyCode,
             [FromQuery] string? fromVoucherNo,
             [FromQuery] string? toVoucherNo,
             [FromQuery] string? fromMember,
@@ -3846,8 +3847,7 @@ namespace JeevikaERP.Controllers
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetAdjustment(conn, societyId, fyId, fromVoucherNo, toVoucherNo, fromMember, toMember, fromDate, toDate);
+                var res = Services.MemberReportSqliteService.GetMemberAdjustment(societyId, fyCode, fromVoucherNo, toVoucherNo, fromMember, toMember, fromDate, toDate);
                 return Ok(res);
             }
             catch (Exception ex)
@@ -3861,14 +3861,18 @@ namespace JeevikaERP.Controllers
         public IActionResult GetMemberControlAccountApi(
             [FromQuery] int societyId,
             [FromQuery] int fyId,
+            [FromQuery] string? fyCode,
             [FromQuery] int? billTypeId,
+            [FromQuery] string? billType,
             [FromQuery] DateTime? fromDate,
-            [FromQuery] DateTime? toDate)
+            [FromQuery] DateTime? toDate,
+            [FromQuery] string? fromMember,
+            [FromQuery] string? toMember)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetControlAccount(conn, societyId, fyId, billTypeId, fromDate, toDate);
+                var res = Services.MemberReportSqliteService.GetMemberControlAccount(
+                    societyId, fyCode, billTypeId, billType, fromDate, toDate, fromMember, toMember);
                 return Ok(res);
             }
             catch (Exception ex)
@@ -3881,16 +3885,20 @@ namespace JeevikaERP.Controllers
         public IActionResult GetMemberBalanceConfirmationApi(
             [FromQuery] int societyId,
             [FromQuery] int fyId,
+            [FromQuery] string? fyCode,
+            [FromQuery] DateTime? fromDate,
+            [FromQuery] DateTime? toDate,
             [FromQuery] DateTime? asOnDate,
             [FromQuery] string? fromMember,
             [FromQuery] string? toMember,
             [FromQuery] string? wing,
-            [FromQuery] string? flatNo)
+            [FromQuery] string? flatNo,
+            [FromQuery] string? billType)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetBalanceConfirmation(conn, societyId, fyId, asOnDate, fromMember, toMember, wing, flatNo);
+                var res = Services.MemberReportSqliteService.GetMemberBalanceConfirmation(
+                    societyId, fyCode, fromDate, toDate, asOnDate, fromMember, toMember, wing, flatNo, billType);
                 return Ok(res);
             }
             catch (Exception ex)
@@ -3904,15 +3912,16 @@ namespace JeevikaERP.Controllers
         public IActionResult GetMemberBankDepositListApi(
             [FromQuery] int societyId,
             [FromQuery] int fyId,
+            [FromQuery] string? fyCode,
             [FromQuery] string? bankName,
             [FromQuery] DateTime? fromDate,
             [FromQuery] DateTime? toDate,
-            [FromQuery] string? paymentMode)
+            [FromQuery] string? paymentMode,
+            [FromQuery] string? billType)
         {
             try
             {
-                using var conn = DbHelper.GetConn();
-                var res = Services.MemberReportService.GetBankDepositList(conn, societyId, fyId, bankName, fromDate, toDate, paymentMode);
+                var res = Services.MemberReportSqliteService.GetMemberBankDepositList(societyId, fyCode, bankName, fromDate, toDate, paymentMode, billType);
                 return Ok(res);
             }
             catch (Exception ex)

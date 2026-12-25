@@ -12,6 +12,15 @@
   let allMembersList = [];
   let isInitialLoad = true;
 
+  function formatAmount(val) {
+    const num = Number(val);
+    if (isNaN(num) || Math.abs(num) < 0.005) return '0.00';
+    return num.toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
   // ── Initialization ──────────────────────────────────────────
   async function init() {
     setupEventListeners();
@@ -275,13 +284,13 @@
 
     const setT = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     setT('kpiTotalBills', bills.length);
-    setT('kpiTotalExempt', '₹ ' + HenuOsReportEngine.formatINR(totExempt));
-    setT('kpiTotalTaxable', '₹ ' + HenuOsReportEngine.formatINR(totTaxable));
-    setT('kpiTotalTax', '₹ ' + HenuOsReportEngine.formatINR(totTax));
-    setT('kpiTotalPrincipal', '₹ ' + HenuOsReportEngine.formatINR(totPrin));
-    setT('kpiTotalInterest', '₹ ' + HenuOsReportEngine.formatINR(totInt));
-    setT('kpiTotalArrears', '₹ ' + HenuOsReportEngine.formatINR(totArr));
-    setT('kpiGrandTotal', '₹ ' + HenuOsReportEngine.formatINR(grandTotal));
+    setT('kpiTotalExempt', formatAmount(totExempt));
+    setT('kpiTotalTaxable', formatAmount(totTaxable));
+    setT('kpiTotalTax', formatAmount(totTax));
+    setT('kpiTotalPrincipal', formatAmount(totPrin));
+    setT('kpiTotalInterest', formatAmount(totInt));
+    setT('kpiTotalArrears', formatAmount(totArr));
+    setT('kpiGrandTotal', formatAmount(grandTotal));
   }
 
   // ── Render Dynamic Register ─────────────────────────────────
@@ -382,7 +391,7 @@
 
       const headCells = heads.map(h => {
         const val = Number(b.headAmounts?.[h.name] || 0);
-        return `<td class="right">${val !== 0 ? HenuOsReportEngine.formatINR(val) : '-'}</td>`;
+        return `<td class="right">${val !== 0 ? formatAmount(val) : '-'}</td>`;
       }).join('');
 
       return `
@@ -396,19 +405,19 @@
           <td class="right">${Number(b.area || 0) > 0 ? Number(b.area) : '-'}</td>
           <td class="center">${HenuOsReportEngine.escapeHtml(b.period || '-')}</td>
           ${headCells}
-          <td class="right font-semibold">${HenuOsReportEngine.formatINR(b.principal)}</td>
-          <td class="right">${Number(b.interest) > 0 ? HenuOsReportEngine.formatINR(b.interest) : '-'}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(b.currentTotal || (b.principal + b.interest))}</td>
-          <td class="right ${arrClass}">${HenuOsReportEngine.formatINR(b.arrears)}</td>
-          <td class="right">${arrIntVal !== 0 ? HenuOsReportEngine.formatINR(arrIntVal) : '-'}</td>
-          <td class="right font-semibold ${totalArrClass}">${totalArrVal !== 0 ? HenuOsReportEngine.formatINR(totalArrVal) : '-'}</td>
-          <td class="right font-bold" style="color:var(--br-primary); font-size:7.8pt;">${HenuOsReportEngine.formatINR(b.totalBill)}</td>
+          <td class="right font-semibold">${formatAmount(b.principal)}</td>
+          <td class="right">${Number(b.interest) > 0 ? formatAmount(b.interest) : '-'}</td>
+          <td class="right font-bold">${formatAmount(b.currentTotal || (b.principal + b.interest))}</td>
+          <td class="right ${arrClass}">${formatAmount(b.arrears)}</td>
+          <td class="right">${arrIntVal !== 0 ? formatAmount(arrIntVal) : '-'}</td>
+          <td class="right font-semibold ${totalArrClass}">${totalArrVal !== 0 ? formatAmount(totalArrVal) : '-'}</td>
+          <td class="right font-bold" style="color:var(--br-primary); font-size:7.8pt;">${formatAmount(b.totalBill)}</td>
         </tr>
       `;
     }).join('');
 
     const headTotalCells = heads.map(h => `
-      <td class="right font-bold">${HenuOsReportEngine.formatINR(headTotals[h.name])}</td>
+      <td class="right font-bold">${formatAmount(headTotals[h.name])}</td>
     `).join('');
 
     return `
@@ -455,13 +464,13 @@
               <tr class="tr-grand-total">
                 <td colspan="8" class="right font-bold" style="padding-right:10px;">TOTAL:</td>
                 ${headTotalCells}
-                <td class="right font-bold">${HenuOsReportEngine.formatINR(totPrin)}</td>
-                <td class="right font-bold">${HenuOsReportEngine.formatINR(totInt)}</td>
-                <td class="right font-bold">${HenuOsReportEngine.formatINR(totCur)}</td>
-                <td class="right font-bold">${HenuOsReportEngine.formatINR(totArr)}</td>
-                <td class="right font-bold">${HenuOsReportEngine.formatINR(totArrInt)}</td>
-                <td class="right font-bold">${HenuOsReportEngine.formatINR(totTotalArr)}</td>
-                <td class="right font-bold" style="font-size:8.2pt;">₹ ${HenuOsReportEngine.formatINR(totNet)}</td>
+                <td class="right font-bold">${formatAmount(totPrin)}</td>
+                <td class="right font-bold">${formatAmount(totInt)}</td>
+                <td class="right font-bold">${formatAmount(totCur)}</td>
+                <td class="right font-bold">${formatAmount(totArr)}</td>
+                <td class="right font-bold">${formatAmount(totArrInt)}</td>
+                <td class="right font-bold">${formatAmount(totTotalArr)}</td>
+                <td class="right font-bold" style="font-size:8.2pt;">${formatAmount(totNet)}</td>
               </tr>
             </tbody>
           </table>
@@ -502,12 +511,12 @@
 
         const exemptCells = exemptHeads.map(h => {
           const val = Number(b.headAmounts?.[h.name] || 0);
-          return `<td class="right">${val !== 0 ? HenuOsReportEngine.formatINR(val) : '-'}</td>`;
+          return `<td class="right">${val !== 0 ? formatAmount(val) : '-'}</td>`;
         }).join('');
 
         const serviceCells = serviceHeads.map(h => {
           const val = Number(b.headAmounts?.[h.name] || 0);
-          return `<td class="right">${val !== 0 ? HenuOsReportEngine.formatINR(val) : '-'}</td>`;
+          return `<td class="right">${val !== 0 ? formatAmount(val) : '-'}</td>`;
         }).join('');
 
         return `
@@ -522,17 +531,17 @@
             <td class="center font-mono" style="font-size:6.8pt;">${HenuOsReportEngine.escapeHtml(b.memberGstin || '-')}</td>
             <td class="center">${HenuOsReportEngine.escapeHtml(b.period || '-')}</td>
             ${exemptCells}
-            <td class="right font-semibold" style="background:#f0f9ff;">${HenuOsReportEngine.formatINR(b.exemptSubtotal)}</td>
+            <td class="right font-semibold" style="background:#f0f9ff;">${formatAmount(b.exemptSubtotal)}</td>
             ${serviceCells}
-            <td class="right font-semibold" style="background:#eff6ff;">${HenuOsReportEngine.formatINR(b.taxableSubtotal)}</td>
-            <td class="right">${Number(b.cgst) > 0 ? HenuOsReportEngine.formatINR(b.cgst) : '-'}</td>
-            <td class="right">${Number(b.sgst) > 0 ? HenuOsReportEngine.formatINR(b.sgst) : '-'}</td>
-            <td class="right font-semibold" style="background:#fef3c7;">${Number(b.totalGst) > 0 ? HenuOsReportEngine.formatINR(b.totalGst) : '-'}</td>
-            <td class="right">${Number(b.interest) > 0 ? HenuOsReportEngine.formatINR(b.interest) : '-'}</td>
-            <td class="right ${arrClass}">${Number(b.arrears) !== 0 ? HenuOsReportEngine.formatINR(b.arrears) : '-'}</td>
-            <td class="right">${arrIntVal !== 0 ? HenuOsReportEngine.formatINR(arrIntVal) : '-'}</td>
-            <td class="right font-semibold ${totalArrClass}">${totalArrVal !== 0 ? HenuOsReportEngine.formatINR(totalArrVal) : '-'}</td>
-            <td class="right font-bold" style="color:var(--br-primary); font-size:7.8pt;">${HenuOsReportEngine.formatINR(b.totalBill)}</td>
+            <td class="right font-semibold" style="background:#eff6ff;">${formatAmount(b.taxableSubtotal)}</td>
+            <td class="right">${Number(b.cgst) > 0 ? formatAmount(b.cgst) : '-'}</td>
+            <td class="right">${Number(b.sgst) > 0 ? formatAmount(b.sgst) : '-'}</td>
+            <td class="right font-semibold" style="background:#fef3c7;">${Number(b.totalGst) > 0 ? formatAmount(b.totalGst) : '-'}</td>
+            <td class="right">${Number(b.interest) > 0 ? formatAmount(b.interest) : '-'}</td>
+            <td class="right ${arrClass}">${Number(b.arrears) !== 0 ? formatAmount(b.arrears) : '-'}</td>
+            <td class="right">${arrIntVal !== 0 ? formatAmount(arrIntVal) : '-'}</td>
+            <td class="right font-semibold ${totalArrClass}">${totalArrVal !== 0 ? formatAmount(totalArrVal) : '-'}</td>
+            <td class="right font-bold" style="color:var(--br-primary); font-size:7.8pt;">${formatAmount(b.totalBill)}</td>
           </tr>
         `;
       }).join('');
@@ -564,24 +573,24 @@
     }
 
     function renderSubtotalRow(label, sub, cssClass = 'tr-subtotal-row') {
-      const eCells = exemptHeads.map(h => `<td class="right font-bold">${HenuOsReportEngine.formatINR(sub.eTotals[h.name])}</td>`).join('');
-      const sCells = serviceHeads.map(h => `<td class="right font-bold">${HenuOsReportEngine.formatINR(sub.sTotals[h.name])}</td>`).join('');
+      const eCells = exemptHeads.map(h => `<td class="right font-bold">${formatAmount(sub.eTotals[h.name])}</td>`).join('');
+      const sCells = serviceHeads.map(h => `<td class="right font-bold">${formatAmount(sub.sTotals[h.name])}</td>`).join('');
 
       return `
         <tr class="${cssClass}">
           <td colspan="9" class="right font-bold" style="padding-right:10px;">${label}:</td>
           ${eCells}
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totEx)}</td>
+          <td class="right font-bold">${formatAmount(sub.totEx)}</td>
           ${sCells}
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totTaxable)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totCgst)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totSgst)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totGst)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totInt)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totArr)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totArrInt)}</td>
-          <td class="right font-bold">${HenuOsReportEngine.formatINR(sub.totTotalArr)}</td>
-          <td class="right font-bold" style="font-size:8.2pt;">₹ ${HenuOsReportEngine.formatINR(sub.totNet)}</td>
+          <td class="right font-bold">${formatAmount(sub.totTaxable)}</td>
+          <td class="right font-bold">${formatAmount(sub.totCgst)}</td>
+          <td class="right font-bold">${formatAmount(sub.totSgst)}</td>
+          <td class="right font-bold">${formatAmount(sub.totGst)}</td>
+          <td class="right font-bold">${formatAmount(sub.totInt)}</td>
+          <td class="right font-bold">${formatAmount(sub.totArr)}</td>
+          <td class="right font-bold">${formatAmount(sub.totArrInt)}</td>
+          <td class="right font-bold">${formatAmount(sub.totTotalArr)}</td>
+          <td class="right font-bold" style="font-size:8.2pt;">${formatAmount(sub.totNet)}</td>
         </tr>
       `;
     }

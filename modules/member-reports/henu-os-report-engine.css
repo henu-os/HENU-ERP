@@ -229,7 +229,7 @@ body.erp-module {
   margin-bottom: 12px;
 }
 
-.erp-error-state i {
+.erp-error-state > i {
   font-size: 40px;
   color: var(--erp-danger);
   display: block;

@@ -36,21 +36,33 @@
 
   <!-- Filter Strip -->
   <div class="filter-strip">
-    <div class="filter-group" style="min-width:200px; flex:1; max-width:300px;">
+    <div class="filter-group" style="width:155px;">
+      <label class="filter-label">Bill Type:</label>
+      <select class="filter-select" id="filterBillType">
+        <option value="">-- All Bill Types --</option>
+      </select>
+    </div>
+
+    <div class="filter-group" style="min-width:190px; flex:1; max-width:280px;">
       <label class="filter-label">Select Member:</label>
       <select class="filter-select" id="filterMember">
         <option value="">-- All Members --</option>
       </select>
     </div>
 
-    <div class="filter-group" style="width:100px;">
+    <div class="filter-group" style="width:90px;">
       <label class="filter-label">Wing:</label>
       <input type="text" class="filter-input" id="filterWing" placeholder="All">
     </div>
 
-    <div class="filter-group" style="width:140px;">
-      <label class="filter-label">As on Date:</label>
-      <input type="date" class="filter-input" id="filterAsOnDate">
+    <div class="filter-group" style="width:130px;">
+      <label class="filter-label">From Date:</label>
+      <input type="date" class="filter-input" id="filterFromDate">
+    </div>
+
+    <div class="filter-group" style="width:130px;">
+      <label class="filter-label">To Date:</label>
+      <input type="date" class="filter-input" id="filterToDate">
     </div>
 
     <div class="filter-group" style="align-self:flex-end;">

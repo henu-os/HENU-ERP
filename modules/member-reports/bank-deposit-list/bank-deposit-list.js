@@ -19,16 +19,37 @@
     document.getElementById('btnRefresh')?.addEventListener('click', () => loadDeposits());
     document.getElementById('btnApplyFilters')?.addEventListener('click', () => loadDeposits());
     document.getElementById('btnReset')?.addEventListener('click', () => resetFilters());
+    document.getElementById('filterBillType')?.addEventListener('change', () => loadDeposits());
     document.getElementById('btnPrint')?.addEventListener('click', () => window.print());
     document.getElementById('btnPdf')?.addEventListener('click', () => window.print());
   }
 
   function resetFilters() {
+    const btEl = document.getElementById('filterBillType');
+    if (btEl) btEl.value = '';
     document.getElementById('filterBankName').value = '';
     document.getElementById('filterPaymentMode').value = '';
     document.getElementById('filterDateFrom').value = '';
     document.getElementById('filterDateTo').value = '';
     loadDeposits();
+  }
+
+  function populateBillTypeDropdown(billTypes) {
+    const sel = document.getElementById('filterBillType');
+    if (!sel || !Array.isArray(billTypes) || billTypes.length === 0) return;
+    const prev = sel.value;
+    const seen = new Set();
+    let html = '<option value="">-- All Bill Types --</option>';
+    billTypes.forEach(bt => {
+      const name = String(bt || '').trim();
+      const key = name.toUpperCase();
+      if (name && !seen.has(key)) {
+        seen.add(key);
+        html += `<option value="${HenuOsReportEngine.escapeHtml(name)}">${HenuOsReportEngine.escapeHtml(name)}</option>`;
+      }
+    });
+    sel.innerHTML = html;
+    if (prev) sel.value = prev;
   }
 
   async function loadDeposits() {
@@ -39,6 +60,7 @@
     HenuOsReportEngine.renderLoading(container, 'Loading bank deposits from HENU ERP database...');
 
     const ctx = HenuOsReportEngine.getSystemContext();
+    const billType = document.getElementById('filterBillType')?.value?.trim() || '';
     const bankName = document.getElementById('filterBankName')?.value?.trim() || '';
     const paymentMode = document.getElementById('filterPaymentMode')?.value || '';
     const fromDate = document.getElementById('filterDateFrom')?.value || '';
@@ -48,6 +70,8 @@
       const params = new URLSearchParams();
       params.append('societyId', ctx.societyId);
       if (ctx.fyId) params.append('fyId', ctx.fyId);
+      if (ctx.fyCode) params.append('fyCode', ctx.fyCode);
+      if (billType) params.append('billType', billType);
       if (bankName) params.append('bankName', bankName);
       if (paymentMode) params.append('paymentMode', paymentMode);
       if (fromDate) params.append('fromDate', fromDate);
@@ -59,6 +83,7 @@
       }
 
       const data = await res.json();
+      if (data.billTypes) populateBillTypeDropdown(data.billTypes);
       const deposits = data.deposits || data.items || [];
       const society = data.society || {};
 

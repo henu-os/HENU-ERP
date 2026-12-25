@@ -58,6 +58,122 @@ function smEscHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function smExtractPinFromAddress(addr) {
+  const m = String(addr || '').match(/\b([1-9]\d{5})\b/);
+  return m ? m[1] : '';
+}
+
+function smExtractCityFromAddress(addr) {
+  const text = String(addr || '').trim();
+  if (!text) return '';
+
+  const cityAliases = [
+    ['navi mumbai', 'Navi Mumbai'],
+    ['mira bhayandar', 'Mira Bhayandar'],
+    ['mira-bhayandar', 'Mira Bhayandar'],
+    ['new delhi', 'New Delhi'],
+    ['greater noida', 'Greater Noida'],
+    ['vasai virar', 'Vasai-Virar'],
+    ['vasai-virar', 'Vasai-Virar'],
+    ['mumbai', 'Mumbai'],
+    ['bombay', 'Mumbai'],
+    ['thane', 'Thane'],
+    ['pune', 'Pune'],
+    ['poona', 'Pune'],
+    ['nashik', 'Nashik'],
+    ['nagpur', 'Nagpur'],
+    ['kalyan', 'Kalyan'],
+    ['dombivli', 'Dombivli'],
+    ['panvel', 'Panvel'],
+    ['kharghar', 'Navi Mumbai'],
+    ['vashi', 'Navi Mumbai'],
+    ['nerul', 'Navi Mumbai'],
+    ['belapur', 'Navi Mumbai'],
+    ['airoli', 'Navi Mumbai'],
+    ['vasai', 'Vasai'],
+    ['virar', 'Virar'],
+    ['ulhasnagar', 'Ulhasnagar'],
+    ['ambernath', 'Ambernath'],
+    ['badlapur', 'Badlapur'],
+    ['palghar', 'Palghar'],
+    ['boisar', 'Palghar'],
+    ['aurangabad', 'Aurangabad'],
+    ['chhatrapati sambhajinagar', 'Chhatrapati Sambhajinagar'],
+    ['solapur', 'Solapur'],
+    ['kolhapur', 'Kolhapur'],
+    ['sangli', 'Sangli'],
+    ['satara', 'Satara'],
+    ['ratnagiri', 'Ratnagiri'],
+    ['jalgaon', 'Jalgaon'],
+    ['akola', 'Akola'],
+    ['amravati', 'Amravati'],
+    ['nanded', 'Nanded'],
+    ['latur', 'Latur'],
+    ['alibag', 'Alibag'],
+    ['karjat', 'Karjat'],
+    ['lonavala', 'Lonavala'],
+    ['ahmedabad', 'Ahmedabad'],
+    ['surat', 'Surat'],
+    ['vadodara', 'Vadodara'],
+    ['baroda', 'Vadodara'],
+    ['rajkot', 'Rajkot'],
+    ['vapi', 'Vapi'],
+    ['valsad', 'Valsad'],
+    ['bengaluru', 'Bengaluru'],
+    ['bangalore', 'Bengaluru'],
+    ['chennai', 'Chennai'],
+    ['madras', 'Chennai'],
+    ['hyderabad', 'Hyderabad'],
+    ['kolkata', 'Kolkata'],
+    ['calcutta', 'Kolkata'],
+    ['delhi', 'Delhi'],
+    ['noida', 'Noida'],
+    ['gurugram', 'Gurugram'],
+    ['gurgaon', 'Gurugram'],
+    ['jaipur', 'Jaipur'],
+    ['indore', 'Indore'],
+    ['bhopal', 'Bhopal'],
+    ['lucknow', 'Lucknow'],
+    ['chandigarh', 'Chandigarh'],
+    ['panaji', 'Panaji'],
+    ['margao', 'Margao'],
+    ['goa', 'Goa']
+  ];
+
+  const lower = text.toLowerCase();
+  for (const [key, label] of cityAliases) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+      return label;
+    }
+  }
+
+  const pin = smExtractPinFromAddress(text);
+  if (pin) {
+    if (pin.startsWith('4007')) return 'Navi Mumbai';
+    if (pin.startsWith('4006')) return 'Thane';
+    if (pin.startsWith('400')) return 'Mumbai';
+    if (pin === '401105' || pin === '401107' || pin === '401101') return 'Mira Bhayandar';
+    if (pin.startsWith('4012') || pin.startsWith('4013')) return 'Vasai-Virar';
+    if (pin.startsWith('401')) return 'Palghar';
+    if (pin.startsWith('4212')) return 'Dombivli';
+    if (pin.startsWith('4213')) return 'Kalyan';
+    if (pin.startsWith('4102')) return 'Panvel';
+    if (pin.startsWith('411')) return 'Pune';
+    if (pin.startsWith('422')) return 'Nashik';
+    if (pin.startsWith('440')) return 'Nagpur';
+    if (pin.startsWith('110')) return 'New Delhi';
+    if (pin.startsWith('380')) return 'Ahmedabad';
+    if (pin.startsWith('395')) return 'Surat';
+    if (pin.startsWith('560')) return 'Bengaluru';
+    if (pin.startsWith('600')) return 'Chennai';
+    if (pin.startsWith('500')) return 'Hyderabad';
+    if (pin.startsWith('700')) return 'Kolkata';
+  }
+
+  return '';
+}
+
 // ── Render List ───────────────────────────────────────────
 function smRenderList(list) {
   const tbody = document.getElementById('sm-tbody');
@@ -74,7 +190,8 @@ function smRenderList(list) {
     const code = smEscHtml(s.societyCode || s.SocietyCode || '');
     const name = smEscHtml(s.societyName || s.SocietyName || '');
     const regno = smEscHtml(s.registrationNo || s.RegistrationNo || '');
-    const city = smEscHtml(s.city || s.City || '');
+    const rawCity = s.city || s.City || smExtractCityFromAddress(s.address || s.Address || '');
+    const city = smEscHtml(rawCity);
     const pan = smEscHtml(s.panNumber || s.PANNumber || '—');
     const tan = smEscHtml(s.tan || s.TAN || '—');
     const gst = smEscHtml(s.gstNumber || s.GSTNumber || '—');
@@ -240,13 +357,18 @@ async function smSave() {
   }
 
   const gstOn = document.getElementById('sm-gst-toggle').checked;
+  const addrVal = val('sm-addr');
+  const detectedCity = smExtractCityFromAddress(addrVal);
+  const detectedPin = smExtractPinFromAddress(addrVal);
 
   const payload = {
     SocietyCode: code,
     SocietyName: name,
     StartingYear: val('sm-startyear'),
     RegistrationNo: val('sm-regno'),
-    Address: val('sm-addr'),
+    Address: addrVal,
+    City: detectedCity,
+    Pincode: detectedPin,
     Email: val('sm-email'),
     PANNumber: val('sm-pan'),
     TAN: val('sm-tan'),
