@@ -1545,12 +1545,47 @@
     document.getElementById('modal-auto-generate').style.display = 'flex';
   };
 
-  async function withMinLoader(title, subtitle, asyncTask, minMs) {
+  async function withMinLoader(title, subtitle, asyncTask, minMs, totalCount) {
     var loader = document.getElementById('mb-action-loader');
     var tEl = document.getElementById('mb-loader-title');
     var sEl = document.getElementById('mb-loader-sub');
+    var rEl = document.getElementById('mb-loader-remaining');
+    var pEl = document.getElementById('mb-loader-pct');
+    var barEl = document.getElementById('mb-loader-bar');
+
     if (tEl) tEl.textContent = title || 'Processing...';
     if (sEl) sEl.textContent = subtitle || 'Please wait...';
+
+    var count = (typeof totalCount === 'number' && totalCount > 0) ? totalCount : 0;
+    var progressTimer = null;
+
+    if (barEl) {
+      barEl.classList.remove('mb-bar-indeterminate');
+      barEl.style.width = '0%';
+    }
+
+    if (count > 0) {
+      if (rEl) rEl.textContent = count + ' to go (0 / ' + count + ')';
+      if (pEl) pEl.textContent = '0%';
+
+      var duration = minMs || 3000;
+      var startedAt = Date.now();
+      progressTimer = setInterval(function () {
+        var elapsed = Date.now() - startedAt;
+        var ratio = Math.min(0.92, (elapsed / duration) * 0.92);
+        var pct = Math.round(ratio * 100);
+        var done = Math.min(count - 1, Math.floor(ratio * count));
+        var remaining = Math.max(1, count - done);
+        if (barEl) barEl.style.width = pct + '%';
+        if (pEl) pEl.textContent = pct + '%';
+        if (rEl) rEl.textContent = remaining + ' to go (' + done + ' / ' + count + ')';
+      }, 120);
+    } else {
+      if (rEl) rEl.textContent = 'Working on your request...';
+      if (pEl) pEl.textContent = '';
+      if (barEl) barEl.classList.add('mb-bar-indeterminate');
+    }
+
     if (loader) loader.style.display = 'flex';
 
     try {
@@ -1558,8 +1593,17 @@
         asyncTask(),
         new Promise(function (resolve) { setTimeout(resolve, minMs || 3000); })
       ]);
+      if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+      if (count > 0) {
+        if (barEl) barEl.style.width = '100%';
+        if (pEl) pEl.textContent = '100%';
+        if (rEl) rEl.textContent = '0 to go (' + count + ' / ' + count + ' completed)';
+        await new Promise(function (resolve) { setTimeout(resolve, 250); });
+      }
       return results[0];
     } finally {
+      if (progressTimer) clearInterval(progressTimer);
+      if (barEl) barEl.classList.remove('mb-bar-indeterminate');
       if (loader) loader.style.display = 'none';
     }
   }
@@ -1585,6 +1629,30 @@
     var sid = parseInt(getActiveSocietyId(), 10);
     var fyid = parseInt(getFyId(), 10);
 
+    // Calculate selected member count for the "X to go" progress indicator
+    var memberFromVal = document.getElementById('ag-member-from') ? document.getElementById('ag-member-from').value : 'ALL';
+    var memberToVal = document.getElementById('ag-member-to') ? document.getElementById('ag-member-to').value : 'ALL';
+    var targetMemberCount = 0;
+    if (Array.isArray(members) && members.length > 0) {
+      var sortedForCount = members.slice().sort(function (a, b) {
+        var fA = (a.wing ? a.wing + '-' : '') + (a.flatNo || a.memCode || '');
+        var fB = (b.wing ? b.wing + '-' : '') + (b.flatNo || b.memCode || '');
+        return fA.localeCompare(fB, undefined, { numeric: true });
+      });
+      var fromI = 0;
+      var toI = sortedForCount.length - 1;
+      if (memberFromVal !== 'ALL') {
+        var fi = sortedForCount.findIndex(function (m) { return String(m.memberId || m.socMemId) === String(memberFromVal); });
+        if (fi >= 0) fromI = fi;
+      }
+      if (memberToVal !== 'ALL') {
+        var ti = sortedForCount.findIndex(function (m) { return String(m.memberId || m.socMemId) === String(memberToVal); });
+        if (ti >= 0) toI = ti;
+      }
+      if (fromI > toI) { var tmpI = fromI; fromI = toI; toI = tmpI; }
+      targetMemberCount = Math.max(1, (toI - fromI) + 1);
+    }
+
     var outcome = await withMinLoader(
       'Generating Bills...',
       'Auto-generating ' + billTypeVal + ' bills for ' + periodVal,
@@ -1595,9 +1663,6 @@
           var token = (typeof Auth !== 'undefined' && Auth.getToken) ? Auth.getToken() : (sessionStorage.getItem('jwtToken') || localStorage.getItem('jwtToken'));
           var headers = { 'Content-Type': 'application/json' };
           if (token) headers['Authorization'] = 'Bearer ' + token;
-
-          var memberFromVal = document.getElementById('ag-member-from') ? document.getElementById('ag-member-from').value : 'ALL';
-          var memberToVal = document.getElementById('ag-member-to') ? document.getElementById('ag-member-to').value : 'ALL';
 
           var res = await fetch(url, {
             method: 'POST',
@@ -1638,7 +1703,8 @@
           return { ok: false, message: 'Failed to connect to billing service.' };
         }
       },
-      3000
+      3000,
+      targetMemberCount
     );
 
     if (outcome && outcome.ok) {

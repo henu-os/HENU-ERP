@@ -2123,6 +2123,14 @@ namespace JeevikaERP.Controllers
                         chqDateVal = pCDate.ToString("yyyy-MM-dd");
                     }
 
+                    using (var cleanDtlCmd = conn.CreateCommand())
+                    {
+                        cleanDtlCmd.Transaction = tx;
+                        cleanDtlCmd.CommandText = "DELETE FROM SocVoucherDetail WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED');";
+                        cleanDtlCmd.Parameters.AddWithValue("@vno", rNo);
+                        cleanDtlCmd.ExecuteNonQuery();
+                    }
+
                     using (var cleanCmd = conn.CreateCommand())
                     {
                         cleanCmd.Transaction = tx;

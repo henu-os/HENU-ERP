@@ -548,6 +548,25 @@ namespace JeevikaERP.Controllers
                 gstUpd.ExecuteNonQuery();
             }
 
+            // Rename INC-1008 ("Interest From Member") -> "Interest" on existing FY databases
+            using (var inc1008Upd = conn.CreateCommand())
+            {
+                inc1008Upd.Transaction = tx;
+                inc1008Upd.CommandText = @"
+                    UPDATE SocAccount
+                    SET AccountName = 'Interest',
+                        BalanceSheetName = CASE
+                            WHEN BalanceSheetName IS NULL OR TRIM(BalanceSheetName) = '' OR LOWER(TRIM(BalanceSheetName)) = 'interest from member'
+                            THEN 'Interest'
+                            ELSE BalanceSheetName
+                        END,
+                        UpdatedAtUtc = datetime('now')
+                    WHERE AccountCode = 'INC-1008'
+                      AND (LOWER(TRIM(AccountName)) = 'interest from member'
+                           OR LOWER(TRIM(COALESCE(BalanceSheetName, ''))) = 'interest from member');";
+                inc1008Upd.ExecuteNonQuery();
+            }
+
             // 3. Guarantee Professional Tax Payable exists even if LIA-1021 is occupied by Output CGST
             using (var ptChk = conn.CreateCommand())
             {

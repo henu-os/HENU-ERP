@@ -789,208 +789,238 @@
           <!-- ── 3. 8 KPI METRIC CARDS (4x2 GRID) ──────────────────────── -->
           <section class="dash-kpi-grid" aria-label="Key Performance Indicators">
             
-            <!-- Card 1: Total Sales / Billing -->
+            <!-- Card 1: Total Billing -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('mr-bill-register')">
               <div class="dash-kpi-top">
-                <span class="dash-kpi-label">TOTAL SALES</span>
-                <span class="dash-kpi-badge trend-up" id="badgeSalesTrend"><i class="bi bi-graph-up-arrow"></i> +14.2%</span>
+                <span class="dash-kpi-label">TOTAL BILLING</span>
+                <span class="dash-kpi-badge neutral" id="badgeSalesTrend">CURRENT FY</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valTotalSales">₹48,25,400</div>
+                <div class="dash-kpi-val" id="valTotalSales">₹0</div>
                 <div class="dash-kpi-spark">
                   <svg id="sparkSales" viewBox="0 0 76 28"></svg>
                 </div>
               </div>
-              <div class="dash-kpi-sub" id="subSales">vs last month (₹42.2L)</div>
+              <div class="dash-kpi-sub" id="subSales">Total billed in active FY</div>
             </div>
 
             <!-- Card 2: Outstanding -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('mr-outstanding-list')">
               <div class="dash-kpi-top">
                 <span class="dash-kpi-label">OUTSTANDING</span>
-                <span class="dash-kpi-badge danger" id="badgeOutstanding">8 OVERDUE</span>
+                <span class="dash-kpi-badge danger" id="badgeOutstanding">0 OVERDUE</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valOutstanding">₹6,40,000</div>
+                <div class="dash-kpi-val" id="valOutstanding">₹0</div>
                 <div class="dash-kpi-spark">
                   <svg id="sparkOutstanding" viewBox="0 0 76 28"></svg>
                 </div>
               </div>
-              <div class="dash-kpi-sub" id="subOutstanding">Action required within 5d</div>
+              <div class="dash-kpi-sub" id="subOutstanding">Unpaid member bill dues</div>
             </div>
 
             <!-- Card 3: Payments Received -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('mr-receipt-register')">
               <div class="dash-kpi-top">
                 <span class="dash-kpi-label">PAYMENTS RECEIVED</span>
-                <span class="dash-kpi-badge info" id="badgeReceived">THIS MONTH</span>
+                <span class="dash-kpi-badge info" id="badgeReceived">ACTIVE FY</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valPaymentsReceived">₹32,80,000</div>
+                <div class="dash-kpi-val" id="valPaymentsReceived">₹0</div>
                 <div class="dash-kpi-spark">
                   <svg id="sparkReceived" viewBox="0 0 76 28"></svg>
                 </div>
               </div>
-              <div class="dash-kpi-sub" id="subReceived">87% settlement through gateways</div>
+              <div class="dash-kpi-sub" id="subReceived">Member receipts &amp; collections</div>
             </div>
 
-            <!-- Card 4: Conversion / Recovery Rate -->
+            <!-- Card 4: Collection Rate -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('ar-dues-advance-ledger')">
               <div class="dash-kpi-top">
-                <span class="dash-kpi-label">CONVERSION RATE</span>
-                <span class="dash-kpi-badge purple" id="badgePending">24 PENDING</span>
+                <span class="dash-kpi-label">COLLECTION RATE</span>
+                <span class="dash-kpi-badge purple" id="badgePending">0 PENDING</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valConversionRate">68.4%</div>
+                <div class="dash-kpi-val" id="valConversionRate">0.0%</div>
                 <div class="dash-kpi-spark">
                   <svg id="sparkConversion" viewBox="0 0 76 28"></svg>
                 </div>
               </div>
-              <div class="dash-kpi-sub" id="subConversion">+4.8% industry average</div>
+              <div class="dash-kpi-sub" id="subConversion">Billed vs. collected ratio</div>
             </div>
 
-            <!-- Card 5: Active Clients / Members -->
+            <!-- Card 5: Active Members -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('member-master')">
               <div class="dash-kpi-top">
-                <span class="dash-kpi-label">ACTIVE CLIENTS</span>
-                <span class="dash-kpi-badge neutral" id="badgeClients">+8 this week</span>
+                <span class="dash-kpi-label">ACTIVE MEMBERS</span>
+                <span class="dash-kpi-badge neutral" id="badgeClients">0 active</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valActiveClients">142</div>
+                <div class="dash-kpi-val" id="valActiveClients">0</div>
               </div>
-              <div class="dash-kpi-sub">98.2% enterprise retention</div>
+              <div class="dash-kpi-sub">Registered flats &amp; units</div>
             </div>
 
-            <!-- Card 6: Active Services / Bank & Cash -->
+            <!-- Card 6: Bank & Cash Balance -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('ar-cash-bank-book')">
               <div class="dash-kpi-top">
-                <span class="dash-kpi-label">ACTIVE SERVICES</span>
-                <span class="dash-kpi-badge neutral">In Catalogue</span>
+                <span class="dash-kpi-label">BANK &amp; CASH BAL</span>
+                <span class="dash-kpi-badge neutral">Net Balance</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valActiveServices">28</div>
+                <div class="dash-kpi-val" id="valActiveServices">₹0</div>
               </div>
-              <div class="dash-kpi-sub">Custom engineering &amp; consulting</div>
+              <div class="dash-kpi-sub">Society cash &amp; bank accounts</div>
             </div>
 
-            <!-- Card 7: Products Sold / Posted Vouchers -->
+            <!-- Card 7: Posted Vouchers -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('voucher-check')">
               <div class="dash-kpi-top">
-                <span class="dash-kpi-label">PRODUCTS SOLD</span>
-                <span class="dash-kpi-badge neutral">Digital &amp; Source</span>
+                <span class="dash-kpi-label">POSTED VOUCHERS</span>
+                <span class="dash-kpi-badge neutral">Active FY</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valProductsSold">315</div>
+                <div class="dash-kpi-val" id="valProductsSold">0</div>
               </div>
-              <div class="dash-kpi-sub">Licenses &amp; micro-modules</div>
+              <div class="dash-kpi-sub">Receipts, payments &amp; journals</div>
             </div>
 
-            <!-- Card 8: Orders in Pipeline -->
+            <!-- Card 8: Pending Bills -->
             <div class="dash-kpi-card" onclick="WorkspaceManager.openModule('mr-outstanding-list')">
               <div class="dash-kpi-top">
-                <span class="dash-kpi-label">ORDERS IN PIPELINE</span>
-                <span class="dash-kpi-badge neutral" id="badgePipeline">₹18.9L value</span>
+                <span class="dash-kpi-label">PENDING BILLS</span>
+                <span class="dash-kpi-badge neutral" id="badgePipeline">₹0 value</span>
               </div>
               <div class="dash-kpi-mid">
-                <div class="dash-kpi-val" id="valOrdersPipeline">19</div>
+                <div class="dash-kpi-val" id="valOrdersPipeline">0</div>
               </div>
-              <div class="dash-kpi-sub">Scheduled for fulfillment</div>
+              <div class="dash-kpi-sub">Awaiting member payment</div>
             </div>
 
           </section>
 
-          <!-- ── 4. ANALYTICS CHART & SIDEBAR SECTION ──────────────────── -->
-          <main class="dash-content-grid">
-            
-            <!-- LEFT: Performance Analytics Chart -->
-            <section class="dash-analytics-card">
-              <div class="dash-analytics-header">
-                <div>
-                  <h2 class="dash-analytics-title">Revenue &amp; Sales Performance</h2>
-                  <p class="dash-analytics-sub">Real-time performance comparison vs previous cycle</p>
+          <!-- ── 4. MODULE SHORTCUTS GRID ─────────────────────────────── -->
+          <section class="dash-shortcuts-section" aria-label="Module Shortcuts">
+            <div class="dash-shortcuts-header">
+              <h2 class="dash-shortcuts-title">
+                <i class="bi bi-grid-1x2-fill"></i>
+                <span>Module Shortcuts</span>
+              </h2>
+              <span class="dash-shortcuts-sub">Quick jump to society accounting, billing, and reporting modules</span>
+            </div>
+
+            <div class="dash-shortcuts-grid">
+
+              <!-- Masters -->
+              <div class="dash-shortcut-card">
+                <div class="dash-shortcut-card-header">
+                  <h3 class="dash-shortcut-card-title">
+                    <span class="dash-shortcut-icon masters"><i class="bi bi-grid-3x3-gap-fill"></i></span>
+                    <span>Masters</span>
+                  </h3>
                 </div>
-
-                <div class="dash-chart-controls">
-                  <div class="dash-legend">
-                    <div class="legend-item">
-                      <span class="legend-dot billed"></span>
-                      <span>Current</span>
-                    </div>
-                    <div class="legend-item">
-                      <span class="legend-dot expenses"></span>
-                      <span>Target</span>
-                    </div>
-                  </div>
-
-                  <div class="dash-time-pills">
-                    <button type="button" class="time-pill-btn" data-timeframe="7D">7D</button>
-                    <button type="button" class="time-pill-btn" data-timeframe="30D">30D</button>
-                    <button type="button" class="time-pill-btn" data-timeframe="90D">90D</button>
-                    <button type="button" class="time-pill-btn" data-timeframe="1Y">1Y</button>
-                    <button type="button" class="time-pill-btn active" data-timeframe="ALL FY">FY</button>
-                  </div>
+                <div class="dash-shortcut-items">
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('society-master')"><i class="bi bi-building"></i><span>Society Master</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('member-master')"><i class="bi bi-people"></i><span>Member Master</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('account-master')"><i class="bi bi-journal-text"></i><span>Account Master</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('group-master')"><i class="bi bi-diagram-3"></i><span>Group Master</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('billing-master')"><i class="bi bi-sliders"></i><span>Billing Master</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('opening-balances')"><i class="bi bi-scale"></i><span>Opening Balances</span></button>
                 </div>
               </div>
 
-              <!-- Canvas Chart Container -->
-              <div class="dash-chart-container">
-                <canvas id="analyticsCanvas"></canvas>
-                <div class="chart-tooltip" id="chartTooltip"></div>
-              </div>
-
-              <!-- Chart Footnote Stats -->
-              <div class="dash-chart-footer">
-                <div class="chart-footer-stat">
-                  <span class="cfs-label">Avg Monthly Billing</span>
-                  <span class="cfs-val" id="statAvgBilling">₹4,02,116</span>
+              <!-- Transactions -->
+              <div class="dash-shortcut-card">
+                <div class="dash-shortcut-card-header">
+                  <h3 class="dash-shortcut-card-title">
+                    <span class="dash-shortcut-icon transactions"><i class="bi bi-lightning-charge-fill"></i></span>
+                    <span>Transactions</span>
+                  </h3>
                 </div>
-                <div class="chart-footer-stat">
-                  <span class="cfs-label">Collection Velocity</span>
-                  <span class="cfs-val" style="color:#10b981;" id="statVelocity">87.4% on-time</span>
-                </div>
-                <div class="chart-footer-stat">
-                  <span class="cfs-label">Operating Ratio</span>
-                  <span class="cfs-val" style="color:#5b46e5;" id="statOpRatio">52.8%</span>
-                </div>
-              </div>
-            </section>
-
-            <!-- RIGHT: Pending Approvals & Live Activity Stream -->
-            <aside class="dash-side-column">
-              
-              <!-- Pending Approvals Panel -->
-              <div class="dash-panel-card">
-                <div class="dash-panel-header">
-                  <div class="dash-panel-title-wrap">
-                    <i class="bi bi-stars"></i>
-                    <h3 class="dash-panel-title">Pending Approvals</h3>
-                  </div>
-                  <span class="dash-count-pill" id="pendingApprovalsCount">1 PENDING</span>
-                </div>
-
-                <div class="dash-item-list custom-scroll" id="pendingApprovalsList">
-                  <!-- Dynamic actionable items populated by dashboard.js -->
+                <div class="dash-shortcut-items">
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('member-bill')"><i class="bi bi-receipt-cutoff"></i><span>Generate Bill</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('member-receipt')"><i class="bi bi-receipt"></i><span>Member Receipt</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('payment-entry')"><i class="bi bi-cash-stack"></i><span>Payment Entry</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('journal-voucher')"><i class="bi bi-journal-plus"></i><span>Journal Voucher</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('contra-entry')"><i class="bi bi-arrow-left-right"></i><span>Contra Entry</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('bank-reco')"><i class="bi bi-bank"></i><span>Bank Reco</span></button>
                 </div>
               </div>
 
-              <!-- Recent Live Transactions Feed -->
-              <div class="dash-panel-card">
-                <div class="dash-panel-header">
-                  <div class="dash-panel-title-wrap">
-                    <i class="bi bi-activity" style="color:#5b46e5;"></i>
-                    <h3 class="dash-panel-title">Live Transactions Feed</h3>
-                  </div>
-                  <span class="dash-kpi-badge neutral" style="font-size:10px; cursor:pointer;" onclick="WorkspaceManager.openModule('voucher-check')">View All</span>
+              <!-- Member Reports -->
+              <div class="dash-shortcut-card">
+                <div class="dash-shortcut-card-header">
+                  <h3 class="dash-shortcut-card-title">
+                    <span class="dash-shortcut-icon member-reports"><i class="bi bi-people-fill"></i></span>
+                    <span>Member Reports</span>
+                  </h3>
                 </div>
-
-                <div class="dash-item-list custom-scroll" id="recentActivityList">
-                  <!-- Dynamic recent entries populated by dashboard.js -->
+                <div class="dash-shortcut-items">
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('mr-outstanding-list')"><i class="bi bi-exclamation-circle"></i><span>Outstanding List</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('mr-bill-register')"><i class="bi bi-file-earmark-spreadsheet"></i><span>Bill Register</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('mr-receipt-register')"><i class="bi bi-file-earmark-check"></i><span>Receipt Register</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('mr-member-account-head-wise')"><i class="bi bi-person-lines-fill"></i><span>Member Ledger</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('mr-bill-format')"><i class="bi bi-printer"></i><span>Bill Format</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('mr-bank-deposit-list')"><i class="bi bi-cash-coin"></i><span>Bank Deposit List</span></button>
                 </div>
               </div>
 
-            </aside>
+              <!-- Account Reports -->
+              <div class="dash-shortcut-card">
+                <div class="dash-shortcut-card-header">
+                  <h3 class="dash-shortcut-card-title">
+                    <span class="dash-shortcut-icon account-reports"><i class="bi bi-file-earmark-text-fill"></i></span>
+                    <span>Account Reports</span>
+                  </h3>
+                </div>
+                <div class="dash-shortcut-items">
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-cash-bank-book')"><i class="bi bi-book"></i><span>Cash / Bank Book</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-account-ledger')"><i class="bi bi-journal-bookmark"></i><span>Account Ledger</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-trial-balance')"><i class="bi bi-list-columns-reverse"></i><span>Trial Balance</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-income-expenditure')"><i class="bi bi-bar-chart-line"></i><span>Income &amp; Exp.</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-balance-sheet')"><i class="bi bi-clipboard-data"></i><span>Balance Sheet</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-dues-advance-ledger')"><i class="bi bi-wallet2"></i><span>Dues / Advance</span></button>
+                </div>
+              </div>
 
-          </main>
+              <!-- Additional Reports -->
+              <div class="dash-shortcut-card">
+                <div class="dash-shortcut-card-header">
+                  <h3 class="dash-shortcut-card-title">
+                    <span class="dash-shortcut-icon additional-reports"><i class="bi bi-file-earmark-diff-fill"></i></span>
+                    <span>Additional Reports</span>
+                  </h3>
+                </div>
+                <div class="dash-shortcut-items">
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('voucher-check')"><i class="bi bi-check2-square"></i><span>Voucher Check</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('adr-gst-report')"><i class="bi bi-percent"></i><span>GST Report</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('adr-tds-report')"><i class="bi bi-file-earmark-ruled"></i><span>TDS Report</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('adr-budget-report')"><i class="bi bi-pie-chart"></i><span>Budget Report</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('adr-fund-reports')"><i class="bi bi-safe"></i><span>Fund Reports</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ar-monthly-report')"><i class="bi bi-calendar-check"></i><span>Monthly Report</span></button>
+                </div>
+              </div>
+
+              <!-- Utilities & Communication -->
+              <div class="dash-shortcut-card">
+                <div class="dash-shortcut-card-header">
+                  <h3 class="dash-shortcut-card-title">
+                    <span class="dash-shortcut-icon utilities"><i class="bi bi-tools"></i></span>
+                    <span>Utilities &amp; Comms</span>
+                  </h3>
+                </div>
+                <div class="dash-shortcut-items">
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('whatsapp-inbox')"><i class="bi bi-whatsapp"></i><span>WhatsApp Blast</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('fixed-asset')"><i class="bi bi-laptop"></i><span>Fixed Assets</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ut-rebuild')"><i class="bi bi-arrow-repeat"></i><span>Rebuild</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ut-check-difference')"><i class="bi bi-search"></i><span>Check Difference</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ut-last-year-bf')"><i class="bi bi-box-arrow-in-left"></i><span>Last Year B/f</span></button>
+                  <button type="button" class="dash-shortcut-btn" onclick="WorkspaceManager.openModule('ut-new-year-cf')"><i class="bi bi-box-arrow-right"></i><span>New Year C/f</span></button>
+                </div>
+              </div>
+
+            </div>
+          </section>
 
         </div>
 

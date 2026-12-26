@@ -1210,16 +1210,31 @@
     </div>
   </div>
 
-  <!-- 3-SECOND ACTION LOADER OVERLAY -->
+  <!-- 3-SECOND ACTION LOADER OVERLAY (LINEAR BLUE PROGRESS BAR) -->
   <div id="mb-action-loader" style="display:none; position:fixed; inset:0; background:rgba(15, 23, 42, 0.55); backdrop-filter:blur(2px); z-index:200000; align-items:center; justify-content:center;">
-    <div style="background:#ffffff; border-radius:12px; padding:26px 36px; box-shadow:0 20px 50px rgba(15,23,42,0.3); display:flex; flex-direction:column; align-items:center; gap:14px; min-width:290px; border:1px solid #e2e8f0;">
-      <div style="width:44px; height:44px; border:4px solid #dbeafe; border-top-color:#2563eb; border-radius:50%; animation:mbSpin 0.8s linear infinite;"></div>
-      <div id="mb-loader-title" style="font-size:15px; font-weight:800; color:#0f172a; letter-spacing:-0.2px;">Processing...</div>
-      <div id="mb-loader-sub" style="font-size:12px; font-weight:600; color:#64748b; text-align:center;">Please wait while we update your bills</div>
+    <div style="background:#ffffff; border-radius:12px; padding:24px 30px; box-shadow:0 20px 50px rgba(15,23,42,0.3); display:flex; flex-direction:column; gap:12px; width:380px; max-width:92vw; border:1px solid #e2e8f0;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div id="mb-loader-title" style="font-size:15px; font-weight:800; color:#0f172a; letter-spacing:-0.2px;">Processing...</div>
+        <div id="mb-loader-pct" style="font-size:12px; font-weight:800; color:#2563eb;">0%</div>
+      </div>
+      <div id="mb-loader-remaining" style="font-size:12.5px; font-weight:700; color:#1e40af; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:6px 10px; text-align:center;">
+        Preparing...
+      </div>
+      <div style="width:100%; height:10px; background:#e2e8f0; border-radius:999px; overflow:hidden; position:relative;">
+        <div id="mb-loader-bar" style="width:0%; height:100%; background:linear-gradient(90deg, #2563eb, #3b82f6); border-radius:999px; transition:width 0.2s ease;"></div>
+      </div>
+      <div id="mb-loader-sub" style="font-size:11.5px; font-weight:600; color:#64748b; text-align:center;">Please wait while we update your bills</div>
     </div>
   </div>
   <style>
-    @keyframes mbSpin { to { transform: rotate(360deg); } }
+    @keyframes mbIndeterminate {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(350%); }
+    }
+    .mb-bar-indeterminate {
+      width: 35% !important;
+      animation: mbIndeterminate 1.2s infinite ease-in-out;
+    }
   </style>
 
   <!-- 2. MULTI CHANGE MODAL (MATCHING IMAGE 2) -->

@@ -154,6 +154,56 @@ namespace JeevikaERP.Controllers
                 decimal effectiveReceived = Math.Max(totalPaid, totalReceipts);
                 decimal collectionRate = totalBilled > 0 ? Math.Round((effectiveReceived / totalBilled) * 100m, 1) : 0m;
 
+                // Monthly billed & received series for KPI sparklines
+                var monthLabels = new[] { "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar" };
+                var billedSeries = new decimal[12];
+                var receivedSeries = new decimal[12];
+
+                using (var fyConn = SqliteScopeHelper.OpenFy(mgr, societyId, resolvedFy, "DASH_FY_TREND"))
+                {
+                    using (var cmd = fyConn.CreateCommand())
+                    {
+                        cmd.CommandText = @"
+                            SELECT CAST(strftime('%m', BillDate) AS INTEGER) AS M, COALESCE(SUM(TotalAmount), 0)
+                            FROM SocMemberBill
+                            WHERE COALESCE(IsDeleted, 0) = 0
+                              AND UPPER(COALESCE(Status, '')) NOT IN ('CANCELLED', 'DELETED')
+                              AND BillDate IS NOT NULL
+                            GROUP BY M;";
+                        using var r = cmd.ExecuteReader();
+                        while (r.Read())
+                        {
+                            int m = r.IsDBNull(0) ? 0 : r.GetInt32(0);
+                            if (m >= 1 && m <= 12)
+                            {
+                                int fyIdx = m >= 4 ? m - 4 : m + 8;
+                                billedSeries[fyIdx] = Convert.ToDecimal(r.GetValue(1));
+                            }
+                        }
+                    }
+
+                    using (var cmd = fyConn.CreateCommand())
+                    {
+                        cmd.CommandText = @"
+                            SELECT CAST(strftime('%m', VoucherDate) AS INTEGER) AS M, COALESCE(SUM(TotalAmount), 0)
+                            FROM SocVoucherHeader
+                            WHERE UPPER(Status) != 'DELETED'
+                              AND UPPER(VoucherType) IN ('RV', 'OR', 'MRV', 'RECEIPT', 'OTHERRECEIPT', 'MEMBER_RCP')
+                              AND VoucherDate IS NOT NULL
+                            GROUP BY M;";
+                        using var r = cmd.ExecuteReader();
+                        while (r.Read())
+                        {
+                            int m = r.IsDBNull(0) ? 0 : r.GetInt32(0);
+                            if (m >= 1 && m <= 12)
+                            {
+                                int fyIdx = m >= 4 ? m - 4 : m + 8;
+                                receivedSeries[fyIdx] = Convert.ToDecimal(r.GetValue(1));
+                            }
+                        }
+                    }
+                }
+
                 return Ok(new
                 {
                     success = true,
@@ -165,16 +215,25 @@ namespace JeevikaERP.Controllers
                     kpis = new
                     {
                         totalMembers,
+                        activeMembers = totalMembers,
                         activeFlats,
                         totalBilled,
                         totalPaid,
                         totalReceived = effectiveReceived,
                         totalOutstanding,
                         overdueCount,
+                        pendingActionsCount = overdueCount,
                         collectionRate,
                         totalVouchers,
                         totalExpenses = totalPayments,
-                        bankAndCashBalance = bankAndCashBal
+                        bankAndCashBalance = bankAndCashBal,
+                        bankAndCashBal = bankAndCashBal
+                    },
+                    analytics = new
+                    {
+                        labels = monthLabels,
+                        billed = billedSeries,
+                        received = receivedSeries
                     },
                     pendingApprovals
                 });

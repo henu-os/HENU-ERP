@@ -2226,42 +2226,37 @@
     var memberRowsCount = (meta.members || []).length;
     var listMax = memberRowsCount + 1;
 
-    function buildMemberMatchExpr(r) {
+    function buildMemberVlookup(r, colFromB, fallbackVal) {
       var colRef = 'C' + r;
-      return 'IFERROR(MATCH(TRIM(' + colRef + '&""), Lists!$B$2:$B$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(' + colRef + ', Lists!$B$2:$B$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(IFERROR(VALUE(' + colRef + '), ' + colRef + '), Lists!$B$2:$B$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(TRIM(' + colRef + '&""), Lists!$M$2:$M$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(TRIM(' + colRef + '&""), Lists!$N$2:$N$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(TRIM(' + colRef + '&""), Lists!$D$2:$D$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(' + colRef + ', Lists!$D$2:$D$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(TRIM(' + colRef + '&""), Lists!$O$2:$O$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(TRIM(' + colRef + '&""), Lists!$P$2:$P$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(SUBSTITUTE(TRIM(' + colRef + '&""), "/", "-"), Lists!$B$2:$B$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(SUBSTITUTE(TRIM(' + colRef + '&""), "-", "/"), Lists!$B$2:$B$' + listMax + ', 0), ' +
-             'IFERROR(MATCH(SUBSTITUTE(TRIM(' + colRef + '&""), "/", "-"), Lists!$D$2:$D$' + listMax + ', 0), ' +
-             'MATCH(SUBSTITUTE(TRIM(' + colRef + '&""), "-", "/"), Lists!$D$2:$D$' + listMax + ', 0)))))))))))))';
-    }
-
-    function buildMemberMatchFull(r) {
-      return 'IFERROR(' + buildMemberMatchExpr(r) + ', MATCH(TRIM(D' + r + '&""), Lists!$C$2:$C$' + listMax + ', 0))';
+      var colFromD = colFromB - 2; // Flat No (col D) is 2 columns right of Member Code (col B)
+      var rangeB = 'Lists!$B$2:$L$' + listMax;
+      var rangeD = 'Lists!$D$2:$L$' + listMax;
+      var keyTrim = 'TRIM(' + colRef + '&"")';
+      var keyDash = 'SUBSTITUTE(' + keyTrim + ',"/","-")';
+      var keySlash = 'SUBSTITUTE(' + keyTrim + ',"-","/")';
+      return 'IFERROR(VLOOKUP(' + keyTrim + ',' + rangeB + ',' + colFromB + ',FALSE),' +
+             'IFERROR(VLOOKUP(' + keyTrim + ',' + rangeD + ',' + colFromD + ',FALSE),' +
+             'IFERROR(VLOOKUP(' + keyDash + ',' + rangeB + ',' + colFromB + ',FALSE),' +
+             'IFERROR(VLOOKUP(' + keySlash + ',' + rangeB + ',' + colFromB + ',FALSE),' +
+             fallbackVal + '))))';
     }
 
     if (withMembers && meta.members && meta.members.length > 0) {
       meta.members.forEach(function (m) {
         var excelRowNum = wsData.length + 1;
-        var matchC = buildMemberMatchExpr(excelRowNum);
-        var fMemName = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$C$2:$C$' + listMax + ', ' + matchC + '), "' + (m.memName || '').replace(/"/g, '""') + '"))';
-        var fFlat = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$D$2:$D$' + listMax + ', ' + matchC + '), "' + (m.flatNo || '').replace(/"/g, '""') + '"))';
-        var fAmt = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$J$2:$J$' + listMax + ', ' + matchC + '), ' + (m.netDue || 0) + '))';
-        var fPrinLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$K$2:$K$' + listMax + ', ' + matchC + '), 0))';
-        var fIntLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$L$2:$L$' + listMax + ', ' + matchC + '), 0))';
+        var escName = '"' + (m.memName || '').replace(/"/g, '""') + '"';
+        var escFlat = '"' + (m.flatNo || '').replace(/"/g, '""') + '"';
+        var fMemName = 'IF(C' + excelRowNum + '="","", ' + buildMemberVlookup(excelRowNum, 2, escName) + ')';
+        var fFlat = 'IF(C' + excelRowNum + '="","", ' + buildMemberVlookup(excelRowNum, 3, escFlat) + ')';
+        var fAmt = 'IF(C' + excelRowNum + '="",0,' + buildMemberVlookup(excelRowNum, 9, m.netDue || 0) + ')';
+        var fPrinLookup = buildMemberVlookup(excelRowNum, 10, 0);
+        var fIntLookup = buildMemberVlookup(excelRowNum, 11, 0);
         var fInt = isPrincipalFirst
-          ? 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - N' + excelRowNum + '), 0), 0)'
-          : 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0), 0)';
+          ? 'IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - N' + excelRowNum + '), 0)'
+          : 'IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0)';
         var fPrin = isPrincipalFirst
-          ? 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fPrinLookup + ')), 0), 0)'
-          : 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0), 0)';
+          ? 'IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fPrinLookup + ')), 0)'
+          : 'IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0)';
 
         var mNet = m.netDue || 0;
         var mPrinDue = m.principalDue || 0;
@@ -2300,35 +2295,34 @@
       // Blank Template: Provide 100 blank entry rows with dynamic formulas and defaults
       for (var b = 0; b < 100; b++) {
         var excelRowNum = wsData.length + 1;
-        var matchC = buildMemberMatchExpr(excelRowNum);
-        var fMemName = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$C$2:$C$' + listMax + ', ' + matchC + '), ""))';
-        var fFlat = 'IF(C' + excelRowNum + '="", "", IFERROR(INDEX(Lists!$D$2:$D$' + listMax + ', ' + matchC + '), ""))';
-        var fAmt = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$J$2:$J$' + listMax + ', ' + matchC + '), 0))';
-        var fPrinLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$K$2:$K$' + listMax + ', ' + matchC + '), 0))';
-        var fIntLookup = 'IF(C' + excelRowNum + '="", 0, IFERROR(INDEX(Lists!$L$2:$L$' + listMax + ', ' + matchC + '), 0))';
+        var fMemName = 'IF(C' + excelRowNum + '="","", ' + buildMemberVlookup(excelRowNum, 2, '""') + ')';
+        var fFlat = 'IF(C' + excelRowNum + '="","", ' + buildMemberVlookup(excelRowNum, 3, '""') + ')';
+        var fAmt = 'IF(C' + excelRowNum + '="",0,' + buildMemberVlookup(excelRowNum, 9, 0) + ')';
+        var fPrinLookup = buildMemberVlookup(excelRowNum, 10, 0);
+        var fIntLookup = buildMemberVlookup(excelRowNum, 11, 0);
         var fInt = isPrincipalFirst
-          ? 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - N' + excelRowNum + '), 0), 0)'
-          : 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0), 0)';
+          ? 'IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - N' + excelRowNum + '), 0)'
+          : 'IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fIntLookup + ')), 0)';
         var fPrin = isPrincipalFirst
-          ? 'IFERROR(IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fPrinLookup + ')), 0), 0)'
-          : 'IFERROR(IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0), 0)';
+          ? 'IF(L' + excelRowNum + '>0, MIN(L' + excelRowNum + ', MAX(0, ' + fPrinLookup + ')), 0)'
+          : 'IF(L' + excelRowNum + '>0, MAX(0, L' + excelRowNum + ' - O' + excelRowNum + '), 0)';
 
         wsData.push([
           '', // Receipt Date (blank = today)
           defaultBType, // Bill Type
           '', // Member Code
-          { f: fMemName, v: '' }, // Member Name (Auto-resolved from Code)
-          { f: fFlat, v: '' }, // Flat No (Auto-resolved)
+          { f: fMemName }, // Member Name (Auto-resolved from Code)
+          { f: fFlat }, // Flat No (Auto-resolved)
           'BANK', // Debit Account Type
           defaultBankAcc, // Deposit To Account
           'Cheque', // Payment Mode
           '', // Cheque / Ref No
           '', // Cheque Date
           '', // Drawn On Bank
-          { f: fAmt, v: 0 }, // Received Amount (Auto-pulled from Member Due)
+          { f: fAmt }, // Received Amount (Auto-pulled from Member Due)
           'AUTO', // Allocation Mode
-          { f: fPrin, v: 0 }, // Principal Amount (Auto-split)
-          { f: fInt, v: 0 }, // Interest Amount (Auto-split)
+          { f: fPrin }, // Principal Amount (Auto-split)
+          { f: fInt }, // Interest Amount (Auto-split)
           '', // Against Bill No
           defaultBType + ' Receipt', // Particulars 1
           ''  // Particulars 2
@@ -2511,6 +2505,8 @@
     ];
 
     var wb = XLSX.utils.book_new();
+    wb.Workbook = wb.Workbook || {};
+    wb.Workbook.CalcPr = { fullCalcOnLoad: true };
     XLSX.utils.book_append_sheet(wb, ws, 'Receipt_Entry');
     XLSX.utils.book_append_sheet(wb, wsLists, 'Lists');
 
@@ -2824,6 +2820,7 @@
 
     var tbody = document.getElementById('mr-import-preview-tbody');
     if (tbody) tbody.innerHTML = '';
+    setImportExecError('');
     var statusEl = document.getElementById('mr-import-status-msg');
     if (statusEl) {
       statusEl.style.display = 'none';
@@ -3135,13 +3132,27 @@
     }
   }
 
+  function setImportExecError(msg) {
+    var errEl = document.getElementById('mr-import-exec-error');
+    if (!errEl) return;
+    if (!msg) {
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+    } else {
+      errEl.style.display = 'block';
+      errEl.textContent = msg;
+    }
+  }
+
   window.executeReceiptBulkImport = async function () {
     var validRows = currentValidatedReceiptRows.filter(function (r) { return r.isValid; });
     if (validRows.length === 0) {
+      setImportExecError('No valid receipt rows to import.');
       toast('No valid receipt rows to import.', false);
       return;
     }
 
+    setImportExecError('');
     var btnConfirm = document.getElementById('btn-import-confirm');
     if (btnConfirm) {
       btnConfirm.disabled = true;
@@ -3151,7 +3162,13 @@
     try {
       var sid = parseInt(getActiveSocietyId(), 10) || 0;
       if (!sid) {
-        toast('Active society not identified. Please select a society first.', false);
+        var sidMsg = 'Active society not identified. Please select a society first.';
+        setImportExecError(sidMsg);
+        toast(sidMsg, false);
+        if (btnConfirm) {
+          btnConfirm.disabled = false;
+          btnConfirm.innerHTML = '<i class="bi bi-check-circle-fill"></i> Retry Import';
+        }
         return;
       }
       var fyid = parseInt(getFyId(), 10) || 1;
@@ -3163,9 +3180,18 @@
         body: JSON.stringify({ societyId: sid, fyId: fyid, fyCode: fy, rows: validRows })
       });
 
-      var resJson = await resp.json();
+      var rawText = await resp.text();
+      var resJson = {};
+      if (rawText) {
+        try {
+          resJson = JSON.parse(rawText);
+        } catch (parseErr) {
+          resJson = { success: false, message: 'Server returned HTTP ' + resp.status + ': ' + rawText.slice(0, 200) };
+        }
+      }
       var countVal = (resJson.count !== undefined) ? resJson.count : (resJson.importedCount !== undefined ? resJson.importedCount : validRows.length);
       if (resp.ok && resJson.success) {
+        setImportExecError('');
         toast('Successfully imported ' + countVal + ' member receipt(s)!', true);
         closeModal('modal-receipt-bulk-import');
         await loadReceipts();
@@ -3173,7 +3199,9 @@
           localStorage.setItem('jeevika_receipt_sync', Date.now().toString());
         } catch (e) {}
       } else {
-        toast(resJson.message || 'Bulk import failed.', false);
+        var failMsg = resJson.message || ('Bulk import failed (HTTP ' + resp.status + ').');
+        setImportExecError(failMsg);
+        toast(failMsg, false);
         if (btnConfirm) {
           btnConfirm.disabled = false;
           btnConfirm.innerHTML = '<i class="bi bi-check-circle-fill"></i> Retry Import';
@@ -3181,7 +3209,9 @@
       }
     } catch (err) {
       console.error('Import execution error:', err);
-      toast('Import failed: ' + err.message, false);
+      var exMsg = 'Import failed: ' + err.message;
+      setImportExecError(exMsg);
+      toast(exMsg, false);
       if (btnConfirm) {
         btnConfirm.disabled = false;
         btnConfirm.innerHTML = '<i class="bi bi-check-circle-fill"></i> Retry Import';

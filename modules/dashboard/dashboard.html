@@ -186,98 +186,120 @@
 
   </section>
 
-  <!-- ── 4. ANALYTICS CHART & SIDEBAR SECTION ──────────────────── -->
-  <main class="dash-content-grid">
-    
-    <!-- LEFT: Performance Analytics Chart -->
-    <section class="dash-analytics-card">
-      <div class="dash-analytics-header">
-        <div>
-          <h2 class="dash-analytics-title">Revenue &amp; Sales Performance</h2>
-          <p class="dash-analytics-sub">Real-time performance comparison vs previous cycle</p>
+  <!-- ── 4. MODULE SHORTCUTS GRID ─────────────────────────────── -->
+  <section class="dash-shortcuts-section" aria-label="Module Shortcuts">
+    <div class="dash-shortcuts-header">
+      <h2 class="dash-shortcuts-title">
+        <i class="bi bi-grid-1x2-fill"></i>
+        <span>Module Shortcuts</span>
+      </h2>
+      <span class="dash-shortcuts-sub">Quick jump to society accounting, billing, and reporting modules</span>
+    </div>
+
+    <div class="dash-shortcuts-grid">
+      <div class="dash-shortcut-card">
+        <div class="dash-shortcut-card-header">
+          <h3 class="dash-shortcut-card-title">
+            <span class="dash-shortcut-icon masters"><i class="bi bi-grid-3x3-gap-fill"></i></span>
+            <span>Masters</span>
+          </h3>
         </div>
-
-        <div class="dash-chart-controls">
-          <div class="dash-legend">
-            <div class="legend-item">
-              <span class="legend-dot billed"></span>
-              <span>Current</span>
-            </div>
-            <div class="legend-item">
-              <span class="legend-dot expenses"></span>
-              <span>Target</span>
-            </div>
-          </div>
-
-          <div class="dash-time-pills">
-            <button type="button" class="time-pill-btn" data-timeframe="7D">7D</button>
-            <button type="button" class="time-pill-btn" data-timeframe="30D">30D</button>
-            <button type="button" class="time-pill-btn" data-timeframe="90D">90D</button>
-            <button type="button" class="time-pill-btn" data-timeframe="1Y">1Y</button>
-            <button type="button" class="time-pill-btn active" data-timeframe="ALL FY">FY</button>
-          </div>
+        <div class="dash-shortcut-items">
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('society-master')"><i class="bi bi-building"></i><span>Society Master</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('member-master')"><i class="bi bi-people"></i><span>Member Master</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('account-master')"><i class="bi bi-journal-text"></i><span>Account Master</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('group-master')"><i class="bi bi-diagram-3"></i><span>Group Master</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('billing-master')"><i class="bi bi-sliders"></i><span>Billing Master</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('opening-balances')"><i class="bi bi-scale"></i><span>Opening Balances</span></button>
         </div>
       </div>
 
-      <!-- Canvas Chart Container -->
-      <div class="dash-chart-container">
-        <canvas id="analyticsCanvas"></canvas>
-        <div class="chart-tooltip" id="chartTooltip"></div>
-      </div>
-
-      <!-- Chart Footnote Stats -->
-      <div class="dash-chart-footer">
-        <div class="chart-footer-stat">
-          <span class="cfs-label">Avg Monthly Billing</span>
-          <span class="cfs-val" id="statAvgBilling">₹4,02,116</span>
+      <div class="dash-shortcut-card">
+        <div class="dash-shortcut-card-header">
+          <h3 class="dash-shortcut-card-title">
+            <span class="dash-shortcut-icon transactions"><i class="bi bi-lightning-charge-fill"></i></span>
+            <span>Transactions</span>
+          </h3>
         </div>
-        <div class="chart-footer-stat">
-          <span class="cfs-label">Collection Velocity</span>
-          <span class="cfs-val" style="color:#10b981;" id="statVelocity">87.4% on-time</span>
-        </div>
-        <div class="chart-footer-stat">
-          <span class="cfs-label">Operating Ratio</span>
-          <span class="cfs-val" style="color:#5b46e5;" id="statOpRatio">52.8%</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- RIGHT: Pending Approvals & Live Activity Stream -->
-    <aside class="dash-side-column">
-      
-      <!-- Pending Approvals Panel -->
-      <div class="dash-panel-card">
-        <div class="dash-panel-header">
-          <div class="dash-panel-title-wrap">
-            <i class="bi bi-stars"></i>
-            <h3 class="dash-panel-title">Pending Approvals</h3>
-          </div>
-          <span class="dash-count-pill" id="pendingApprovalsCount">2 QUOTES</span>
-        </div>
-
-        <div class="dash-item-list custom-scroll" id="pendingApprovalsList">
-          <!-- Dynamic actionable items populated by dashboard.js -->
+        <div class="dash-shortcut-items">
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('member-bill')"><i class="bi bi-receipt-cutoff"></i><span>Generate Bill</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('member-receipt')"><i class="bi bi-receipt"></i><span>Member Receipt</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('payment-entry')"><i class="bi bi-cash-stack"></i><span>Payment Entry</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('journal-voucher')"><i class="bi bi-journal-plus"></i><span>Journal Voucher</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('contra-entry')"><i class="bi bi-arrow-left-right"></i><span>Contra Entry</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('bank-reco')"><i class="bi bi-bank"></i><span>Bank Reco</span></button>
         </div>
       </div>
 
-      <!-- Recent Live Transactions Feed -->
-      <div class="dash-panel-card">
-        <div class="dash-panel-header">
-          <div class="dash-panel-title-wrap">
-            <i class="bi bi-activity" style="color:#5b46e5;"></i>
-            <h3 class="dash-panel-title">Live Transactions Feed</h3>
-          </div>
-          <span class="dash-kpi-badge neutral" style="font-size:10px; cursor:pointer;" onclick="DashboardApp.openModule('voucher-check')">View All</span>
+      <div class="dash-shortcut-card">
+        <div class="dash-shortcut-card-header">
+          <h3 class="dash-shortcut-card-title">
+            <span class="dash-shortcut-icon member-reports"><i class="bi bi-people-fill"></i></span>
+            <span>Member Reports</span>
+          </h3>
         </div>
-
-        <div class="dash-item-list custom-scroll" id="recentActivityList">
-          <!-- Dynamic recent entries populated by dashboard.js -->
+        <div class="dash-shortcut-items">
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('mr-outstanding-list')"><i class="bi bi-exclamation-circle"></i><span>Outstanding List</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('mr-bill-register')"><i class="bi bi-file-earmark-spreadsheet"></i><span>Bill Register</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('mr-receipt-register')"><i class="bi bi-file-earmark-check"></i><span>Receipt Register</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('mr-member-account-head-wise')"><i class="bi bi-person-lines-fill"></i><span>Member Ledger</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('mr-bill-format')"><i class="bi bi-printer"></i><span>Bill Format</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('mr-bank-deposit-list')"><i class="bi bi-cash-coin"></i><span>Bank Deposit List</span></button>
         </div>
       </div>
 
-    </aside>
+      <div class="dash-shortcut-card">
+        <div class="dash-shortcut-card-header">
+          <h3 class="dash-shortcut-card-title">
+            <span class="dash-shortcut-icon account-reports"><i class="bi bi-file-earmark-text-fill"></i></span>
+            <span>Account Reports</span>
+          </h3>
+        </div>
+        <div class="dash-shortcut-items">
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-cash-bank-book')"><i class="bi bi-book"></i><span>Cash / Bank Book</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-account-ledger')"><i class="bi bi-journal-bookmark"></i><span>Account Ledger</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-trial-balance')"><i class="bi bi-list-columns-reverse"></i><span>Trial Balance</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-income-expenditure')"><i class="bi bi-bar-chart-line"></i><span>Income &amp; Exp.</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-balance-sheet')"><i class="bi bi-clipboard-data"></i><span>Balance Sheet</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-dues-advance-ledger')"><i class="bi bi-wallet2"></i><span>Dues / Advance</span></button>
+        </div>
+      </div>
 
-  </main>
+      <div class="dash-shortcut-card">
+        <div class="dash-shortcut-card-header">
+          <h3 class="dash-shortcut-card-title">
+            <span class="dash-shortcut-icon additional-reports"><i class="bi bi-file-earmark-diff-fill"></i></span>
+            <span>Additional Reports</span>
+          </h3>
+        </div>
+        <div class="dash-shortcut-items">
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('voucher-check')"><i class="bi bi-check2-square"></i><span>Voucher Check</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('adr-gst-report')"><i class="bi bi-percent"></i><span>GST Report</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('adr-tds-report')"><i class="bi bi-file-earmark-ruled"></i><span>TDS Report</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('adr-budget-report')"><i class="bi bi-pie-chart"></i><span>Budget Report</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('adr-fund-reports')"><i class="bi bi-safe"></i><span>Fund Reports</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ar-monthly-report')"><i class="bi bi-calendar-check"></i><span>Monthly Report</span></button>
+        </div>
+      </div>
+
+      <div class="dash-shortcut-card">
+        <div class="dash-shortcut-card-header">
+          <h3 class="dash-shortcut-card-title">
+            <span class="dash-shortcut-icon utilities"><i class="bi bi-tools"></i></span>
+            <span>Utilities &amp; Comms</span>
+          </h3>
+        </div>
+        <div class="dash-shortcut-items">
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('whatsapp-inbox')"><i class="bi bi-whatsapp"></i><span>WhatsApp Blast</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('fixed-asset')"><i class="bi bi-laptop"></i><span>Fixed Assets</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ut-rebuild')"><i class="bi bi-arrow-repeat"></i><span>Rebuild</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ut-check-difference')"><i class="bi bi-search"></i><span>Check Difference</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ut-last-year-bf')"><i class="bi bi-box-arrow-in-left"></i><span>Last Year B/f</span></button>
+          <button type="button" class="dash-shortcut-btn" onclick="DashboardApp.openModule('ut-new-year-cf')"><i class="bi bi-box-arrow-right"></i><span>New Year C/f</span></button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- Script linkages -->
   <script src="../../config.js"></script>

@@ -245,10 +245,11 @@ div.dash-body::-webkit-scrollbar-thumb,
 /* ── 2. QUICK ACTION PILLS STRIP ─────────────────────────────── */
 .dash-actions-strip {
   display: flex !important;
+  flex-wrap: wrap !important;
   align-items: center !important;
-  gap: 10px !important;
-  overflow-x: auto !important;
-  padding-bottom: 4px;
+  gap: 8px 10px !important;
+  overflow-x: visible !important;
+  padding-bottom: 2px;
   width: 100% !important;
   flex-shrink: 0;
 }
@@ -830,4 +831,160 @@ div.dash-body::-webkit-scrollbar-thumb,
   padding: 24px 16px;
   color: #94a3b8;
   font-size: 12px;
+}
+
+/* ── 5. MODULE SHORTCUTS SECTION ─────────────────────────────── */
+.dash-shortcuts-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.dash-shortcuts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-shortcuts-title {
+  font-family: var(--font-heading);
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dash-shortcuts-title i {
+  color: var(--clr-accent);
+  font-size: 16px;
+}
+
+.dash-shortcuts-sub {
+  font-size: 12px;
+  color: var(--txt-secondary);
+}
+
+.dash-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  width: 100%;
+}
+
+@media (max-width: 1200px) {
+  .dash-shortcuts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .dash-shortcuts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dash-shortcut-card {
+  background: var(--dash-card-bg);
+  border: 1px solid var(--dash-card-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: var(--dash-card-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.dash-shortcut-card:hover {
+  box-shadow: var(--dash-card-hover-shadow);
+  border-color: #cbd5e1;
+}
+
+.dash-shortcut-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #f1f5f9;
+  padding-bottom: 10px;
+}
+
+.dash-shortcut-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-heading);
+  font-size: 14px;
+  font-weight: 700;
+  color: #1e293b;
+  margin: 0;
+}
+
+.dash-shortcut-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.dash-shortcut-icon.masters { background: #eef2ff; color: #5b46e5; }
+.dash-shortcut-icon.transactions { background: #ecfdf5; color: #059669; }
+.dash-shortcut-icon.member-reports { background: #fef3c7; color: #d97706; }
+.dash-shortcut-icon.account-reports { background: #e0f2fe; color: #0284c7; }
+.dash-shortcut-icon.additional-reports { background: #ede9fe; color: #7c3aed; }
+.dash-shortcut-icon.utilities { background: #f1f5f9; color: #475569; }
+
+.dash-shortcut-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dash-shortcut-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+  min-width: 0;
+}
+
+.dash-shortcut-btn i {
+  font-size: 13px;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.dash-shortcut-btn span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dash-shortcut-btn:hover {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+  transform: translateY(-1px);
+}
+
+.dash-shortcut-btn:hover i {
+  color: #4338ca;
 }

@@ -143,9 +143,9 @@ const DashboardApp = (() => {
         syncSecondsAgo = 0;
         updateSyncBadge();
         renderKPIs(data);
-        renderAnalyticsChart(data);
-        renderPendingApprovals(data);
-        renderRecentActivity(data);
+        if (document.getElementById('analyticsCanvas')) renderAnalyticsChart(data);
+        if (document.getElementById('pendingApprovalsList')) renderPendingApprovals(data);
+        if (document.getElementById('recentActivityList')) renderRecentActivity(data);
       }
     } catch (err) {
       console.warn('Dashboard fetch error, rendering fallback data:', err);
@@ -165,13 +165,14 @@ const DashboardApp = (() => {
     const overdueCount = Number(kpi.overdueCount ?? 0);
     const totalReceived = Number(kpi.totalReceived ?? 0);
     const collectionRate = Number(kpi.collectionRate ?? 0);
-    const activeMembers = Number(kpi.activeMembers ?? 0);
-    const bankAndCashBal = Number(kpi.bankAndCashBal ?? 0);
+    const activeMembers = Number(kpi.activeMembers ?? kpi.totalMembers ?? 0);
+    const bankAndCashBal = Number(kpi.bankAndCashBal ?? kpi.bankAndCashBalance ?? 0);
     const totalVouchers = Number(kpi.totalVouchers ?? (data.recentActivity ? data.recentActivity.length : 0));
     const pendingCount = Number(kpi.pendingActionsCount ?? overdueCount);
 
     // 1. Total Billing
     setText('valTotalSales', formatCurrency(totalBilled));
+    if (data.fyLabel) setText('badgeSalesTrend', `FY ${data.fyLabel}`);
     renderSparkline('sparkSales', billedSeries, '#d97706');
 
     // 2. Outstanding Dues
