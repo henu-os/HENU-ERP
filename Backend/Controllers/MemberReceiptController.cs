@@ -776,13 +776,7 @@ namespace JeevikaERP.Controllers
                     }
                     else
                     {
-                        using (var cleanCmd = conn.CreateCommand())
-                        {
-                            cleanCmd.Transaction = tx;
-                            cleanCmd.CommandText = "DELETE FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
-                            cleanCmd.Parameters.AddWithValue("@vno", receiptNo);
-                            cleanCmd.ExecuteNonQuery();
-                        }
+                        CleanupDeletedVoucherByNo(conn, tx, receiptNo);
 
                         using var vCmd = conn.CreateCommand();
                         vCmd.Transaction = tx;
@@ -2107,6 +2101,15 @@ namespace JeevikaERP.Controllers
                     string memUid = (row.ResolvedMemberId.HasValue && memUidById.TryGetValue(row.ResolvedMemberId.Value, out var u)) ? u : "";
 
                     int cbAccId = row.ResolvedAccountId ?? 0;
+                    if (cbAccId > 0)
+                    {
+                        using var chkCb = conn.CreateCommand();
+                        chkCb.Transaction = tx;
+                        chkCb.CommandText = "SELECT AccountId FROM SocAccount WHERE AccountId = @aid AND COALESCE(IsDeleted, 0) = 0 LIMIT 1;";
+                        chkCb.Parameters.AddWithValue("@aid", cbAccId);
+                        var chkVal = chkCb.ExecuteScalar();
+                        if (chkVal == null || chkVal == DBNull.Value) cbAccId = 0;
+                    }
                     if (cbAccId <= 0)
                     {
                         using var fbCb = conn.CreateCommand();
@@ -2116,6 +2119,10 @@ namespace JeevikaERP.Controllers
                         if (fbVal != null && fbVal != DBNull.Value) cbAccId = Convert.ToInt32(fbVal);
                     }
                     int effectiveDuesId = duesAccId > 0 ? duesAccId : cbAccId;
+                    if (cbAccId <= 0 || effectiveDuesId <= 0)
+                    {
+                        return BadRequest(new { success = false, message = $"Import failed for row {row.RowIndex}: No valid Cash/Bank or Dues account found in Chart of Accounts." });
+                    }
 
                     object chqDateVal = DBNull.Value;
                     if (!string.IsNullOrWhiteSpace(row.ChqDate) && TryParseReceiptDate(row.ChqDate, out DateTime pCDate))
@@ -2123,21 +2130,7 @@ namespace JeevikaERP.Controllers
                         chqDateVal = pCDate.ToString("yyyy-MM-dd");
                     }
 
-                    using (var cleanDtlCmd = conn.CreateCommand())
-                    {
-                        cleanDtlCmd.Transaction = tx;
-                        cleanDtlCmd.CommandText = "DELETE FROM SocVoucherDetail WHERE VoucherId IN (SELECT VoucherId FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED');";
-                        cleanDtlCmd.Parameters.AddWithValue("@vno", rNo);
-                        cleanDtlCmd.ExecuteNonQuery();
-                    }
-
-                    using (var cleanCmd = conn.CreateCommand())
-                    {
-                        cleanCmd.Transaction = tx;
-                        cleanCmd.CommandText = "DELETE FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED';";
-                        cleanCmd.Parameters.AddWithValue("@vno", rNo);
-                        cleanCmd.ExecuteNonQuery();
-                    }
+                    CleanupDeletedVoucherByNo(conn, tx, rNo);
 
                     string refNo = !string.IsNullOrWhiteSpace(row.AgainstBillNo)
                         ? row.AgainstBillNo.Trim()
@@ -2277,6 +2270,27 @@ namespace JeevikaERP.Controllers
             };
             return DateTime.TryParseExact(s, formats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed) ||
                    DateTime.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out parsed);
+        }
+
+        private static void CleanupDeletedVoucherByNo(SqliteConnection conn, SqliteTransaction tx, string voucherNo)
+        {
+            const string deletedVoucherSubquery = "SELECT VoucherId FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED'";
+            var statements = new[]
+            {
+                $"DELETE FROM SocReceiptReversal WHERE ReversalVoucherId IN ({deletedVoucherSubquery}) OR OriginalReceiptId IN (SELECT ReceiptId FROM SocMemberReceipt WHERE VoucherId IN ({deletedVoucherSubquery}));",
+                $"DELETE FROM SocReceiptAllocation WHERE ReceiptId IN (SELECT ReceiptId FROM SocMemberReceipt WHERE VoucherId IN ({deletedVoucherSubquery}));",
+                $"DELETE FROM SocMemberReceipt WHERE VoucherId IN ({deletedVoucherSubquery});",
+                $"DELETE FROM SocVoucherDetail WHERE VoucherId IN ({deletedVoucherSubquery});",
+                "DELETE FROM SocVoucherHeader WHERE VoucherNo = @vno AND UPPER(COALESCE(Status, '')) = 'DELETED';"
+            };
+            foreach (var sql in statements)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = sql;
+                cmd.Parameters.AddWithValue("@vno", voucherNo);
+                cmd.ExecuteNonQuery();
+            }
         }
 
         private static void EnsureReceiptColumns(SqliteConnection conn)
